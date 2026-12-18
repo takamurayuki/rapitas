@@ -8,6 +8,25 @@ import { AGENT_TARGETS } from '../_utils/constants';
 
 export type SetupPhase = 'idle' | 'loading' | 'success' | 'error';
 
+/** Outcome of the optional private repository step, as the backend reports it. */
+export type RepositoryResult =
+  | { status: 'created'; url: string }
+  | {
+      status: 'exists' | 'failed' | 'leftover';
+      code:
+        | 'name_exists'
+        | 'invalid_name'
+        | 'gh_unavailable'
+        | 'gh_unauthenticated'
+        | 'lookup_failed'
+        | 'create_failed'
+        | 'push_failed'
+        | 'url_save_failed';
+      reason: string;
+      /** Masked command error. / 認証情報を伏せたコマンドのエラー */
+      detail?: string;
+    };
+
 /**
  * Owns the "create the project from this specification" step: the scaffold
  * target, where it lands, and the outcome of the call.
@@ -30,17 +49,24 @@ export function useThemeSetup(t: (key: string) => string) {
   const [basePath, setBasePath] = useState<string>('');
   const [createdThemePath, setCreatedThemePath] = useState<string | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
+  const [repositoryResult, setRepositoryResult] = useState<RepositoryResult | null>(null);
 
   /**
    * Creates a project directory from the generated documents.
    *
    * @param pickedProp - The chosen app proposal / 選択したアプリ提案
    * @param result - The generated document package / 生成された文書一式
+   * @param createRepository - Also create a private GitHub repository; never remembered / 非公開リポジトリも作る
    */
-  const createTheme = async (pickedProp: AppProposal | null, result: GenerateResult | null) => {
+  const createTheme = async (
+    pickedProp: AppProposal | null,
+    result: GenerateResult | null,
+    createRepository = false,
+  ) => {
     if (!pickedProp || !result) return;
     setSetupPhase('loading');
     setSetupError(null);
+    setRepositoryResult(null);
     try {
       const target = AGENT_TARGETS.find((a) => a.id === agentTargetId) || AGENT_TARGETS[0];
       const response = await fetch(`${API_BASE_URL}/claude-md/setup-theme`, {
@@ -59,12 +85,14 @@ export function useThemeSetup(t: (key: string) => string) {
           // apply rather than being overridden with a blank value.
           ...(categoryId !== null ? { categoryId } : {}),
           ...(basePath.trim() ? { basePath: basePath.trim() } : {}),
+          ...(createRepository ? { createRepository: true } : {}),
         }),
       });
       const data = await response.json();
       if (response.ok && data.success) {
         setSetupPhase('success');
         setCreatedThemePath(data.projectPath);
+        setRepositoryResult(data.repository ?? null);
       } else {
         // NOTE: Prefer the translated fallback over `data.error` — the
         // backend returns Japanese prose that would otherwise leak into an
@@ -87,6 +115,7 @@ export function useThemeSetup(t: (key: string) => string) {
     setSetupPhase('idle');
     setSetupError(null);
     setCreatedThemePath(null);
+    setRepositoryResult(null);
   };
 
   /** Full reset, for restarting the wizard. */
@@ -97,6 +126,7 @@ export function useThemeSetup(t: (key: string) => string) {
     setBasePath('');
     setCreatedThemePath(null);
     setSetupError(null);
+    setRepositoryResult(null);
   };
 
   return {
@@ -109,6 +139,7 @@ export function useThemeSetup(t: (key: string) => string) {
     setBasePath,
     createdThemePath,
     setupError,
+    repositoryResult,
     createTheme,
     resetSetup,
     reset,

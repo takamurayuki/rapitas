@@ -60,3 +60,41 @@ describe('useThemeSetup request', () => {
     expect(hook.current.createdThemePath).toBe('D:/work/app');
   });
 });
+
+describe('useThemeSetup private repository option', () => {
+  const sentBody = (spy: ReturnType<typeof respond>, index = 0) =>
+    JSON.parse(String(spy.mock.calls[index]![1]!.body)) as Record<string, unknown>;
+
+  it('sends createRepository only when it was chosen', async () => {
+    const fetchSpy = respond(200, { success: true, projectPath: 'D:/work/app' });
+    const { result: hook } = renderHook(() => useThemeSetup(t));
+
+    await act(() => hook.current.createTheme(proposal, result));
+    expect(sentBody(fetchSpy)).not.toHaveProperty('createRepository');
+    expect(hook.current.repositoryResult).toBeNull();
+  });
+
+  it('keeps the repository outcome and clears it on retry', async () => {
+    const repository = { status: 'created', url: 'https://github.com/me/app' };
+    const fetchSpy = respond(200, { success: true, projectPath: 'D:/work/app', repository });
+    const { result: hook } = renderHook(() => useThemeSetup(t));
+
+    await act(() => hook.current.createTheme(proposal, result, true));
+    expect(sentBody(fetchSpy).createRepository).toBe(true);
+    expect(hook.current.repositoryResult).toEqual(repository);
+
+    act(() => hook.current.resetSetup());
+    expect(hook.current.repositoryResult).toBeNull();
+  });
+
+  it('clears the outcome on a full reset', async () => {
+    respond(200, { success: true, repository: { status: 'exists', code: 'name_exists' } });
+    const { result: hook } = renderHook(() => useThemeSetup(t));
+
+    await act(() => hook.current.createTheme(proposal, result, true));
+    expect(hook.current.repositoryResult).not.toBeNull();
+
+    act(() => hook.current.reset());
+    expect(hook.current.repositoryResult).toBeNull();
+  });
+});

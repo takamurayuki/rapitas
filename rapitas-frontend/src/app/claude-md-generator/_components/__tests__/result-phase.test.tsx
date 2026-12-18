@@ -4,9 +4,9 @@
  * Pins the result screen: score 0 shows as 0 in red (never 95), and the
  * order is score band -> generated files -> save action (chosen mock 2).
  */
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import type { GenerateResult } from '../../_types/types';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import type { AppProposal, GenerateResult } from '../../_types/types';
 
 vi.mock('lucide-react', async (importOriginal) => {
   const { buildLucideMock } = await import('@/__tests__/helpers/lucide-react-mock');
@@ -21,6 +21,9 @@ vi.mock('../../_hooks/useWizard', () => ({ useWizard: () => wizardState.current 
 
 const { ResultPhase } = await import('../result-phase');
 const { default: ClaudeMdGeneratorPage } = await import('../../page');
+const { useThemeSetup } = await import('../../_hooks/useThemeSetup');
+
+afterEach(() => vi.restoreAllMocks());
 
 /** Builds a minimal valid result with the given score. */
 function makeResult(score: number): GenerateResult {
@@ -150,5 +153,161 @@ describe('ClaudeMdGeneratorPage production entry', () => {
     const following = Node.DOCUMENT_POSITION_FOLLOWING;
     expect(ring().compareDocumentPosition(files) & following).toBeTruthy();
     expect(files.compareDocumentPosition(save) & following).toBeTruthy();
+  });
+});
+
+const translate = (key: string) => key;
+
+/** ResultPhase driven by the real setup hook, so clicks reach the real request. */
+function Wired() {
+  const setup = useThemeSetup(translate);
+  return (
+    <ResultPhase
+      {...setup}
+      topRef={{ current: null }}
+      t={translate}
+      pickedProp={{ name: 'app', tagline: 'tag' } as AppProposal}
+      result={makeResult(80)}
+      onSetAgentTarget={setup.setAgentTargetId}
+      onSetCategoryId={setup.setCategoryId}
+      onSetBasePath={setup.setBasePath}
+      onRestart={vi.fn()}
+      onCreateTheme={(createRepository) =>
+        setup.createTheme(
+          { name: 'app', tagline: 'tag' } as AppProposal,
+          makeResult(80),
+          createRepository,
+        )
+      }
+      onResetSetup={setup.resetSetup}
+    />
+  );
+}
+
+const respond = (repository?: Record<string, unknown>) =>
+  vi.spyOn(globalThis, 'fetch').mockImplementation(
+    async () =>
+      new Response(JSON.stringify({ success: true, projectPath: 'D:/work/app', repository }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+  );
+
+const choice = () => screen.getByRole('checkbox', { name: 'createRepositoryLabel' });
+const createButton = () => screen.getByRole('button', { name: 'createTheme' });
+const click = (element: HTMLElement) =>
+  act(async () => {
+    fireEvent.click(element);
+  });
+
+describe('ResultPhase private repository option', () => {
+  it('初期は未選択で、選んだときだけ送信に指定が入る', async () => {
+    const fetchSpy = respond();
+    render(<Wired />);
+    expect((choice() as HTMLInputElement).checked).toBe(false);
+    await click(createButton());
+
+    await click(screen.getByRole('button', { name: 'createAnother' }));
+    await click(choice());
+    await click(createButton());
+
+    const bodies = fetchSpy.mock.calls.map(([, init]) => JSON.parse(String(init!.body)));
+    expect(bodies[0]).not.toHaveProperty('createRepository');
+    expect(bodies[1].createRepository).toBe(true);
+  });
+
+  it('作成後の再試行では未選択に戻り前の結果を消す', async () => {
+    respond({ status: 'created', url: 'https://github.com/me/app' });
+    render(<Wired />);
+    await click(choice());
+    await click(createButton());
+    expect(screen.getByText(/github\.com\/me\/app/)).toBeTruthy();
+
+    await click(screen.getByRole('button', { name: 'createAnother' }));
+
+    expect((choice() as HTMLInputElement).checked).toBe(false);
+    expect(screen.queryByText(/github\.com\/me\/app/)).toBeNull();
+  });
+
+  it.each([
+    [
+      { status: 'created', url: 'https://github.com/me/app' },
+      'repositoryCreatedhttps://github.com/me/app',
+      'var(--green)',
+    ],
+    [{ status: 'exists', code: 'name_exists', reason: 'r' }, 'repositoryExists', 'var(--amber)'],
+    [
+      { status: 'failed', code: 'gh_unavailable', reason: 'r' },
+      'repositoryFailedrepositoryReasonGhUnavailable',
+      'var(--red)',
+    ],
+    [
+      { status: 'failed', code: 'create_failed', reason: 'r', detail: 'boom' },
+      'repositoryFailedrepositoryReasonCreateFailed (boom)',
+      'var(--red)',
+    ],
+    [
+      { status: 'leftover', code: 'push_failed', reason: 'r' },
+      'repositoryReasonPushFailedrepositoryLeftover',
+      'var(--red)',
+    ],
+  ])('成功は URL を、同名と失敗は理由を表示する %o', async (repository, text, color) => {
+    respond(repository);
+    render(<Wired />);
+    await click(choice());
+    await click(createButton());
+
+    expect(screen.getByText(text).style.color).toBe(color);
+  });
+
+  it('shows no repository line when the option was not used', async () => {
+    respond();
+    render(<Wired />);
+    await click(createButton());
+
+    expect(screen.queryByText(/^repository/)).toBeNull();
+  });
+
+  it('right-aligns the create buttons as in the chosen mock', async () => {
+    respond();
+    render(<Wired />);
+    expect(createButton().parentElement!.style.justifyContent).toBe('flex-end');
+    await click(createButton());
+
+    const another = screen.getByRole('button', { name: 'createAnother' });
+    expect(another.parentElement!.style.justifyContent).toBe('flex-end');
+  });
+
+  it('page 経由で選択が渡り URL が表示される', async () => {
+    const handleCreateTheme = vi.fn();
+    const state = {
+      phase: 'result',
+      topRef: { current: null },
+      t: translate,
+      pickedProp: null,
+      result: makeResult(80),
+      setupPhase: 'idle',
+      agentTargetId: 'claude',
+      categoryId: null,
+      basePath: '',
+      createdThemePath: null,
+      setupError: null,
+      repositoryResult: null,
+      history: [],
+      handleCreateTheme,
+    };
+    wizardState.current = state;
+    const { rerender } = render(<ClaudeMdGeneratorPage />);
+    await click(choice());
+    await click(createButton());
+    expect(handleCreateTheme).toHaveBeenCalledWith(true);
+
+    wizardState.current = {
+      ...state,
+      setupPhase: 'success',
+      repositoryResult: { status: 'created', url: 'https://github.com/me/app' },
+    };
+    rerender(<ClaudeMdGeneratorPage />);
+    expect(screen.getByText(/github\.com\/me\/app/)).toBeTruthy();
   });
 });

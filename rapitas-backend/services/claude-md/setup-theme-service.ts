@@ -16,6 +16,11 @@ import {
 const log = createLogger('claude-md:setup-theme');
 
 const RELAY_TIMEOUT_MS = 30_000;
+/** Limit of one `git push` in the repository step. / リポジトリ作成時の push の上限 */
+export const REPOSITORY_PUSH_TIMEOUT_MS = 120_000;
+// The repository step adds four gh calls (version, auth, view, create; 120s each in gh-client)
+// and the push on top of the ordinary setup.
+const REPOSITORY_RELAY_TIMEOUT_MS = RELAY_TIMEOUT_MS + 4 * 120_000 + REPOSITORY_PUSH_TIMEOUT_MS;
 const GENERIC_FAILURE = 'テーマの作成に失敗しました';
 
 /** Replaceable collaborators of {@link setupTheme}. */
@@ -41,6 +46,8 @@ interface SetupThemeRequest {
   description?: string;
   /** Theme category; 開発 when omitted. / テーマのカテゴリ */
   categoryId?: number;
+  /** Also create a private GitHub repository. / 非公開リポジトリも作る */
+  createRepository?: boolean;
 }
 
 /**
@@ -67,6 +74,7 @@ export async function setupTheme(
       basePath,
       description,
       categoryId,
+      createRepository,
     } = JSON.parse(rawBody) as SetupThemeRequest;
 
     if (!appName || !claudeMd) {
@@ -78,7 +86,8 @@ export async function setupTheme(
 
     log.info({ appName }, 'Setting up theme for app');
 
-    const response = await fetch(`${selfBackendUrl()}/themes/setup-from-claude-md`, {
+    const withRepository = createRepository === true;
+    const init: RequestInit & { timeout?: false } = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -92,9 +101,13 @@ export async function setupTheme(
         basePath,
         description,
         categoryId,
+        ...(withRepository ? { createRepository: true } : {}),
       }),
-      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
-    });
+      signal: AbortSignal.timeout(withRepository ? REPOSITORY_RELAY_TIMEOUT_MS : RELAY_TIMEOUT_MS),
+      // Bun's own fetch deadline (about 5 minutes) is shorter than the repository step's.
+      ...(withRepository ? { timeout: false as const } : {}),
+    };
+    const response = await fetch(`${selfBackendUrl()}/themes/setup-from-claude-md`, init);
 
     const data = (await response.json()) as { message?: string; code?: unknown };
 

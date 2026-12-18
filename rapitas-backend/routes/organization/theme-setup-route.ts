@@ -1,8 +1,8 @@
 /**
  * theme-setup-route
  *
- * `POST /themes/setup-from-claude-md`: creates the project folder, its git repository and the
- * theme, then starts the scaffold check and the first requirement intake without waiting.
+ * `POST /themes/setup-from-claude-md`: creates the project folder, its git repository, the theme
+ * and, on request, a private GitHub repository, then starts the scaffold check and the first requirement intake without waiting.
  * Not responsible for the other theme CRUD routes (themes.ts, which mounts this one).
  */
 import { Elysia } from 'elysia';
@@ -15,6 +15,7 @@ import { themeSchema } from '../../schemas/theme.schema';
 import { ValidationError } from '../../middleware/error-handler';
 import { resolveThemeCategory } from './theme-category-resolver';
 import { writeScaffoldDocs } from './scaffold-docs-writer';
+import { setupThemeRepository } from './theme-setup-repository';
 import type { ScaffoldFile } from './scaffold-project-writer';
 import { launchScaffoldCheck } from '../../services/organization/scaffold-check-launcher';
 import { launchRequirementIntakeForTheme } from '../../services/scheduling/requirement-intake-theme-trigger';
@@ -36,6 +37,7 @@ export const themeSetupRoute = new Elysia().post(
       basePath,
       description,
       categoryId,
+      createRepository,
     } = body as {
       appName: string;
       claudeMd: string;
@@ -47,7 +49,10 @@ export const themeSetupRoute = new Elysia().post(
       basePath?: string;
       description?: string;
       categoryId?: number;
+      createRepository?: boolean;
     };
+    // Set only for a folder this call created: cleanup must never remove anything else.
+    let createdPath: string | null = null;
 
     try {
       // See theme-category-resolver for the fallback order. Resolved BEFORE any
@@ -76,7 +81,8 @@ export const themeSetupRoute = new Elysia().post(
           .replace(/-+/g, '-')
           .replace(/^-+|-+$/g, '');
 
-      if (!sanitizedAppName) {
+      // `.` and `..` would point the project at the base folder or above it.
+      if (!sanitizedAppName || sanitizedAppName === '.' || sanitizedAppName === '..') {
         throw new ValidationError('アプリ名から有効なフォルダ名を生成できませんでした');
       }
 
@@ -92,7 +98,10 @@ export const themeSetupRoute = new Elysia().post(
       }
 
       // Create directory
-      fs.mkdirSync(projectPath, { recursive: true });
+      fs.mkdirSync(projectBasePath, { recursive: true });
+      // NOTE: Not recursive on purpose — it fails if the folder appeared since the check above.
+      fs.mkdirSync(projectPath);
+      createdPath = projectPath;
 
       // Initialize git repository
       try {
@@ -153,37 +162,31 @@ export const themeSetupRoute = new Elysia().post(
         include: { category: true },
       });
 
+      createdPath = null; // the theme now points at the folder, so it is kept from here on
+      const repository =
+        createRepository === true
+          ? await setupThemeRepository({
+              themeId: theme.id,
+              projectPath,
+              repoName: sanitizedAppName,
+            })
+          : undefined;
+
       launchScaffoldCheck(projectPath); // not awaited: the response must not wait for install
       launchRequirementIntakeForTheme(theme.id); // not awaited, never throws
 
       return {
         success: true,
-        theme,
+        theme:
+          repository?.status === 'created' ? { ...theme, repositoryUrl: repository.url } : theme,
+        ...(repository ? { repository } : {}),
         projectPath,
         message: 'テーマとプロジェクトディレクトリが正常に作成されました',
       };
     } catch (error) {
-      // NOTE: Reconstruct projectPath using same sanitization logic for cleanup
-      const asciiClean = appName
-        .toLowerCase()
-        .replace(/[^a-z0-9\s-]/g, '')
-        .replace(/\s+/g, '-')
-        .replace(/-+/g, '-')
-        .replace(/^-+|-+$/g, '');
-      const folderName =
-        asciiClean ||
-        appName
-          .trim()
-          .replace(/[\s　]+/g, '-')
-          .replace(/[\\/:*?"<>|]/g, '')
-          .replace(/-+/g, '-')
-          .replace(/^-+|-+$/g, '');
-      const cleanupBase = basePath || path.join(os.homedir(), 'Projects');
-      const projectPath = path.join(cleanupBase, folderName);
-
-      if (fs.existsSync(projectPath)) {
+      if (createdPath) {
         try {
-          fs.rmSync(projectPath, { recursive: true, force: true });
+          fs.rmSync(createdPath, { recursive: true, force: true });
         } catch {
           // Ignore cleanup errors
         }

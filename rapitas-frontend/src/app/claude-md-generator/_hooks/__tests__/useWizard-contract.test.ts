@@ -54,6 +54,7 @@ const KEYS = [
   'setBasePath',
   'createdThemePath',
   'setupError',
+  'repositoryResult',
   'topRef',
   'dynamicSubs',
   'dynamicElements',
@@ -116,9 +117,9 @@ describe('useWizard contract', () => {
     expect(PROPOSED_ID_PREFIX).toBe('ai_');
   });
 
-  it('returns the same 61 keys', () => {
+  it('returns the same 62 keys', () => {
     const { result } = renderHook(() => useWizard());
-    expect(KEYS).toHaveLength(61);
+    expect(KEYS).toHaveLength(62);
     expect(Object.keys(result.current).sort()).toEqual([...KEYS].sort());
     expect(result.current.maxReviewRounds).toBe(2);
     expect(result.current.diffLabel('easy')).toBe('difficultyEasy');
@@ -154,6 +155,24 @@ describe('useWizard contract', () => {
     });
     expect(result.current.createdThemePath).toBe('/tmp/app');
     expect(fetchSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it('handleCreateTheme は選択を送信に反映する', async () => {
+    const fetchSpy = backend();
+    const { result } = renderHook(() => useWizard());
+    act(() => result.current.setPickedProp(proposal));
+    act(() =>
+      result.current.selectGeneration({
+        result: { tech_rationale: 'r', score: 80, claude_md: '# md' },
+      } as unknown as Parameters<typeof result.current.selectGeneration>[0]),
+    );
+
+    await act(async () => {
+      await result.current.handleCreateTheme(true);
+    });
+
+    const call = fetchSpy.mock.calls.find(([url]) => String(url).endsWith('setup-theme'));
+    expect(JSON.parse(String(call![1]!.body)).createRepository).toBe(true);
   });
 
   it('does not generate without a picked proposal', async () => {

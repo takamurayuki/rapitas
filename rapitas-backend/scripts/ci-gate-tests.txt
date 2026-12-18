@@ -582,3 +582,5 @@ services/agents/orchestrator/git-operations/worktree/project-worktree-prepare.te
 # Task 2015: a question pause or a declared no-change plan is not a failed implementation.
 services/agents/claude-code/plan-pause-check.test.ts
 services/workflow/workflow-cli-executor-epilogue.question-pause.test.ts
+# Task 2003: optional private repository on theme setup, and cleanup of this call folder only.
+routes/organization/theme-setup-repository.test.ts
