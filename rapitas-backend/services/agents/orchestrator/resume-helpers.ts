@@ -10,8 +10,23 @@ import type { AgentConfigInput } from '../agent-factory';
 import { resolveStoredSecret } from '../../../utils/common/secret-store';
 import { createLogger } from '../../../config';
 import type { OrchestratorContext } from './types';
+import { TOOL_USAGE_LOG_TYPE } from '../tool-usage-log';
 
 const logger = createLogger('resume-helpers');
+
+/**
+ * The newest log entries of an execution as one text, without the tool usage row.
+ *
+ * @param logs - Log rows in sequence order / 連番順のログ行
+ * @returns Joined text of the last 50 chunks / 末尾50件を連結した文字列
+ */
+export function buildLogSummary(logs: Array<{ logChunk: string; logType?: string }>): string {
+  return logs
+    .filter((log) => log.logType !== TOOL_USAGE_LOG_TYPE)
+    .slice(-50)
+    .map((log) => log.logChunk)
+    .join('');
+}
 
 /**
  * Builds a resume prompt with context from the previous execution.

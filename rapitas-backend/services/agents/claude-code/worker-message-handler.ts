@@ -14,6 +14,7 @@ import type { WorkerOutputMessage, WorkerInputMessage } from '../../../workers/o
 import { createLogger } from '../../../config/logger';
 import { auditToolInput } from '../process-kill/kill-command-audit';
 import { pickPrimaryModel } from './model-attribution';
+import { notifyToolResult } from '../tool-usage-log';
 import type { AgentArtifact, AgentExecutionResult, GitCommitInfo } from '../base-agent';
 
 /**
@@ -169,6 +170,9 @@ export function handleWorkerMessage(ctx: WorkerMessageContext, msg: WorkerOutput
       for (const result of msg.toolResults) {
         if (result.toolUseId) {
           ctx.activeTools.delete(result.toolUseId);
+        }
+        if (typeof result.chars === 'number') {
+          notifyToolResult(ctx, result.toolName ?? 'unknown', result.chars);
         }
       }
       break;

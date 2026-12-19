@@ -604,6 +604,11 @@ services/workflow/visual-direction/visual-direction-document.test.ts
 services/workflow/visual-direction/visual-direction-gate.test.ts
 services/workflow/visual-direction/visual-direction-generate.test.ts
 services/workflow/visual-direction/visual-direction-preflight.test.ts
+# Task 2072: tool result sizes are recorded and kept out of every log reader.
+workers/output-parser-handlers.tool-usage.test.ts
+services/agents/orchestrator/tool-usage-recorder.test.ts
+services/agents/codex-cli-agent/json-event-handler.tool-usage.test.ts
+services/agents/tool-usage-log-readers.test.ts
 routes/ai/spec-generator/generate-claude-md.routes.test.ts
 routes/ai/claude-md/spec-generator.routes.test.ts
 services/spec-generator/ai-call.test.ts

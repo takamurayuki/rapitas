@@ -19,6 +19,9 @@ export function createLogChunkManager(ctx: LogManagerContext) {
   let pendingLogSave = false;
   const cleanupHandlers: Array<() => Promise<void>> = [];
   const registerCleanup = (handler: () => Promise<void>) => cleanupHandlers.push(handler);
+  // Run after the last flush, for rows that must not depend on the queue.
+  const finalizers: Array<() => Promise<void>> = [];
+  const registerFinalizer = (finalizer: () => Promise<void>) => finalizers.push(finalizer);
 
   const flushLogChunks = async () => {
     if (pendingLogSave || pendingLogChunks.length === 0) return;
@@ -59,11 +62,26 @@ export function createLogChunkManager(ctx: LogManagerContext) {
 
   const cleanup = async () => {
     clearInterval(logFlushInterval);
-    await Promise.all(cleanupHandlers.map((handler) => handler()));
-    await flushLogChunks();
+    // NOTE: Settle every handler before going on. Promise.all gave up at the first
+    // rejection, which skipped the finalizers and lost their rows (task 2072).
+    const settled = await Promise.allSettled(cleanupHandlers.map(async (handler) => handler()));
+    try {
+      const failed = settled.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      await flushLogChunks();
+    } finally {
+      await Promise.all(finalizers.map((finalizer) => finalizer()));
+    }
   };
 
-  return { addChunk, cleanup, flushLogChunks, registerCleanup, lastQueuedSequence };
+  return {
+    addChunk,
+    cleanup,
+    flushLogChunks,
+    registerCleanup,
+    registerFinalizer,
+    lastQueuedSequence,
+  };
 }
 
 export type LogChunkManager = ReturnType<typeof createLogChunkManager>;

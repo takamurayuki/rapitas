@@ -10,6 +10,7 @@ import { toJsonString } from './execution-helpers-types';
 import type { LogChunkManager } from './log-chunk-manager';
 import { extractIdeaMarkers } from './idea-extractor';
 import { getOutputWriter } from './output-persistence';
+import { attachToolUsageRecording } from './tool-usage-recorder';
 import { createLogger } from '../../../config/logger';
 import { getOperationStore } from '../../workflow/plan-deviation/operation-store';
 import { attachWorktreeChangeRecording } from '../../workflow/plan-deviation/worktree-changes';
@@ -115,6 +116,13 @@ export function setupOutputHandler(
     attachWorktreeChangeRecording(agent, ctx, logManager);
   } catch (e) {
     logger.warn({ err: e }, 'Failed to set up worktree change recording');
+  }
+
+  // Size of each tool result per tool name (task 2072); measurement only.
+  try {
+    attachToolUsageRecording(agent, ctx, logManager);
+  } catch (e) {
+    logger.warn({ err: e }, 'Failed to set up tool usage recording');
   }
 
   agent.setOutputHandler(async (output, isError) => {

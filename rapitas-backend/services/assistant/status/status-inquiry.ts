@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { createLogger } from '../../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../../agents/review-cost-rows';
+import { NOT_TOOL_USAGE } from '../../agents/tool-usage-log';
 import { maskStringValue } from '../../observability/decision-trace/mask';
 import { ANSWER_RECORD_CAPABILITY } from '../../supervision/answer-records/answer-record-types';
 import { FETCH_FAILED, hhmm, type StatusSection } from './status-sections';
@@ -193,7 +194,7 @@ export async function loadRunningAgent(
   });
   if (latest?.status !== 'running') return null;
   const rows = await db.agentExecutionLog.findMany({
-    where: { executionId: latest.id },
+    where: { executionId: latest.id, ...NOT_TOOL_USAGE },
     orderBy: { sequenceNumber: 'desc' },
     take: STATUS_LOG_ROWS,
     select: { logChunk: true, timestamp: true },
