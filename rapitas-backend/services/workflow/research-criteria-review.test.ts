@@ -11,9 +11,10 @@ import { describe, it, expect, mock, beforeEach } from 'bun:test';
 type Row = Record<string, unknown>;
 let row: Row | null = null;
 const taskUpdate = mock(async (_a: unknown) => ({}));
-mock.module('../../config', () => ({
-  prisma: { task: { findUnique: async () => row, update: taskUpdate } },
-}));
+const prismaStub = { task: { findUnique: async () => row, update: taskUpdate } };
+mock.module('../../config', () => ({ prisma: prismaStub }));
+// Without this the mode settings open the real client and each call waits for it.
+mock.module('../../config/database', () => ({ prisma: prismaStub }));
 mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));
@@ -36,6 +37,10 @@ mock.module('../task/task-criteria-write', () => ({ writeTaskCriteria }));
 
 const { settleCriteriaFromResearch, RESEARCH_CRITERIA_CAUSES } =
   await import('./research-criteria-review');
+const { reviewQuestion } = await import('./research-criteria-question');
+const { computeCriteriaRevision } = await import('../task/task-criteria-revision');
+const { scopeTestCriteria } = await import('../intake/criteria-autofix');
+const { parseQuestionOptionsBlock } = await import('./question-options-parser');
 
 const task = (over: Row = {}): Row => ({
   id: 7,
@@ -56,6 +61,10 @@ const REVISE = {
   verdict: 'revise',
   findings: [{ index: 0, kind: 'unverifiable', problem: '12件が変更前から落ちる' }],
   proposed: ['変更前に通っていたテストが変更後も通る'],
+};
+const ADDITIVE = {
+  ...REVISE,
+  proposed: ['dev-pull.test.cjs のテストが通る', '失敗の理由がログに残る'],
 };
 const causes = () => recordTransition.mock.calls.map((c) => c[0].cause);
 
@@ -227,7 +236,7 @@ describe('the choices it offers', () => {
   };
 
   it('recommends adopting the rewrite, without a free-text box', async () => {
-    await settleCriteriaFromResearch(7, research(REVISE));
+    await settleCriteriaFromResearch(7, research(ADDITIVE));
     const q = block(written[0].body).questions[0];
     expect(q.options.map((o) => o.key)).toEqual(['adopt', 'keep']);
     expect(q.recommended).toBe('adopt');
@@ -259,5 +268,91 @@ describe('the choices it offers', () => {
       (c) => c[0].cause === RESEARCH_CRITERIA_CAUSES.question,
     )?.[0];
     expect(q?.metadata).toMatchObject({ proposedCriteria: REVISE.proposed });
+  });
+});
+
+// Task 2058: a rewrite that keeps every criterion word for word and only adds
+// to them cannot narrow the request, so it may be adopted without a person.
+describe('a rewrite that only adds criteria', () => {
+  const ORIGINAL = ['一覧が表示される', 'Abc を検索できる', '0件の表示が出る'];
+  const ADDED = ['1件のときも表示される', '再読込の後も表示が残る'];
+  const insufficient = (criteria: string[]) =>
+    criteria.map((_, index) => ({ index, kind: 'insufficient', problem: '目的に届かない' }));
+  const partial = [{ index: 0, kind: 'unverifiable', problem: '確かめられない' }];
+
+  /** The criteria question the production entry writes for this rewrite. */
+  async function asked(criteria: string[], proposed: string[], findings: object[]) {
+    row = task({ acceptanceCriteria: JSON.stringify(criteria) });
+    written.length = 0;
+    await settleCriteriaFromResearch(7, research({ verdict: 'revise', findings, proposed }));
+    return parseQuestionOptionsBlock(written[0].body)!.questions[0];
+  }
+
+  it('recommends adopt even when no criterion says what is wanted', async () => {
+    const q = await asked(ORIGINAL, [...ORIGINAL, ...ADDED], insufficient(ORIGINAL));
+    expect(q).toMatchObject({ recommended: 'adopt', freeTextRequired: false });
+    expect(q.options.map((o) => o.key)).toEqual(['adopt', 'keep']);
+    expect(q.recommendedReason).toContain('一字も変えず');
+  });
+
+  it.each([
+    ['言い換え', 'Abc を名前で検索できる'],
+    ['全角', 'Ａｂｃ を検索できる'],
+    ['大小', 'abc を検索できる'],
+  ])('言い換えの案は目的不明でもそうでなくても推奨しない（%s）', async (_name, changed) => {
+    const proposed = [ORIGINAL[0], changed, ORIGINAL[2], ...ADDED];
+    const unclear = await asked(ORIGINAL, proposed, insufficient(ORIGINAL));
+    expect(unclear).toMatchObject({ recommended: '', freeTextRequired: true, options: [] });
+    const clear = await asked(ORIGINAL, proposed, partial);
+    expect(clear).toMatchObject({ recommended: '', freeTextRequired: false });
+    expect(clear.options.map((o) => o.key)).toEqual(['adopt', 'keep']);
+  });
+
+  it('書き直しが0件なら推奨しない', () => {
+    const body = reviewQuestion('一覧', ORIGINAL, {
+      verdict: 'revise',
+      findings: [{ index: 0, kind: 'unverifiable', problem: '確かめられない' }],
+      proposed: [],
+    });
+    expect(parseQuestionOptionsBlock(body)!.questions[0].recommended).toBe('');
+  });
+
+  it('削除・追加なしは推奨せず、前後の空白は無視する', async () => {
+    for (const proposed of [
+      [ORIGINAL[0], ORIGINAL[1], ...ADDED], // one removed
+      ORIGINAL, // nothing added
+      [...ORIGINAL, ORIGINAL[0]], // a repeat adds nothing
+      [...ORIGINAL, '   '], // a blank adds nothing
+    ]) {
+      expect((await asked(ORIGINAL, proposed, partial)).recommended).toBe('');
+    }
+    const spaced = [...ORIGINAL.map((c) => `  ${c}\n`), ADDED[0]];
+    expect((await asked(ORIGINAL, spaced, partial)).recommended).toBe('adopt');
+    const twice = ['同じ条件', '同じ条件'];
+    expect((await asked(twice, ['同じ条件', ADDED[0]], partial)).recommended).toBe('');
+  });
+
+  it('全件テストを求める元の条件があれば推奨しない', async () => {
+    const whole = 'バックエンドの全テストが通る';
+    expect(scopeTestCriteria([whole])[0]).not.toBe(whole);
+    const q = await asked([whole], [whole, ADDED[0]], partial);
+    expect(q.recommended).toBe('');
+  });
+
+  it('質問の遷移に criteriaRevision を残す', async () => {
+    const stored = {
+      goals: '["探せるようにする"]',
+      constraints: '["TDD"]',
+      acceptanceCriteria: JSON.stringify(ORIGINAL),
+    };
+    row = task(stored);
+    await settleCriteriaFromResearch(
+      7,
+      research({ verdict: 'revise', findings: partial, proposed: [...ORIGINAL, ...ADDED] }),
+    );
+    const q = recordTransition.mock.calls.find(
+      (c) => c[0].cause === RESEARCH_CRITERIA_CAUSES.question,
+    )?.[0];
+    expect(q?.metadata).toMatchObject({ criteriaRevision: computeCriteriaRevision(stored) });
   });
 });

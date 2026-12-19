@@ -86,6 +86,7 @@ mock.module('../../communication/notification-service', () => ({
 }));
 
 const files = await import('../../workflow/workflow-file-utils');
+const { computeCriteriaRevision } = await import('../../task/task-criteria-revision');
 const { reviewQuestion } = await import('../../workflow/research-criteria-question');
 const { applyQuestionAnswerByKind } =
   await import('../../../routes/workflow/handlers/workflow-handlers-resume-dispatch');
@@ -201,7 +202,7 @@ const criteriaContent = () =>
   reviewQuestion('委任のテスト', ['動く', '速い'], {
     verdict: 'revise',
     findings: [{ index: 0, kind: 'unverifiable', problem: '作業中に確かめられない' }],
-    proposed: ['テストが通る', '速い'],
+    proposed: ['動く', '速い', 'テストが通る'],
   } as Parameters<typeof reviewQuestion>[2]);
 
 /** A task stopped on the criteria question, with ラピ's pending draft choosing `pick`. */
@@ -223,7 +224,8 @@ async function waitingCriteriaTask(pick = 'adopt') {
       previousStatus: 'research_done',
       kind: 'execution_continuation',
       findings: [],
-      proposedCriteria: ['テストが通る', '速い'],
+      proposedCriteria: ['動く', '速い', 'テストが通る'],
+      criteriaRevision: computeCriteriaRevision(task),
     },
     new Date(),
   );
@@ -320,6 +322,20 @@ describe('delegation pass on the production answer entry', () => {
     },
   );
 
+  test('条件を足した後の質問は代理回答せず条件が残る', async () => {
+    await seedBaseline('criteria_adoption');
+    const { taskId } = await waitingCriteriaTask('adopt');
+    const edited = JSON.stringify(['動く', '速い', '人が足した条件']);
+    await raw.task.update({ where: { id: taskId }, data: { acceptanceCriteria: edited } });
+    const result = await pass();
+    expect(result.applied).toBe(0);
+    expect(result.skipped.criteria_changed).toBe(1);
+    expect(await raw.task.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({
+      acceptanceCriteria: edited,
+      workflowStatus: 'awaiting_question',
+    });
+  });
+
   test('a listed kind answers; the criteria rewrite is recorded as ラピ and carries the mark', async () => {
     await seedBaseline('criteria_adoption');
     const { taskId } = await waitingCriteriaTask('adopt');
@@ -341,7 +357,7 @@ describe('delegation pass on the production answer entry', () => {
     });
     expect(JSON.parse(change.metadata ?? '{}')).toMatchObject({
       actor: 'rapi:delegation',
-      after: ['テストが通る', '速い'],
+      after: ['動く', '速い', 'テストが通る'],
     });
     expect((await raw.task.findUniqueOrThrow({ where: { id: taskId } })).workflowStatus).toBe(
       'research_done',
