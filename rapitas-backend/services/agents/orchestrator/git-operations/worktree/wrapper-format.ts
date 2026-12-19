@@ -1,8 +1,8 @@
 /**
  * WrapperFormat
  *
- * Formats the run-checked.cjs copy rapitas placed in a generated project's
- * worktree with that project's own prettier, so its whole-tree format check
+ * Formats the run-checked.cjs copy (and its dependencies) rapitas placed in a
+ * generated project's worktree with that project's own prettier, so its whole-tree format check
  * does not fail on a file the agent cannot fix. Never touches a file the
  * project tracks or wrote itself. Not responsible for placing the copy.
  */
@@ -13,11 +13,16 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { createLogger } from '../../../../../config/logger';
 import { resolveExcludeFile } from '../core/git-exclude';
-import { LINT_DISABLE_LINE, WRAPPER_RELATIVE_PATH } from './worktree-command-wrapper';
+import {
+  defaultWrapperSource,
+  LINT_DISABLE_LINE,
+  WRAPPER_RELATIVE_PATH,
+} from './worktree-command-wrapper';
+import { collectWrapperDependencies } from './wrapper-dependencies';
 
 const logger = createLogger('wrapper-format');
 
-/** One small file; a prettier that has not finished by now is stuck. */
+/** A few small files; a prettier that has not finished by now is stuck. */
 const FORMAT_TIMEOUT_MS = 60_000;
 
 /** What {@link formatRunCheckedWrapper} did. */
@@ -28,15 +33,12 @@ const hasLine = (path: string, line: string): boolean =>
     .split(/\r?\n/)
     .some((l) => l.trim() === line);
 
-/** Whether the copy carries both marks rapitas leaves when it places one. */
-function placedByRapitas(worktreePath: string): boolean {
+/** Whether a copy carries both marks rapitas leaves when it places one. */
+function placedByRapitas(worktreePath: string, relPath: string = WRAPPER_RELATIVE_PATH): boolean {
   const excludeFile = resolveExcludeFile(worktreePath);
   if (!excludeFile) return false;
   try {
-    return (
-      hasLine(excludeFile, WRAPPER_RELATIVE_PATH) &&
-      hasLine(join(worktreePath, WRAPPER_RELATIVE_PATH), LINT_DISABLE_LINE)
-    );
+    return hasLine(excludeFile, relPath) && hasLine(join(worktreePath, relPath), LINT_DISABLE_LINE);
   } catch {
     // No exclude list or no copy: nothing of ours to format.
     return false;
@@ -56,7 +58,7 @@ function prettierBin(worktreePath: string): string | null {
 }
 
 /**
- * Run the project's prettier over rapitas's untracked wrapper copy. Never throws.
+ * Run the project's prettier over rapitas's untracked copies. Never throws.
  *
  * @param worktreePath - Prepared worktree / 準備済みの worktree
  * @param timeoutMs - Limit for each child process / 子プロセスの時間上限
@@ -76,7 +78,18 @@ export async function formatRunCheckedWrapper(
     const tracked = await run('git', ['ls-files', '--', WRAPPER_RELATIVE_PATH], options);
     if (String(tracked.stdout).trim() !== '') return 'skipped';
 
-    await run('node', [bin, '--write', WRAPPER_RELATIVE_PATH], options);
+    const source = defaultWrapperSource(import.meta.dir);
+    const marked = (await collectWrapperDependencies(source))
+      .map((dependency) => `scripts/${dependency}`)
+      .filter((relPath) => placedByRapitas(worktreePath, relPath));
+    let dependencies: string[] = [];
+    if (marked.length > 0) {
+      const listed = await run('git', ['ls-files', '-z', '--', ...marked], options);
+      const own = new Set(String(listed.stdout).split('\0'));
+      dependencies = marked.filter((relPath) => !own.has(relPath));
+    }
+
+    await run('node', [bin, '--write', WRAPPER_RELATIVE_PATH, ...dependencies], options);
     return 'formatted';
   } catch (err) {
     logger.warn({ err, worktreePath }, '[preflight] could not format scripts/run-checked.cjs');
