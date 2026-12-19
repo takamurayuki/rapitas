@@ -27,6 +27,7 @@ import { loadCiRepairJudgeSection } from './ci-repair-round/judge-section';
 import { buildGroundTruthBlock } from './verifier-ground-truth';
 import { buildChosenMockSection } from './screen-mock/screen-mock-context';
 import { buildReportBodySection } from './report-deliverable/report-body';
+import { buildVisualDirectionSection } from './visual-direction/visual-direction-document';
 import { claimTemplateGapSection } from './verifier-claim-template-section';
 import { PromptSections } from './resume-prompt/prompt-sections';
 import { buildDiffSubstitute } from './resume-prompt/resume-prompt-body';
@@ -131,6 +132,8 @@ Preserve command exit codes before formatting output: piping a command into tail
   }
   const chosenMock = await buildChosenMockSection(taskId, 'verifier', language); // 1914
   if (chosenMock) ctx += sections.add('chosenMock', `\n\n${chosenMock}`);
+  const visual = await buildVisualDirectionSection(taskId, 'verifier', language); // 2061
+  if (visual) ctx += sections.add('visualDirection', `\n\n${visual}`);
   const report = await buildReportBodySection(taskId, language);
   if (report) ctx += sections.add('reportBody', `\n\n${report}`);
   // Append the branch diff so the verifier reviews ACTUAL changes, using the

@@ -17,6 +17,8 @@ export const SCREEN_MOCK_CAUSES = {
   resultFix: 'screen_result_fix',
   resultResumed: 'screen_result_resumed',
   resultCaptureMissing: 'screen_result_capture_missing',
+  visualQuestion: 'visual_direction_question',
+  visualChosen: 'visual_direction_chosen',
 } as const;
 
 /**
@@ -26,9 +28,9 @@ export const SCREEN_MOCK_CAUSES = {
  */
 export const RESULT_SCREENSHOT_PATH = '.wf-screens/result.png';
 
-/** Whether a pause cause is one of the two screen-mock questions (choice or result). */
+/** Whether a pause cause is a mock-style question (choice, result or visual direction). */
 export const isMockQuestionCause = (cause: string | null | undefined): boolean =>
-  cause === SCREEN_MOCK_CAUSES.question || cause === SCREEN_MOCK_CAUSES.resultQuestion;
+  /^(screen_mock|screen_result|visual_direction)_question$/.test(cause ?? '');
 
 /** Mocks shown per round. */
 export const MOCK_COUNT = 3;
@@ -291,5 +293,7 @@ ${prev}${rej}`;
 export async function loadMockAnswerModule(cause: string | null | undefined) {
   if (cause === SCREEN_MOCK_CAUSES.question) return import('./screen-mock-answer');
   if (cause === SCREEN_MOCK_CAUSES.resultQuestion) return import('./screen-mock-result-answer');
+  if (cause === SCREEN_MOCK_CAUSES.visualQuestion)
+    return import('../visual-direction/visual-direction-answer');
   return null;
 }
