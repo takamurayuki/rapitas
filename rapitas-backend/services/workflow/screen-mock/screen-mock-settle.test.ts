@@ -177,6 +177,12 @@ describe('settleCriteriaFromResearch — screen mocks', () => {
       expect(await raiseScreenMockAfterAnswer(1913)).toBe(true);
     });
 
+    it('split part with src tsx raises mocks', async () => {
+      splitRow = kept(['src/store/subjects.ts', 'src\\pages\\SubjectDetailPage.tsx']);
+      expect(await settleCriteriaFromResearch(1913, screenResearch)).toBe(true);
+      expect(sendAIMessage).toHaveBeenCalledTimes(3);
+    });
+
     it.each([
       ['a screen file is kept', ['rapitas-backend/a.ts', 'rapitas-frontend/src/app/x/page.tsx']],
       ['the kept files are missing', undefined],
