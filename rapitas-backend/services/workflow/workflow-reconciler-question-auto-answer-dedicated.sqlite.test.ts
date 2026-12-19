@@ -5,7 +5,9 @@ import {
   artifact,
   db,
   fileDigest,
+  healStaleQuestionAutoAnswer,
   notices,
+  now,
   onBeforeTransaction,
   redispatch,
   rows,
@@ -23,6 +25,9 @@ const { collectOperatorDecisions, hashDecisions, hashText } =
   await import('./plan-decision/operator-decisions');
 const { parseQuestionOptionsBlock } = await import('./question-options-parser');
 const { reviewQuestion } = await import('./research-criteria-question');
+const { computeCriteriaRevision } = await import('../task/task-criteria-revision');
+const { scopeTestCriteria } = await import('../intake/criteria-autofix');
+const { checkCriteriaRevision } = await import('./question-timeout/criteria-revision-check');
 
 const judged = mock(async (_taskId: number) => ({ newStatus: 'plan_created' as const }));
 const autoApprove = { ...(await import('./plan-auto-approve')) };
@@ -177,7 +182,7 @@ test.each([false, true])(
   '完了条件の adopt 後に後続の質問が必要な場合も改訂結果を保つ（%s）',
   async (switchQuestion) => {
     const before = ['一覧が表示される'];
-    const proposed = ['0件では空の一覧が表示される'];
+    const proposed = [...before, '0件では空の一覧が表示される'];
     const theme = switchQuestion
       ? await db.theme.create({ data: { name: '開発テーマ', isDevelopment: true } })
       : null;
@@ -209,6 +214,11 @@ test.each([false, true])(
           previousStatus: 'research_done',
           kind: 'execution_continuation',
           proposedCriteria: proposed,
+          criteriaRevision: computeCriteriaRevision({
+            goals: null,
+            constraints: null,
+            acceptanceCriteria: JSON.stringify(before),
+          }),
           ...(theme && {
             fileFitPending: {
               files: null,
@@ -293,4 +303,116 @@ test('自己点検は A で実装に戻り、同じサイクルの再質問は�
   expect(await rows(task.id, 'question_held_no_recommendation')).toHaveLength(1);
   expect(await rows(task.id, adoptedCause)).toHaveLength(1);
   expect(deps.resumeRunner).not.toHaveBeenCalled();
+});
+
+/** A task stopped on the criteria question for an additive rewrite of an unclear purpose. */
+async function seedCriteria(withRevision = true) {
+  const before = ['一覧が使いやすい'];
+  const proposed = [...before, 'バックエンドの全テストが通る'];
+  const task = await db.task.create({
+    data: {
+      title: '一覧',
+      status: 'in-progress',
+      workflowStatus: 'awaiting_question',
+      acceptanceCriteria: JSON.stringify(before),
+    },
+  });
+  const content = reviewQuestion(task.title, before, {
+    verdict: 'revise',
+    findings: [{ index: null, kind: 'insufficient', problem: '目的に届かない' }],
+    proposed,
+  });
+  await db.workflowFile.create({
+    data: { taskId: task.id, fileType: 'question', content, ...fileDigest(content) },
+  });
+  const pause = await db.workflowTransition.create({
+    data: {
+      taskId: task.id,
+      fromStatus: 'research_done',
+      toStatus: 'awaiting_question',
+      actor: 'system',
+      cause: 'criteria_review_question',
+      metadata: JSON.stringify({
+        previousStatus: 'research_done',
+        kind: 'execution_continuation',
+        proposedCriteria: proposed,
+        ...(withRevision && { criteriaRevision: computeCriteriaRevision(task) }),
+      }),
+    },
+  });
+  return { task, before, proposed, pause };
+}
+
+test('目的不明で足すだけの案は時間切れで置き換わる', async () => {
+  const { task, proposed } = await seedCriteria();
+  expect(scopeTestCriteria(proposed)).not.toEqual(proposed);
+  expect(await scan()).toMatchObject({ autoAnswered: 1, held: 0 });
+  expect(await state(task.id)).toMatchObject({
+    workflowStatus: 'research_done',
+    acceptanceCriteria: JSON.stringify(scopeTestCriteria(proposed)),
+  });
+  expect(await rows(task.id, 'question_resolved')).toHaveLength(1);
+});
+
+test.each([
+  ['版が変わった', true],
+  ['版が無い', false],
+])('版が変わった質問と版の無い質問は保留になる（%s）', async (_name, withRevision) => {
+  const { task, before } = await seedCriteria(withRevision);
+  const edited = JSON.stringify(withRevision ? [...before, '人が足した条件'] : before);
+  await db.task.update({ where: { id: task.id }, data: { acceptanceCriteria: edited } });
+  // The production entry: the pass checks the version, then holds and notifies via holdQuestionTask.
+  const passed = await healStaleQuestionAutoAnswer(new Date(now.getTime() + 16 * 60_000));
+  expect(passed).toMatchObject({ autoAnswered: 0, held: 1 });
+  expect(await state(task.id)).toMatchObject({
+    workflowStatus: 'awaiting_question',
+    acceptanceCriteria: edited,
+    autoRunExcluded: true,
+  });
+  const [held] = await rows(task.id, 'question_held_no_recommendation');
+  expect(JSON.parse(held.metadata)).toMatchObject({ reason: 'criteria_changed' });
+  const [notice] = await notices(task.id, 'question_held');
+  expect(notice.message).toContain('質問の後に完了条件が変わった');
+  expect(await rows(task.id, adoptedCause)).toHaveLength(0);
+  // A second pass neither adopts nor holds again.
+  expect(await scan(18)).toMatchObject({ autoAnswered: 0, held: 0 });
+  expect(await rows(task.id, 'question_held_no_recommendation')).toHaveLength(1);
+});
+
+test('完了条件を読み取れなければ採用も保留も決めない', async () => {
+  const { pause, task } = await seedCriteria();
+  const block = parseQuestionOptionsBlock((await question(task.id)).content)!;
+  const failing = { task: { findUnique: () => Promise.reject(Error('DB を読み取れない')) } };
+  await expect(
+    checkCriteriaRevision(failing, task.id, pause, { action: 'adopt', block }),
+  ).rejects.toThrow('DB を読み取れない');
+});
+
+test('読んだ後に条件が変わった自動回答は拒否される', async () => {
+  const { task, before } = await seedCriteria();
+  const file = await question(task.id);
+  const read = await state(task.id);
+  const edited = JSON.stringify([...before, '人が足した条件']);
+  await db.task.update({
+    where: { id: task.id },
+    data: { acceptanceCriteria: edited, updatedAt: new Date(read.updatedAt.getTime() + 1000) },
+  });
+  await expect(
+    applyQuestionAnswerByKind({
+      taskId: task.id,
+      actor: 'system',
+      answer: '推奨を採用',
+      sourceLabel: 'auto_recommended',
+      selections: [{ questionId: 'criteria', selectedKey: 'adopt' }],
+      autoAnswer: {
+        questionFileId: file.id,
+        questionSha256: file.sha256,
+        questionUpdatedAt: file.updatedAt,
+        taskUpdatedAt: read.updatedAt,
+      },
+    }),
+  ).rejects.toThrow();
+  expect((await state(task.id)).acceptanceCriteria).toBe(edited);
+  expect(await scan()).toMatchObject({ autoAnswered: 0, held: 1 });
+  expect((await state(task.id)).acceptanceCriteria).toBe(edited);
 });

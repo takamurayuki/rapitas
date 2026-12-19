@@ -16,6 +16,7 @@ import {
 } from './workflow-reconciler-question-pause';
 import { resolveHumanOverrideHold } from './question-auto-answer-override-gate';
 import { questionWaitMs } from './question-timeout/question-fast-lane';
+import { checkCriteriaRevision } from './question-timeout/criteria-revision-check';
 import {
   classifyStaleQuestion,
   isPlanDecisionTimeoutQuestion,
@@ -207,13 +208,18 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
   }
   const overrideHold = (await resolveHumanOverrideHold(task.id)).hold;
 
-  const decision = classifyStaleQuestion({
+  const decision = await checkCriteriaRevision(
+    prisma,
+    task.id,
     pause,
-    content: questionFile.content,
-    themeAutoRunStopped,
-    adoptedCount: records.adoptedCount,
-    overrideHold,
-  });
+    classifyStaleQuestion({
+      pause,
+      content: questionFile.content,
+      themeAutoRunStopped,
+      adoptedCount: records.adoptedCount,
+      overrideHold,
+    }),
+  );
   const minutes = Math.round(waitMs / 60_000);
   const elapsedMinutes = Math.round((ctx.nowMs - startMs) / 60_000);
 

@@ -27,24 +27,20 @@
  */
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
-import { writeWorkflowFile } from './workflow-file-utils';
 import { isConflictResolutionTask } from '../github/conflict-task-identity';
-import { recordTransition } from './transition-recorder';
-import { notifyIntakeQuestionPending } from '../communication/notification-service';
 import { writeTaskCriteria, type CriteriaWriteDb } from '../task/task-criteria-write';
 import { parseSpecArray } from '../intake/spec-quality-checker';
 import {
-  CRITERIA_REVIEWED_CAUSE,
   extractResearchCriteriaReview,
   reviewWording,
   type CriteriaReview,
 } from './criteria-review';
 import { settleScreenMockFromResearch } from './screen-mock/screen-mock-settle';
 import { listOpenItems } from './mode-escalation';
-import { reviewQuestion, taskFitOnlyQuestion } from './research-criteria-question';
+import { ask, record, RESEARCH_CRITERIA_CAUSES } from './research-criteria-ask';
 import { adoptChosenRewrite } from './research-criteria-adopt';
 import { extractTaskFit, judgeTaskFit } from './task-fit/task-fit';
-import { taskFitQuestions, type TaskFitQuestions } from './task-fit/task-fit-question';
+import { taskFitQuestions } from './task-fit/task-fit-question';
 import {
   adoptTaskFitRecommendations,
   applyTaskFitSelections,
@@ -62,12 +58,7 @@ export { CRITERIA_QUESTION_ID, reviewQuestion } from './research-criteria-questi
 
 const log = createLogger('research-criteria-review');
 
-/** Transition causes this records. */
-export const RESEARCH_CRITERIA_CAUSES = {
-  reviewed: CRITERIA_REVIEWED_CAUSE,
-  adopted: 'criteria_review_adopted',
-  question: 'criteria_review_question',
-} as const;
+export { RESEARCH_CRITERIA_CAUSES } from './research-criteria-ask';
 
 type Row = {
   id: number;
@@ -75,6 +66,8 @@ type Row = {
   description?: string | null;
   workflowStatus: string | null;
   workflowMode?: string | null;
+  goals?: string | null;
+  constraints?: string | null;
   acceptanceCriteria: unknown;
   autoCreatedFromBacklog?: boolean | null;
   agentGenerated?: boolean | null;
@@ -206,46 +199,6 @@ async function adopt(row: Row, before: string[], review: CriteriaReview) {
   });
 }
 
-async function ask(
-  row: Row,
-  criteria: string[],
-  review: CriteriaReview | null,
-  fitQuestions: TaskFitQuestions,
-  storedFit: StoredTaskFit | null,
-  openItems: string[],
-  extra: Record<string, unknown> = {},
-) {
-  await writeWorkflowFile(
-    row.id,
-    'question',
-    review
-      ? reviewQuestion(row.title, criteria, review, openItems, fitQuestions)
-      : taskFitOnlyQuestion(row.title, fitQuestions),
-  );
-  await prisma.task.update({
-    where: { id: row.id },
-    data: { workflowStatus: 'awaiting_question', updatedAt: new Date() },
-  });
-  // NOTE: resume, not spec_change. A spec_change answer archives and resets
-  // to draft, which would run the research again; here the research stands
-  // and the answer returns to research_done, before the plan.
-  await record(
-    row.id,
-    RESEARCH_CRITERIA_CAUSES.question,
-    {
-      previousStatus: 'research_done',
-      kind: 'execution_continuation',
-      findings: review?.findings ?? [],
-      // Kept for applyCriteriaReviewSelection: the button applies this rewrite.
-      proposedCriteria: review?.proposed ?? [],
-      ...(storedFit ? { taskFit: storedFit } : {}),
-      ...extra,
-    },
-    'awaiting_question',
-  );
-  await notifyIntakeQuestionPending({ taskId: row.id, taskTitle: row.title }).catch(() => {});
-}
-
 /**
  * Apply the person's answer to a criteria question: the task-fit choices, then
  * the rewrite when they chose it. A split that was applied wins over the
@@ -279,20 +232,3 @@ export async function applyCriteriaReviewSelection(
 }
 
 // NOTE: recordJudgement moved to task-fit-settle.ts (#1614), adoptChosenRewrite to research-criteria-adopt.ts (1746).
-
-async function record(
-  taskId: number,
-  cause: string,
-  metadata: Record<string, unknown>,
-  toStatus = 'research_done',
-) {
-  await recordTransition({
-    taskId,
-    fromStatus: 'research_done',
-    toStatus,
-    actor: 'system',
-    cause,
-    phase: 'research',
-    metadata,
-  }).catch((err) => log.warn({ err, taskId, cause }, '[research-criteria] could not record'));
-}

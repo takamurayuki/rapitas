@@ -50,9 +50,17 @@ export async function adoptChosenRewrite(
   const mark = answerMeta ? parseDelegationMarker(answerMeta) : null;
   // NOTE: A malformed mark is still not a person's choice; it is recorded as ラピ's.
   const delegated = mark !== null;
+  // Task 2058: anything but a person writes only over the version the question was asked about.
+  const automatic = delegated || answerMeta?.reason === 'auto_recommended';
+  const revision = questionMeta?.criteriaRevision;
+  if (automatic && typeof revision !== 'string') {
+    log.warn({ taskId }, '[research-criteria] the question kept no criteria version');
+    return false;
+  }
   const written = await writeTaskCriteria(prisma as unknown as CriteriaWriteDb, {
     taskId,
     next: { acceptanceCriteria: proposed },
+    ...(automatic && { expectedCriteriaRevision: revision as string }),
     actor: delegated ? DELEGATION_ACTIVITY_ACTOR : 'user:research-criteria-review',
   });
   if (!written.ok) {
