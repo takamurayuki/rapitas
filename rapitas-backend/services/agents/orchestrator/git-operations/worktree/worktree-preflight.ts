@@ -54,6 +54,17 @@ async function ensureWrapper(worktreePath: string, opts: PreflightOpts): Promise
   }
 }
 
+/** Carry a launch history under its old, format-checked name over to the new one. */
+async function migrateHistory(worktreePath: string): Promise<void> {
+  try {
+    const { migrateLaunchHistory } =
+      await import('../../../verification/runtime-smoke/runtime-launch-history');
+    await migrateLaunchHistory(worktreePath);
+  } catch (err) {
+    logger.warn({ err, worktreePath }, '[preflight] could not migrate the launch history');
+  }
+}
+
 /** Link or install dependencies for a project with no setup script; warns on failure. */
 async function prepareDependencies(
   worktreePath: string,
@@ -171,6 +182,8 @@ export async function preflightWorktree(
 
   // First, so the wrapper step below finds its log folder already listed.
   await excludeHarnessPaths(worktreePath);
+  // A reused worktree may still hold the file the project's format check reads.
+  await migrateHistory(worktreePath);
   // Before the manifest checks: a Go-only project still verifies through it.
   await ensureWrapper(worktreePath, opts);
 
@@ -184,6 +197,9 @@ export async function preflightWorktree(
   // Last and unconditional: after the install that creates the lockfile, and
   // also when nothing had to be installed or the install failed.
   await copyRootLockfile(worktreePath);
+  // After the install: the project's own prettier does the formatting.
+  const { formatRunCheckedWrapper } = await import('./wrapper-format');
+  await formatRunCheckedWrapper(worktreePath);
 }
 
 /**

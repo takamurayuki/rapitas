@@ -2,60 +2,37 @@
  * runtime-smoke/runtime-launch-history
  *
  * Durable record of the processes (and lock files) a runtime launch created for
- * a worktree, kept in `<worktree>/.agent-pids/runtime-launch-history.json`. It
+ * a worktree, kept in `<worktree>/.agent-pids/runtime-launch-history.dat`. It
  * is separate from the ownership registry on purpose: removing a registry entry
  * must not erase the proof that a leftover process was started by us. This is
  * the ONLY evidence stale cleanup may use to stop a process. Not responsible
- * for deciding what to stop.
+ * for deciding what to stop, or for file access (runtime-launch-history-file).
  */
 import { mkdir, readFile, rename, unlink, writeFile } from 'fs/promises';
-import { dirname, join } from 'path';
-import { randomUUID } from 'crypto';
 import { normalizeForMatch, tokenizeCommandLine } from './runtime-command-match';
 import type { RuntimeProcessIdentity } from './runtime-process-identity';
+import { readRuntimeProcessSnapshot } from './runtime-process-snapshot';
 import {
-  readRuntimeProcessSnapshot,
-  type RuntimeProcessSnapshot,
-} from './runtime-process-snapshot';
+  launchHistoryPath,
+  legacyLaunchHistoryPath,
+  mergeHistories,
+  readAll,
+  readLegacy,
+  updateAll,
+  type LaunchHistoryDependencies,
+  type LaunchRecord,
+} from './runtime-launch-history-file';
 import { createLogger } from '../../../../config/logger';
 
 const log = createLogger('runtime-smoke:launch-history');
+
+export { launchHistoryPath };
+export type { LaunchHistoryDependencies, LaunchRecord };
 
 /** Newest records kept per worktree. */
 export const MAX_HISTORY_PER_WORKDIR = 50;
 /** Dead records older than this are dropped first when trimming. */
 const DEAD_RECORD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
-export interface LaunchRecord {
-  /** `process:<pid>:<birth>` or `lock:<path>`; unique within the file. */
-  key: string;
-  kind: 'process' | 'lock';
-  /** Normalized worktree path the record belongs to. */
-  workdir: string;
-  pid: number;
-  birth: string;
-  exe?: string;
-  /** `root` = spawned by the launch itself; `observed` = a descendant/listener seen alive. */
-  role: 'root' | 'observed' | 'lock';
-  command: string;
-  /** Arguments split at record time; null = unparsable, never matches. */
-  argv: string[] | null;
-  /** Lock file path (kind `lock` only). */
-  lockPath?: string;
-  /** 起動設定から得た固定ポート。停止候補を作る根拠には使用しない。 */
-  fixedPorts?: number[];
-  recordedAt: string;
-}
-
-export interface LaunchHistoryDependencies {
-  read(path: string): Promise<string>;
-  mkdir(path: string): Promise<void>;
-  write(path: string, content: string): Promise<void>;
-  rename(from: string, to: string): Promise<void>;
-  unlink(path: string): Promise<void>;
-  snapshot(): Promise<RuntimeProcessSnapshot>;
-  now(): number;
-}
 
 export interface LaunchHistoryOptions {
   fixedPorts?: number[];
@@ -74,91 +51,29 @@ const defaults: LaunchHistoryDependencies = {
   now: Date.now,
 };
 
-function isLaunchRecord(value: unknown): value is LaunchRecord {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as LaunchRecord;
-  return (
-    typeof v.key === 'string' &&
-    v.key.length > 0 &&
-    (v.kind === 'process' || v.kind === 'lock') &&
-    typeof v.workdir === 'string' &&
-    Number.isInteger(v.pid) &&
-    v.pid > 0 &&
-    typeof v.birth === 'string' &&
-    /^\d+$/.test(v.birth) &&
-    (v.exe === undefined || (v.kind === 'process' && typeof v.exe === 'string')) &&
-    ['root', 'observed', 'lock'].includes(v.role) &&
-    (v.kind === 'lock' ? v.role === 'lock' : v.role !== 'lock') &&
-    typeof v.command === 'string' &&
-    (v.argv === null || (Array.isArray(v.argv) && v.argv.every((a) => typeof a === 'string'))) &&
-    typeof v.recordedAt === 'string' &&
-    Number.isFinite(Date.parse(v.recordedAt)) &&
-    (v.fixedPorts === undefined ||
-      (Array.isArray(v.fixedPorts) &&
-        v.fixedPorts.every((port) => Number.isInteger(port) && port > 0 && port <= 65535))) &&
-    (v.kind !== 'lock' || (typeof v.lockPath === 'string' && v.lockPath.length > 0))
-  );
-}
-
 /**
- * File that holds a worktree's launch history.
+ * Move a history left under the old `.json` name into the current file. Does
+ * nothing, and creates nothing, without such a file. Never throws.
  *
  * @param workdir - Worktree root / worktree ルート
- * @returns Absolute history path / 履歴ファイルのパス
  */
-export function launchHistoryPath(workdir: string): string {
-  return join(workdir, '.agent-pids', 'runtime-launch-history.json');
-}
-
-/** Per-file write chain: updates are applied in order, each as temp file + rename. */
-const chains = new Map<string, Promise<unknown>>();
-
-async function readAll(path: string, deps: LaunchHistoryDependencies): Promise<LaunchRecord[]> {
-  let raw: string;
-  try {
-    raw = await deps.read(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-  const value = JSON.parse(raw);
-  if (
-    value?.version !== 1 ||
-    !Array.isArray(value.entries) ||
-    !value.entries.every(isLaunchRecord)
-  ) {
-    throw new Error('Invalid runtime launch history');
-  }
-  return value.entries;
-}
-
-function updateAll(
-  path: string,
-  change: (entries: LaunchRecord[]) => Promise<LaunchRecord[]>,
-  deps: LaunchHistoryDependencies,
+export async function migrateLaunchHistory(
+  workdir: string,
+  dependencies: Partial<LaunchHistoryDependencies> = {},
 ): Promise<void> {
-  const operation = (chains.get(path) ?? Promise.resolve()).then(async () => {
-    // A corrupt file is replaced rather than extended: it carried no usable evidence.
-    const current = await readAll(path, deps).catch(() => []);
-    await deps.mkdir(dirname(path));
-    const temp = `${path}.${randomUUID()}.tmp`;
-    try {
-      await deps.write(temp, JSON.stringify({ version: 1, entries: await change(current) }));
-      await deps.rename(temp, path);
-    } finally {
-      await deps.unlink(temp).catch(() => {});
-    }
-  });
-  chains.set(
-    path,
-    operation.catch(() => {}),
-  );
-  return operation;
+  const deps = { ...defaults, ...dependencies };
+  try {
+    const legacy = await readLegacy(legacyLaunchHistoryPath(workdir), deps);
+    if (!legacy.removable) return;
+    await updateAll(workdir, (entries) => trim(entries, deps), deps);
+  } catch (error) {
+    log.warn({ err: error, workdir }, '[launch-history] legacy history not migrated — kept');
+  }
 }
 
 /**
  * Read a worktree's launch records. A missing, corrupt or unreadable file is
- * "no evidence": the result is empty and nothing may be stopped on its basis.
+ * "no evidence": it contributes nothing and nothing may be stopped on its basis.
  *
  * @param workdir - Worktree root / worktree ルート
  * @returns Records belonging to this worktree / この worktree の記録
@@ -167,15 +82,17 @@ export async function readLaunchHistory(
   workdir: string,
   dependencies: Partial<LaunchHistoryDependencies> = {},
 ): Promise<LaunchRecord[]> {
-  try {
-    const mine = normalizeForMatch(workdir);
-    return (await readAll(launchHistoryPath(workdir), { ...defaults, ...dependencies })).filter(
-      (r) => r.workdir === mine,
-    );
-  } catch (error) {
+  const deps = { ...defaults, ...dependencies };
+  await migrateLaunchHistory(workdir, deps);
+  // NOTE: Legacy first: a migration finishing between the two reads moves the
+  // records into the file read second, never out of sight.
+  const legacy = await readLegacy(legacyLaunchHistoryPath(workdir), deps);
+  const current = await readAll(launchHistoryPath(workdir), deps).catch((error) => {
     log.warn({ err: error, workdir }, '[launch-history] unreadable — treated as no evidence');
     return [];
-  }
+  });
+  const mine = normalizeForMatch(workdir);
+  return mergeHistories(legacy.entries, current).filter((r) => r.workdir === mine);
 }
 
 async function trim(
@@ -211,7 +128,7 @@ async function upsert(
 ): Promise<boolean> {
   try {
     await updateAll(
-      launchHistoryPath(workdir),
+      workdir,
       async (entries) => {
         // A later `observed` sighting must not demote the spawned root of the same process.
         const roots = new Set(entries.filter((e) => e.role === 'root').map((e) => e.key));

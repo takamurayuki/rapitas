@@ -6,6 +6,7 @@
  * spawned root a root.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +18,7 @@ import {
   recordLaunchProcesses,
   type LaunchHistoryDependencies,
 } from './runtime-launch-history';
+import * as history from './runtime-launch-history';
 import { PERSIST_PATH } from './runtime-server-registry-types';
 
 let dir: string;
@@ -133,7 +135,7 @@ describe('launch history', () => {
 
   test('lives in its own file, so removing registry entries cannot erase it', () => {
     expect(launchHistoryPath(dir)).not.toBe(PERSIST_PATH);
-    expect(launchHistoryPath(dir)).toContain('runtime-launch-history.json');
+    expect(launchHistoryPath(dir)).toEndWith('runtime-launch-history.dat');
   });
 
   test('ファイル操作を注入して一時ファイルからのrenameと固定ポートを確認する', async () => {
@@ -262,5 +264,203 @@ describe('launch history', () => {
       files.set(launchHistoryPath(dir), JSON.stringify({ version: 1, entries: [invalid] }));
       expect(await readLaunchHistory(dir, deps)).toEqual([]);
     }
+  });
+});
+
+describe('旧履歴 (runtime-launch-history.json) の移行', () => {
+  // Built here on purpose: production code must keep reading this exact name.
+  const legacyPath = () => join(dir, '.agent-pids', 'runtime-launch-history.json');
+  const migrate = (deps?: LaunchHistoryDependencies) => history.migrateLaunchHistory(dir, deps);
+
+  /** A valid record as the previous version would have written it. */
+  async function record(pid: number, role: 'root' | 'observed', at: string) {
+    const memory = memoryHistory();
+    memory.deps.now = () => Date.parse(at);
+    await recordLaunchProcesses(dir, [row(pid)], role, { deps: memory.deps });
+    return (await readLaunchHistory(dir, memory.deps))[0];
+  }
+  const file = (entries: unknown[]) => JSON.stringify({ version: 1, entries });
+
+  test('履歴が無ければ移行は何も作らない', async () => {
+    await migrate();
+    expect(await readLaunchHistory(dir)).toEqual([]);
+    expect(existsSync(join(dir, '.agent-pids'))).toBe(false);
+  });
+
+  test('旧履歴だけなら引き継いで消す', async () => {
+    const old = await record(10, 'root', '2026-11-24T00:00:00Z');
+    const { deps, files } = memoryHistory();
+    files.set(legacyPath(), file([old]));
+    await migrate(deps);
+    expect([...files.keys()]).toEqual([launchHistoryPath(dir)]);
+    expect(await readLaunchHistory(dir, deps)).toEqual([old]);
+  });
+
+  test('新旧の履歴を統合して root を保つ', async () => {
+    const oldRoot = await record(10, 'root', '2026-11-20T00:00:00Z');
+    const oldOnly = await record(11, 'observed', '2026-11-21T00:00:00Z');
+    const newSame = await record(10, 'observed', '2026-11-22T00:00:00Z');
+    const { deps, files } = memoryHistory();
+    files.set(legacyPath(), file([oldRoot, oldOnly]));
+    files.set(launchHistoryPath(dir), file([newSame]));
+    await migrate(deps);
+    expect(await readLaunchHistory(dir, deps)).toEqual([oldOnly, { ...newSame, role: 'root' }]);
+    expect(files.has(legacyPath())).toBe(false);
+  });
+
+  test('壊れた旧履歴は消して新を保つ', async () => {
+    const current = await record(10, 'root', '2026-11-24T00:00:00Z');
+    for (const broken of ['{ not json', file([{ key: 'x' }])]) {
+      const { deps, files } = memoryHistory();
+      files.set(legacyPath(), broken);
+      files.set(launchHistoryPath(dir), file([current]));
+      await migrate(deps);
+      expect(files.has(legacyPath())).toBe(false);
+      expect(await readLaunchHistory(dir, deps)).toEqual([current]);
+    }
+  });
+
+  test('移行に失敗しても旧履歴の記録を返す', async () => {
+    const old = await record(10, 'root', '2026-11-24T00:00:00Z');
+    const { deps, files } = memoryHistory();
+    files.set(legacyPath(), file([old]));
+    deps.rename = async () => {
+      throw new Error('rename拒否');
+    };
+    await migrate(deps);
+    expect(await readLaunchHistory(dir, deps)).toEqual([old]);
+    expect([...files.keys()]).toEqual([legacyPath()]);
+  });
+
+  test('読めない旧履歴は消さない', async () => {
+    const { deps, files } = memoryHistory();
+    files.set(legacyPath(), 'unreadable');
+    const read = deps.read;
+    deps.read = async (path) => {
+      if (path === legacyPath()) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return read(path);
+    };
+    await migrate(deps);
+    expect(await recordLaunchProcesses(dir, [row(11)], 'root', { deps })).toBe(true);
+    expect(files.get(legacyPath())).toBe('unreadable');
+    expect((await readLaunchHistory(dir, deps)).map((r) => r.pid)).toEqual([11]);
+  });
+
+  test('統合後も上限を超えない', async () => {
+    const base = await record(10, 'observed', '2026-11-24T00:00:00Z');
+    const entry = (i: number) => ({
+      ...base,
+      key: `process:${i}:1`,
+      pid: i,
+      recordedAt: new Date(Date.parse('2026-11-24T00:00:00Z') + i * 1000).toISOString(),
+    });
+    const { deps, files } = memoryHistory();
+    // Interleaved, so "newest" cannot be satisfied by file order alone.
+    const ids = Array.from({ length: 60 }, (_, i) => i + 1);
+    files.set(legacyPath(), file(ids.filter((i) => i % 2 === 0).map(entry)));
+    files.set(launchHistoryPath(dir), file(ids.filter((i) => i % 2 === 1).map(entry)));
+    await migrate(deps);
+    const kept = (await readLaunchHistory(dir, deps)).map((r) => r.pid);
+    expect(kept).toEqual(ids.slice(-MAX_HISTORY_PER_WORKDIR));
+  });
+
+  test('移行と書き込みが重なっても記録を失わない', async () => {
+    const old = await record(10, 'root', '2026-11-24T00:00:00Z');
+    await mkdir(join(dir, '.agent-pids'), { recursive: true });
+    await writeFile(legacyPath(), file([old]));
+    await Promise.all([migrate(), recordLaunchProcesses(dir, [row(11)], 'root'), migrate()]);
+    expect((await readLaunchHistory(dir)).map((r) => r.pid).sort()).toEqual([10, 11]);
+    expect(existsSync(legacyPath())).toBe(false);
+  });
+
+  test('読み取り中に移行が完了しても記録を返す', async () => {
+    const old = await record(10, 'root', '2026-11-24T00:00:00Z');
+    const { deps, files } = memoryHistory();
+    files.set(legacyPath(), file([old]));
+    // Hooks, because the reader copies the operations when it is called.
+    const { read, rename } = deps;
+    let renames = 0;
+    let finishElsewhere = false;
+    // The migration inside this read fails; another one finishes right after
+    // the reader has looked at its first file.
+    deps.rename = async (from, to) => {
+      if (renames++ > 0) return rename(from, to);
+      finishElsewhere = true;
+      throw new Error('rename拒否');
+    };
+    deps.read = async (path) => {
+      const other = finishElsewhere;
+      finishElsewhere = false;
+      try {
+        return await read(path);
+      } finally {
+        if (other) await migrate(deps);
+      }
+    };
+    expect(await readLaunchHistory(dir, deps)).toEqual([old]);
+    expect(files.has(legacyPath())).toBe(false);
+  });
+
+  // A .dat that cannot be read may still be replaceable; what it holds is unknown.
+  const operations = {
+    移行: async (deps: LaunchHistoryDependencies) => void (await migrate(deps)),
+    読み取り要求: async (deps: LaunchHistoryDependencies) =>
+      void (await readLaunchHistory(dir, deps)),
+    プロセスの記録: async (deps: LaunchHistoryDependencies) =>
+      expect(await recordLaunchProcesses(dir, [row(12)], 'root', { deps })).toBe(false),
+    ロックの記録: async (deps: LaunchHistoryDependencies) =>
+      expect(await recordLaunchLock(dir, { path: 'lock', pid: 12, birth: '1012' }, { deps })).toBe(
+        false,
+      ),
+  };
+  const legacies = {
+    正常な旧: (old: unknown) => file([old]),
+    壊れた旧: () => '{ not json',
+    旧なし: () => undefined,
+  };
+
+  for (const [operation, run] of Object.entries(operations)) {
+    for (const [legacyName, legacy] of Object.entries(legacies)) {
+      for (const code of ['EIO', 'EACCES']) {
+        // Without a legacy file there is nothing to migrate and nothing to read for.
+        if (legacyName === '旧なし' && (operation === '移行' || operation === '読み取り要求'))
+          continue;
+        test(`新履歴が ${code} で読めなければ上書きしない: ${operation}・${legacyName}`, async () => {
+          const current = await record(10, 'root', '2026-11-24T00:00:00Z');
+          const old = await record(11, 'root', '2026-11-23T00:00:00Z');
+          const { deps, files, operations: writes } = memoryHistory();
+          files.set(launchHistoryPath(dir), file([current]));
+          const body = legacy(old);
+          if (body !== undefined) files.set(legacyPath(), body);
+          const before = new Map(files);
+          const read = deps.read;
+          let fail = true;
+          deps.read = async (path) => {
+            if (fail && path === launchHistoryPath(dir)) {
+              throw Object.assign(new Error(code), { code });
+            }
+            return read(path);
+          };
+
+          await run(deps);
+
+          expect(writes).toEqual([]);
+          expect(files).toEqual(before);
+
+          // Once readable again, nothing has been lost.
+          fail = false;
+          await migrate(deps);
+          const pids = (await readLaunchHistory(dir, deps)).map((r) => r.pid);
+          expect(pids).toEqual(legacyName === '正常な旧' ? [11, 10] : [10]);
+        });
+      }
+    }
+  }
+
+  test('壊れた新履歴は今までどおり置き換える', async () => {
+    const { deps, files } = memoryHistory();
+    files.set(launchHistoryPath(dir), '{ not json');
+    expect(await recordLaunchProcesses(dir, [row(12)], 'root', { deps })).toBe(true);
+    expect((await readLaunchHistory(dir, deps)).map((r) => r.pid)).toEqual([12]);
   });
 });
