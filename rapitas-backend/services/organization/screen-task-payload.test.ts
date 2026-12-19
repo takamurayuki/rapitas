@@ -10,6 +10,7 @@ import { describe, test, expect } from 'bun:test';
 import { toScreenTaskPayload, SCREEN_TASK_PREFIX, screenTaskTitle } from './screen-task-payload';
 import { RUNTIME_CONFIG_FILE } from './project-bootstrap-task';
 import type { ScreenTaskSpec } from './screen-task-plan';
+import { VISUAL_RULES_CRITERION } from '../workflow/visual-direction/visual-rules-project';
 
 const screen = (over: Partial<ScreenTaskSpec> = {}): ScreenTaskSpec => ({
   name: 'ロビー',
@@ -127,5 +128,21 @@ describe('toScreenTaskPayload', () => {
       expect(c).toContain('登録しない');
       expect(c).toContain('[F-NN]');
     });
+  });
+});
+
+describe('visual rules criterion', () => {
+  const build = (visualRules?: boolean) =>
+    toScreenTaskPayload(screen(), { themeId: 1, outOfScope: [], visualRules });
+
+  test('adds exactly one criterion to a screen task of a project with visual rules', () => {
+    const added = build(true).acceptanceCriteria;
+    expect(added.filter((c) => c === VISUAL_RULES_CRITERION)).toHaveLength(1);
+    expect(added.slice(0, -1)).toEqual(build().acceptanceCriteria);
+  });
+
+  test('leaves the task unchanged without visual rules', () => {
+    expect(build(false)).toEqual(build());
+    expect(build().acceptanceCriteria).not.toContain(VISUAL_RULES_CRITERION);
   });
 });

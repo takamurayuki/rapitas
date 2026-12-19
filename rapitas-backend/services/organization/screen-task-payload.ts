@@ -8,6 +8,7 @@
 import { RUNTIME_CONFIG_FILE } from './project-bootstrap-task';
 import type { ScreenTaskSpec } from './screen-task-plan';
 import type { PayloadContext } from './requirements-task-payload';
+import { VISUAL_RULES_CRITERION } from '../workflow/visual-direction/visual-rules-project';
 
 /** Title prefix the filer dedupes on. */
 export const SCREEN_TASK_PREFIX = '[UI]';
@@ -132,6 +133,7 @@ export function toScreenTaskPayload(spec: ScreenTaskSpec, ctx: PayloadContext): 
           ]
         : []),
       `Given 差分 When テストを確認する Then 画面「${spec.name}」の描画と遷移を検証するテストが含まれている`,
+      ...(ctx.visualRules ? [VISUAL_RULES_CRITERION] : []),
     ],
   };
 }
