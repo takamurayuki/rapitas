@@ -6,7 +6,8 @@
  * collected and run. Real git repositories and real test processes.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeCatalogRepo, type CatalogRepo } from './check-catalog/catalog-repo.fixture';
 import { chunkByLength, docsEvidence } from './existing-test-suite';
@@ -65,6 +66,18 @@ describe('which documentation checks have no means to run', () => {
     const docs = await docsEvidence(repoWith({ [STYLE]: '', [DRIFT]: '' }).dir, DOCS);
     expect(docs.project).toBe('named');
     expect(docs.mark([style])[0]).not.toHaveProperty('noMeans');
+  });
+
+  test('基点を読めなければ不在にしない', async () => {
+    // Not a git repository: the script is missing on disk and `git ls-tree` fails.
+    const dir = mkdtempSync(join(tmpdir(), 'rapitas-nogit-'));
+    try {
+      const docs = await docsEvidence(dir, DOCS);
+      expect(docs.project).toBe('named');
+      expect(docs.mark([style])[0]).not.toHaveProperty('noMeans');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('基点にあるスクリプトは不在にしない', async () => {
