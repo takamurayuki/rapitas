@@ -86,9 +86,20 @@ export async function runRequirementIntakeJob(
     const { workingDirectory } = theme;
     if (!workingDirectory) continue;
     try {
-      const outcome = await serializeByTheme(theme.id, () =>
-        intakeTheme(theme, workingDirectory, deps),
-      );
+      const outcome = await serializeByTheme(theme.id, async () => {
+        // Out here, not inside intakeTheme: its early returns (screens, the
+        // throttle) and a failure partway still leave tasks the [DOC]
+        // follow-up has to wait for.
+        try {
+          return await intakeTheme(theme, workingDirectory, deps);
+        } finally {
+          try {
+            await deps.syncDriftDependencies?.(theme.id);
+          } catch (err) {
+            log.warn({ err, themeId: theme.id }, 'Failed to sync [DOC] prerequisites (non-fatal)');
+          }
+        }
+      });
       total += outcome.filed;
       // A bare count cannot distinguish "nothing left to file" from "this theme
       // can never file again" — reporting that difference is the point (F1).

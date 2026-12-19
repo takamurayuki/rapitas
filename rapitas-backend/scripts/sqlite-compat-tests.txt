@@ -227,3 +227,6 @@ services/workflow/no-change-shortcut/no-change-shortcut.runner.test.ts
 services/workflow/no-change-shortcut/no-change-shortcut.faults.test.ts
 # Task 2052: companion selection next to a researching task, on a real SQLite database.
 services/workflow/auto-run/parallel/__tests__/planning-active-selection.test.ts
+# Task 2063: the [DOC] task waits for feature and screen tasks (real SQLite).
+services/scheduling/requirement-intake-drift-deps.sqlite.test.ts
+services/scheduling/requirement-intake-drift-hold.sqlite.test.ts
