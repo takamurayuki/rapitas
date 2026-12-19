@@ -94,6 +94,19 @@ describe('screen-mock chooser translations (real next-intl)', () => {
     );
   });
 
+  it.each([
+    ['ja', '作り直すには、直したい点を入力してください'],
+    ['en', 'Enter what you want changed to regenerate'],
+  ] as const)('shows why redo is disabled from the %s catalog', async (locale, text) => {
+    renderLocalized(locale, question());
+    await ready();
+    const hint = screen.getByText(text);
+    const button = screen.getByTestId('screen-mock-viewer-reject') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(hint.id).toBeTruthy();
+    expect(button.getAttribute('aria-describedby')).toBe(hint.id);
+  });
+
   it.each(['ja', 'en'] as const)('shows the blocked message from the %s catalog', (locale) => {
     renderLocalized(locale, question(2));
     const catalog = locale === 'ja' ? jaFragment : enFragment;
