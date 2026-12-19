@@ -11,6 +11,7 @@ import {
 import { createUsageBudgetStore } from './usage-budget-store';
 import { createUsageBudgetService } from './usage-budget-service';
 import { notifyUsageBudgetThreshold } from './usage-budget-notify';
+import { cacheSampleLoader } from './usage-sample-cache';
 
 export * from './usage-budget-types';
 export * from './usage-budget-math';
@@ -31,7 +32,8 @@ export { buildThresholdMessage, notifyUsageBudgetThreshold } from './usage-budge
 /** Process-wide service bound to the live database. */
 export const usageBudgetService = createUsageBudgetService({
   store: createUsageBudgetStore(),
-  loadSamples: loadUsageSamples,
+  // NOTE: Cached — every open tab evaluates once a minute and one load is a full table scan.
+  loadSamples: cacheSampleLoader(loadUsageSamples),
   loadThemeNames,
   notify: notifyUsageBudgetThreshold,
   now: () => new Date(),
