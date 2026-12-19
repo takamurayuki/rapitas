@@ -8,6 +8,10 @@ import type { TimelineEventType, ActorType, TimelineQueryOptions } from './types
 
 const log = createLogger('memory:timeline');
 
+// NOTE: P1008 is a transient SQLite lock wait, so one more attempt saves the record.
+// The timed-out write may still have committed, in which case the row is duplicated.
+const MAX_P1008_RETRIES = 1;
+
 /**
  * タイムラインイベントを追加
  */
@@ -18,21 +22,27 @@ export async function appendEvent(event: {
   payload?: Record<string, unknown>;
   correlationId?: string;
 }): Promise<{ id: number }> {
-  try {
-    const created = await prisma.timelineEvent.create({
-      data: {
-        eventType: event.eventType,
-        actorType: event.actorType ?? 'system',
-        actorId: event.actorId,
-        payload: JSON.stringify(event.payload ?? {}),
-        correlationId: event.correlationId,
-      },
-    });
-    log.debug({ eventType: event.eventType, id: created.id }, 'Timeline event appended');
-    return { id: created.id };
-  } catch (error) {
-    log.error({ err: error, eventType: event.eventType }, 'Failed to append timeline event');
-    throw error;
+  for (let retry = 0; ; retry++) {
+    try {
+      const created = await prisma.timelineEvent.create({
+        data: {
+          eventType: event.eventType,
+          actorType: event.actorType ?? 'system',
+          actorId: event.actorId,
+          payload: JSON.stringify(event.payload ?? {}),
+          correlationId: event.correlationId,
+        },
+      });
+      log.debug({ eventType: event.eventType, id: created.id }, 'Timeline event appended');
+      return { id: created.id };
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (retry >= MAX_P1008_RETRIES || code !== 'P1008') {
+        log.error({ err: error, eventType: event.eventType }, 'Failed to append timeline event');
+        throw error;
+      }
+      log.info({ eventType: event.eventType, code }, 'Timeline event write timed out, retrying');
+    }
   }
 }
 

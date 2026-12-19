@@ -282,3 +282,7 @@ Task 1831: a continuing parallel re-check hold is logged every five minutes
 ## `services/scheduling/auto-restart-merged-code/aux-children.test.ts`
 
 A restart no longer waits on an aux CLI child older than the longest aux call
+
+## `services/memory/timeline.test.ts`
+
+Task 2077: appendEvent retries a P1008 once, so a transient SQLite lock wait no longer drops a timeline record
