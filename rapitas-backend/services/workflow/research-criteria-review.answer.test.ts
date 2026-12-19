@@ -94,6 +94,25 @@ describe('applying the answer', () => {
     }
   });
 
+  // 2069 (2026-12-20): the no-reply timeout adopted the rewrite and the record said a person
+  // had chosen it, so a later read of "who decided" was wrong.
+  it('誰が選んだかを、人・時間切れ・ラピで分けて記録する', async () => {
+    const versioned = { ...meta, criteriaRevision: 'rev-asked' };
+    const cases: Array<[Record<string, unknown> | undefined, string]> = [
+      [undefined, 'person'],
+      [{ reason: 'auto_recommended' }, 'timeout'],
+      [mark, 'rapi'],
+    ];
+    for (const [answerMeta, chosenBy] of cases) {
+      recordTransition.mockClear();
+      await applyCriteriaReviewSelection(7, versioned, adoptAnswer, answerMeta);
+      const adopted = recordTransition.mock.calls
+        .map((call) => call[0])
+        .find((p) => p.cause === 'criteria_review_adopted');
+      expect((adopted?.metadata as Record<string, unknown>).chosenBy).toBe(chosenBy);
+    }
+  });
+
   it('人の回答は版を指定しない', async () => {
     await applyCriteriaReviewSelection(7, { ...meta, criteriaRevision: 'rev-asked' }, adoptAnswer);
     expect(writeTaskCriteria.mock.calls[0][1]).not.toHaveProperty('expectedCriteriaRevision');
