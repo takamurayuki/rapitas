@@ -70,6 +70,9 @@ export function ScreenMockViewer({
   const hasNext = index < mocks.length - 1;
   const chosenIndex = mocks.findIndex((m) => m.id === choice);
   const mine = mock ? comments.of(mock.id) : [];
+  const reasonEmpty = reason.trim().length === 0;
+  // Not shown while submitting: typing cannot enable the button then.
+  const showRejectHint = reasonEmpty && !submitting;
   // The primary button says what it will do: choose, or choose and redraw with the comments.
   let primaryLabel = t('selectThis');
   if (single) primaryLabel = t(mine.length > 0 ? 'singleSend' : 'singleProceed');
@@ -174,11 +177,21 @@ export function ScreenMockViewer({
             onChange={(e) => onReasonChange(e.target.value)}
             className={INPUT_CLASS}
           />
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+            {showRejectHint && (
+              <p
+                id="screen-mock-viewer-reason-hint"
+                data-testid="screen-mock-viewer-reason-hint"
+                className="text-sm text-zinc-600 dark:text-zinc-400"
+              >
+                {t('rejectHint')}
+              </p>
+            )}
             <button
               type="button"
               data-testid="screen-mock-viewer-reject"
-              disabled={submitting || reason.trim().length === 0}
+              disabled={submitting || reasonEmpty}
+              aria-describedby={showRejectHint ? 'screen-mock-viewer-reason-hint' : undefined}
               onClick={onReject}
               className={BTN_CLASS}
             >
