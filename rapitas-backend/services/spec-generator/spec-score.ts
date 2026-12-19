@@ -13,7 +13,7 @@ import {
   type SpecFinding,
 } from '../organization/spec-consistency';
 
-const log = createLogger('claude-md-generator:spec-score');
+const log = createLogger('spec-generator:spec-score');
 
 const ERROR_PENALTY = 15;
 const WARNING_PENALTY = 3;

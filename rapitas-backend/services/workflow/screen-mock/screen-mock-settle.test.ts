@@ -140,7 +140,7 @@ describe('settleCriteriaFromResearch — screen mocks', () => {
 
   it('sends the screen as it is today and the task constraints to the model', async () => {
     // A real screen of this repository, so the read goes through the real path.
-    const screen = 'rapitas-frontend/src/app/claude-md-generator/_components/result-phase.tsx';
+    const screen = 'rapitas-frontend/src/app/spec-generator/_components/result-phase.tsx';
     row.constraints = ['画面の配置・色・部品の追加はしない'];
     const md = `調査\n\`\`\`json task-fit\n{"plannedFiles":["${screen}"],"kinds":["screen"],"changesScreen":true}\n\`\`\``;
     expect(await settleCriteriaFromResearch(1913, md)).toBe(true);

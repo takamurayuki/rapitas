@@ -9,7 +9,7 @@ import { createLogger } from '../../config/logger';
 import { aiRateLimiter } from '../../middleware/rate-limiter';
 import { sendAIMessage } from '../../utils/ai-client';
 
-const log = createLogger('claude-md-generator:ai-call');
+const log = createLogger('spec-generator:ai-call');
 
 /** Same bound /ai/chat's body schema puts on `message` and `systemPrompt`. */
 const MAX_INPUT_CHARS = 100_000;

@@ -1,7 +1,7 @@
 /**
  * index
  *
- * Barrel export for the claude-md-generator module.
+ * Barrel export for the spec-generator module.
  * Import from this file to access all public types, constants, and components
  * without coupling consumers to internal file locations.
  */

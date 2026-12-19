@@ -9,7 +9,7 @@ import {
   generateOptionCandidates,
   generateProposals,
   type Ask,
-} from '../../../services/claude-md-generator';
+} from '../../../services/spec-generator';
 
 // NOTE: No body schema, and the body is taken as text. Elysia's own parser and
 // validator answer 400, while the contract is 500 (proposals) or 200 with an
