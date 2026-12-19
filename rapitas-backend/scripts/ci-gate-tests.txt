@@ -624,3 +624,5 @@ services/workflow/workflow-orchestrator-preflight-intake.visual-rules.test.ts
 services/agents/verification/ci-only-checks/color-literal-scan.test.ts
 services/agents/verification/ci-only-checks/color-literal-check.test.ts
 services/memory/timeline.test.ts
+# Task 2080: updateTask tests split from task-service.test.ts (500-line limit)
+tests/services/task-service.update.test.ts
