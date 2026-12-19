@@ -29,6 +29,7 @@ test('new admission does not recover an execution while its local finish is pend
         },
       },
       {
+        launcher: async () => 'fake-launcher.exe',
         observe: async (pid) => ({
           kind: 'present',
           identity: { pid, birth: 'windows:1000', pgid: null },
@@ -84,6 +85,7 @@ for (const failure of ['persistence', 'termination'] as const) {
               : registry.markStopping,
         },
         {
+          launcher: async () => 'fake-launcher.exe',
           observe: async (pid) => ({
             kind: 'present',
             identity: { pid, birth: 'windows:1000', pgid: null },

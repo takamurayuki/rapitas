@@ -1,7 +1,6 @@
 /** Durable admission and lifetime for a dedicated Windows auxiliary job launcher. */
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import {
   observeProcess,
   type createOwnershipRegistry,
@@ -11,16 +10,19 @@ import {
 } from './aux-cli-ownership';
 import { createAuxCliRecovery, inspectAuxCliRecovery } from './aux-cli-recovery';
 import { requestWindowsAuxJobStop } from './windows-aux-job';
+import { resolveAuxJobBinary } from './windows-aux-job-binary';
 import { createLogger } from '../../config/logger';
 
 const log = createLogger('aux-cli:lifecycle');
 
 type Dependencies = {
+  launcher(): Promise<string>;
   observe(pid: number): Promise<ProcessObservation>;
   inspect(record: OwnershipRecord): Promise<OwnershipEvidence>;
   stopJob(token: string): Promise<void>;
 };
 const defaults: Dependencies = {
+  launcher: resolveAuxJobBinary,
   observe: observeProcess,
   inspect: inspectAuxCliRecovery,
   stopJob: requestWindowsAuxJobStop,
@@ -35,6 +37,8 @@ export function createWindowsAuxExecutionManager(
   return {
     async reserve(command: string, directory: string, env: NodeJS.ProcessEnv) {
       await recovery.assertReady();
+      // Built before the intent is recorded, so a compile failure leaves no hold.
+      const binary = await deps.launcher();
       const token = randomUUID();
       liveTokens.add(token);
       try {
@@ -84,13 +88,8 @@ export function createWindowsAuxExecutionManager(
       };
       return {
         token,
-        command: 'powershell.exe',
-        args: [
-          '-NoProfile',
-          '-NonInteractive',
-          '-File',
-          join(import.meta.dir, 'windows-aux-job.ps1'),
-        ],
+        command: binary,
+        args: [] as string[],
         options: {
           cwd: directory,
           shell: false as const,

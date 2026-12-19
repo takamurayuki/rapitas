@@ -9,6 +9,7 @@
 import { describe, test, expect, mock, beforeEach, beforeAll, afterAll } from 'bun:test';
 import * as realChildProcess from 'child_process';
 import * as vkReal from '../../../../scripts/process-kill/verified-kill.cjs';
+import { AUX_JOB_LAUNCHER_NAME } from '../../../utils/ai-client/windows-aux-job-binary';
 
 const VK_PATH = '../../../../scripts/process-kill/verified-kill.cjs';
 type Row = { pid: number; ppid: number; birth: string; exe: string; cmd: string };
@@ -61,6 +62,8 @@ mock.module('../../../config/logger', () => ({
 
 const { killProcessTreeSafely, resetBackendProtectedPidsCache } =
   await import('../agent-process-tracker');
+// The entry itself, not the tracker's re-export.
+const reapEntry = await import('./reap-process-tree');
 
 const originalPlatform = process.platform;
 beforeAll(() => {
@@ -191,6 +194,14 @@ describe('killProcessTreeSafely: name guard on the table the kill is decided fro
     failingReads = (read) => read <= 2;
     expect(killProcessTreeSafely(5500, { knownTargets: rows.map(known) })).toBe(false);
     expect(executed).toEqual([]);
+  });
+
+  test('a lingering auxiliary job launcher is reaped: from reap-process-tree.ts', () => {
+    // A look-alike image name stays protected; only the launcher's own name is allowed.
+    rows = [row(5801, 1, AUX_JOB_LAUNCHER_NAME), row(5802, 1, `x-${AUX_JOB_LAUNCHER_NAME}`)];
+    expect(reapEntry.killProcessTreeSafely(5800, { knownTargets: rows.map(known) })).toBe(true);
+    expect(executed).toEqual([5801]);
+    expect(refusedWarnings()).toHaveLength(1);
   });
 
   test('first read fails: the backend port listener stays protected', () => {
