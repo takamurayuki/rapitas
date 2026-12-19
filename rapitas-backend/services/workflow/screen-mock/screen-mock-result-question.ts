@@ -4,7 +4,7 @@
  * The one question asked before a screen-changing task's PR is made (#1919): the person checks
  * the finished screen and answers 「このとおりでよい」 or 「直してほしい（理由）」. With a chosen mock
  * the two are compared; without one, screen files in the diff are enough to ask (#2056).
- * Holds the gate that asks it (or holds a mock task when no screenshot was taken). Not
+ * Holds the gate that asks it (or holds the task when there is no screenshot to show). Not
  * responsible for choosing the mock (screen-mock-answer.ts), the question text
  * (screen-mock-result-body.ts) or for judging the image content.
  */
@@ -108,8 +108,8 @@ async function hold(taskId: number, title: string, status: string) {
  *   task must be at for the question to be raised (default `verify_done`, the HTTP path; the CLI
  *   epilogue passes its live status) / タスクと回答後の再開に要る入力。`fromStatus` は質問を出せる元の状態
  * @returns `pass` for a confirmed task, or one with no chosen mock and no screen file in its diff;
- *   `asked` when the question is open or was just raised; `held` when a mock task has no
- *   screenshot / 判定
+ *   `asked` when the question is open or was just raised; `held` when there is no screenshot
+ *   (without a mock: none the image window would serve) / 判定
  */
 export async function gateScreenMockResult(input: {
   taskId: number;
@@ -148,8 +148,12 @@ export async function gateScreenMockResult(input: {
     });
     const title = task?.title ?? '';
     const worktree = await worktreeOf(taskId);
-    // NOTE: Without a mock the person looks at the real screen, so a missing image holds nothing.
-    if (mock && !(await hasResultScreenshot(worktree))) {
+    // NOTE: The change is only in the worktree, so without a mock the image is all the person can
+    // check (#2073): it must be one the image window serves.
+    const captured = mock
+      ? await hasResultScreenshot(worktree)
+      : await isServableResultImage(worktree, 'result');
+    if (!captured) {
       await hold(taskId, title, fromStatus);
       return 'held';
     }
@@ -167,13 +171,11 @@ export async function gateScreenMockResult(input: {
     try {
       // NOTE: The body is written before the row. A failed body write leaves no row, so the next
       // gate asks again; a row written first would make that retry look already asked.
-      const hasImage = mock ? true : await isServableResultImage(worktree, 'result');
       const view = {
         taskId,
         round,
         html: mock?.html ?? null,
-        hasImage,
-        hasDark: hasImage && (await hasDarkResultImage(worktree)),
+        hasDark: await hasDarkResultImage(worktree),
       };
       await writeWorkflowFile(
         taskId,

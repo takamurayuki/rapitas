@@ -26,7 +26,8 @@ const option = (key: string, label: string, consequence: string) => ({
 
 /** What the person is asked to check when no mock was chosen. */
 function noMockText(diff: ScreenDiff | undefined): string {
-  const ask = 'モックは選んでいません。実際の画面を開いて、見た目と操作を確かめてください。';
+  const ask =
+    'モックは選んでいません。付けた画像で、実装した画面の見た目を確かめてください。どの画面を撮ったかは verify.md を見てください。';
   if (diff?.kind !== 'screen') {
     return `差分を読めなかったため、画面が変わったかを判定できません。${ask}`;
   }
