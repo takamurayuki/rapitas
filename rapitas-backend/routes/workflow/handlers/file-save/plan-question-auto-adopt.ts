@@ -8,11 +8,7 @@
  */
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
-import {
-  hasCriteriaChanges,
-  judgeCriteriaAutoAdopt,
-} from '../../../../services/workflow/question-criteria-changes';
-import { criteriaListsOf } from '../../../../services/task/task-criteria-revision';
+import { judgeCriteriaAutoAdopt } from '../../../../services/workflow/question-criteria-changes';
 import { readHumanHoldQuestionIds } from '../../../../services/workflow/plan-question-heavy-option';
 import {
   composeAutoAnswerText,
@@ -26,18 +22,6 @@ const log = createLogger('workflow:plan-question-auto-adopt');
 
 /** Label folded into the recorded answer. */
 const SOURCE_LABEL = '推奨案の自動採用（質問の上限到達）';
-
-/** Current criteria; empty when unreadable, so a rewrite is then left to a person. */
-async function readCriteria(taskId: number): Promise<string[]> {
-  const row = await prisma.task
-    .findUnique({ where: { id: taskId }, select: { acceptanceCriteria: true } })
-    .catch(() => null);
-  return criteriaListsOf({
-    goals: null,
-    constraints: null,
-    acceptanceCriteria: row?.acceptanceCriteria ?? null,
-  }).acceptanceCriteria;
-}
 
 /**
  * Adopt the recommended option of every question in the task's question.md.
@@ -66,11 +50,10 @@ export async function adoptRecommendedAnswer(taskId: number): Promise<boolean> {
   const recommended = block.questions.map(
     (q) => q.options.find((o) => o.key === q.recommended) as ParsedQuestionOption,
   );
-  const current = recommended.some(hasCriteriaChanges) ? await readCriteria(taskId) : [];
-  if (!judgeCriteriaAutoAdopt(recommended, current)) {
+  if (!judgeCriteriaAutoAdopt(recommended)) {
     log.warn(
       { taskId },
-      '[plan-question] criteria rewrite does not apply — leaving it for a human',
+      '[plan-question] recommendation changes the criteria — leaving it for a human',
     );
     return false;
   }

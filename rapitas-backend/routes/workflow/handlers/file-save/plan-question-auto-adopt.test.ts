@@ -7,15 +7,8 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
 let questionContent: string | null = null;
-let criteria: string | null = null;
 mock.module('../../../../config', () => ({
   prisma: {
-    task: {
-      findUnique: () =>
-        criteria === 'unreadable'
-          ? Promise.reject(new Error('DB を読み取れない'))
-          : Promise.resolve({ acceptanceCriteria: criteria }),
-    },
     workflowFile: {
       findFirst: () =>
         Promise.resolve(questionContent === null ? null : { content: questionContent }),
@@ -63,7 +56,6 @@ function questionMd(option: Record<string, unknown> = {}): string {
 
 beforeEach(() => {
   questionContent = null;
-  criteria = null;
   appliedKind = 'execution_continuation';
   mockWrite.mockClear();
   mockApply.mockClear();
@@ -114,30 +106,17 @@ describe('adoptRecommendedAnswer', () => {
     expect(await adoptRecommendedAnswer(1347)).toBe(true);
   });
 
-  // Task 2059: a rewrite whose `from` is gone, or a criteria change without one, waits.
+  // Task 2065: a rewrite of the criteria is a person's decision, whether or not it would apply.
   test.each([
-    ['from が無い', { criteriaChanges: [{ from: '無い', to: 'b' }] }],
+    ['from が在る', { criteriaChanges: [{ from: 'a', to: 'b' }] }],
+    ['planImpact が none', { planImpact: 'none', criteriaChanges: [{ from: 'a', to: 'b' }] }],
+    ['不正な形の', { criteriaChanges: [] }],
     ['criteria で criteriaChanges が無い', { planImpact: 'criteria' }],
   ])('%s 推奨は人に残す', async (_, option) => {
-    criteria = JSON.stringify(['a']);
     questionContent = questionMd(option);
-    expect(await adoptRecommendedAnswer(2059)).toBe(false);
+    expect(await adoptRecommendedAnswer(2065)).toBe(false);
     expect(mockApply).not.toHaveBeenCalled();
     expect(mockWrite).not.toHaveBeenCalled();
-  });
-
-  test('完了条件を読み取れなければ人に残す', async () => {
-    criteria = 'unreadable';
-    questionContent = questionMd({ criteriaChanges: [{ from: 'a', to: 'b' }] });
-    expect(await adoptRecommendedAnswer(2059)).toBe(false);
-    expect(mockApply).not.toHaveBeenCalled();
-    expect(mockWrite).not.toHaveBeenCalled();
-  });
-
-  test('from が在れば採用する', async () => {
-    criteria = JSON.stringify(['a']);
-    questionContent = questionMd({ criteriaChanges: [{ from: 'a', to: 'b' }] });
-    expect(await adoptRecommendedAnswer(2059)).toBe(true);
   });
 
   test('does nothing when question.md is gone', async () => {

@@ -3,8 +3,9 @@
  *
  * Writes the completion-criteria rewrite of the answered options (task 2059):
  * checked before the answer slot is claimed, written after it on the revision
- * that was checked. Not responsible for deciding whether an unattended answer
- * may adopt an option (question-criteria-changes.ts).
+ * that was checked. Only a person's answer writes (task 2065). Not responsible
+ * for deciding whether an unattended answer may adopt an option
+ * (question-criteria-changes.ts).
  */
 import { prisma } from '../../../../config';
 import { ConflictError } from '../../../../middleware/error-handler';
@@ -40,8 +41,8 @@ export type PreparedCriteriaChanges =
   | null;
 
 /**
- * A person's answer goes on and reports the failure; anyone else must not carry
- * on with criteria that disagree with the answer.
+ * A person's answer goes on and reports the failure; anyone else is refused
+ * the whole answer, since it asked for a rewrite it may not make.
  */
 function refuse(
   actor: TransitionActor,
@@ -78,6 +79,9 @@ export async function prepareCriteriaChanges(
     selections,
   ).map((s) => s.option);
   if (planCriteriaChanges(selected, []).kind === 'none') return null;
+  // NOTE: Task 2065 — question.md can be re-saved after an unattended path judged it, so the
+  // write side refuses every non-human rewrite too (throws here).
+  if (actor !== 'user') refuse(actor, 'write_refused');
 
   const row = await prisma.task.findUnique({
     where: { id: taskId },
