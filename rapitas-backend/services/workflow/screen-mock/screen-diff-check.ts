@@ -19,7 +19,9 @@ const log = createLogger('screen-diff-check');
 
 /** `none` lets the PR be made; the others need a person. */
 export type ScreenDiff =
-  { kind: 'none' } | { kind: 'screen'; files: string[] } | { kind: 'unreadable' };
+  | { kind: 'none' }
+  | { kind: 'screen'; files: string[] }
+  | { kind: 'unreadable' };
 
 /** The task's worktree under the theme directory, or null when there is none. */
 async function taskWorktreeDir(themeDir: string, taskId: number): Promise<string | null> {
