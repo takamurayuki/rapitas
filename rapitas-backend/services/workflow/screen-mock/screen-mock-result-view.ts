@@ -15,8 +15,6 @@ export interface ResultViewInput {
   round: number;
   /** The chosen mock's HTML, or null when no mock was chosen / 選んだ案の HTML。案が無ければ null */
   html: string | null;
-  /** False when there is no servable light image (only without a mock) / 配信できる画像が無ければ false */
-  hasImage?: boolean;
   /** Whether a dark-mode image was taken / 暗い表示の画像があるか */
   hasDark: boolean;
 }
@@ -61,7 +59,7 @@ export function buildResultViewBlock(input: ResultViewInput): string {
   const payload = {
     round: input.round,
     htmlBase64: input.html === null ? null : Buffer.from(input.html, 'utf-8').toString('base64'),
-    imageUrl: input.hasImage === false ? null : `${base}/result${query}`,
+    imageUrl: `${base}/result${query}`,
     darkImageUrl: input.hasDark ? `${base}/result-dark${query}` : null,
   };
   return `\n\`\`\`json:screen-result\n${JSON.stringify(payload)}\n\`\`\`\n`;

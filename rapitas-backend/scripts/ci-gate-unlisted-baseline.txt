@@ -95,8 +95,8 @@ routes/ai/assistant-status.routes.test.ts
 routes/ai/assistant-task-create.test.ts
 routes/ai/assistant-update.done-guard.test.ts
 routes/ai/assistant-update.routes.test.ts
-routes/ai/claude-md-generator/generate-claude-md.routes.test.ts
-routes/ai/claude-md/claude-md-generator.routes.test.ts
+-routes/ai/claude-md-generator/generate-claude-md.routes.test.ts
+-routes/ai/claude-md/claude-md-generator.routes.test.ts
 routes/ai/claude-md/claude-md-routes.test.ts
 routes/ai/rapi-chat-spaces.routes.test.ts
 routes/analytics/test-correlation/test-correlation-handlers.manual-run.test.ts
@@ -724,11 +724,11 @@ services/assistant/task-update.test.ts
 services/assistant/update-proposal.done-guard.test.ts
 services/assistant/update-proposal.test.ts
 services/claude-agent/naming-service.test.ts
-services/claude-md-generator/ai-call.test.ts
-services/claude-md-generator/candidates.test.ts
-services/claude-md-generator/context-rendering.test.ts
-services/claude-md-generator/fallback-package.test.ts
-services/claude-md-generator/generate-document-package.test.ts
+-services/claude-md-generator/ai-call.test.ts
+-services/claude-md-generator/candidates.test.ts
+-services/claude-md-generator/context-rendering.test.ts
+-services/claude-md-generator/fallback-package.test.ts
+-services/claude-md-generator/generate-document-package.test.ts
 services/claude-md/review-prompt.test.ts
 services/claude-md/review-spec-service.test.ts
 services/claude-md/setup-theme-service.test.ts

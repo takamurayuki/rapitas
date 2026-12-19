@@ -3,7 +3,7 @@
  *
  * Pins what is handed to the model, the first stage's cap and the score. The four
  * stages' boundaries are pinned in generate-document-package-stages.test.ts; the
- * HTTP contract of every other path is pinned in routes/ai/claude-md-generator.
+ * HTTP contract of every other path is pinned in routes/ai/spec-generator.
  */
 import { beforeEach, describe, expect, it, mock } from 'bun:test';
 import { aiClientStub } from '../../tests/helpers/ai-client-stub';

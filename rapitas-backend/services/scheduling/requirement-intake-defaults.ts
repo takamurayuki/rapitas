@@ -14,6 +14,7 @@ import {
   readDesignFile,
   hasProjectRootFile,
 } from './requirements-document-reader';
+import { hasVisualRules } from '../workflow/visual-direction/visual-rules-project';
 import { RUNTIME_CONFIG_FILE, BOOTSTRAP_TASK_PREFIX } from '../organization/project-bootstrap-task';
 import { reportIntakeOutcome } from './requirement-intake-outcome';
 import type { RequirementIntakeDeps } from './requirement-intake-types';
@@ -104,6 +105,7 @@ export function defaultRequirementIntakeDeps(themeId?: number): RequirementIntak
     // whether an install can run HERE, which only the working tree answers.
     hasProjectManifest: (dir) => MANIFEST_FILES.some((f) => existsSync(join(dir, f))),
     hasRuntimeConfigFile: (dir, branch) => hasProjectRootFile(dir, RUNTIME_CONFIG_FILE, branch),
+    hasVisualRules,
     listExistingTitles: async (id) => {
       const rows = await prisma.task.findMany({
         where: { themeId: id },

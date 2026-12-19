@@ -48,6 +48,11 @@ export interface RequirementIntakeDeps {
     workingDirectory: string,
     defaultBranch?: string | null,
   ) => Promise<boolean>;
+  /**
+   * Whether the project has visual rules its screens must follow. Optional so a
+   * test fixture without it files no extra criterion. / 見た目の決まりがあるか
+   */
+  hasVisualRules?: (workingDirectory: string, defaultBranch?: string | null) => Promise<boolean>;
   /** Titles of every task in the theme, regardless of status. */
   listExistingTitles: (themeId: number) => Promise<string[]>;
   /** How many filed tasks the theme has that nobody has started. */

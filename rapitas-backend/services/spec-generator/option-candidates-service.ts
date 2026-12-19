@@ -15,7 +15,7 @@ import {
   type OptionCandidate,
 } from './candidates';
 
-const log = createLogger('claude-md-generator:option-candidates');
+const log = createLogger('spec-generator:option-candidates');
 
 /**
  * Shorter than generate-proposals' 60s: these candidates only decorate a screen

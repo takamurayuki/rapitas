@@ -200,6 +200,14 @@ async function intakeTheme(
   const headroom = Math.max(0, MAX_UNSTARTED_PER_THEME - unstarted);
   const limit = Math.min(headroom, MAX_FILES_PER_THEME_RUN);
 
+  // NOTE: A failed lookup files without the criterion; the preflight adds it before research.
+  let visualRules = false;
+  try {
+    visualRules = (await deps.hasVisualRules?.(workingDirectory, defaultBranch)) ?? false;
+  } catch (err) {
+    log.warn({ err, themeId }, 'Failed to look up visual rules (non-fatal)');
+  }
+
   // Screens before features. A feature whose 画面導線 names a screen that does
   // not exist has to build it as a side effect, and every feature's design
   // legitimately puts the UI outside its own scope — TempoRaid's design.md:159
@@ -209,14 +217,21 @@ async function intakeTheme(
   // screens and takes the unchanged path.
   const screensToFile = unfiledScreens(parseScreenTasks(markdown), existing);
   if (screensToFile.length > 0) {
-    const filed = await fileScreenTasks(themeId, screensToFile, outOfScope, limit, deps);
+    const filed = await fileScreenTasks(
+      themeId,
+      screensToFile,
+      outOfScope,
+      limit,
+      deps,
+      visualRules,
+    );
     return { themeId, kind: 'screens_pending', filed, pending: screensToFile.length };
   }
 
   // A reworded heading must not re-file the feature, so an existing title that
   // starts with the same `[F-NN]` label counts as filed.
   const pending = specs
-    .map((spec) => ({ spec, payload: toTaskPayload(spec, { themeId, outOfScope }) }))
+    .map((spec) => ({ spec, payload: toTaskPayload(spec, { themeId, outOfScope, visualRules }) }))
     .filter(({ spec, payload }) => {
       if (existingSet.has(payload.title)) return false;
       const label = `[${spec.id}]`;

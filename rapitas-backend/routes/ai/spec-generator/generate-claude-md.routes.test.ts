@@ -50,7 +50,7 @@ mock.module('../../../utils/ai-client', () => aiClientStub({ sendAIMessage: send
 const { default: route } = await import('./generate-claude-md.routes');
 const { aiDomainRoutes } = await import('..');
 
-const PATH = '/claude-md-generator/generate-claude-md';
+const PATH = '/spec-generator/generate-claude-md';
 const app = new Elysia().use(errorHandler).use(route);
 
 const input = {
