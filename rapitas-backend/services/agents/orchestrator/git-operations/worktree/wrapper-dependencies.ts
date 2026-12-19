@@ -7,6 +7,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -119,7 +120,10 @@ export async function createOwnCopyCheck(
   worktreePath: string,
   paths: readonly string[],
 ): Promise<OwnCopyCheck> {
-  const tracked = await trackedPaths(worktreePath, paths);
+  // NOTE: A fresh worktree has none of them, so nothing is spawned for it.
+  const tracked = paths.some((p) => existsSync(join(worktreePath, p)))
+    ? await trackedPaths(worktreePath, paths)
+    : new Set<string>();
   const excluded = await excludeLines(worktreePath);
   return (relPath, actual, expected) =>
     !tracked.has(relPath) &&
