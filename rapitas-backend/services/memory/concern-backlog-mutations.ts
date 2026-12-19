@@ -11,6 +11,7 @@ import { createLogger } from '../../config/logger';
 import { createTask } from '../task/task-mutations';
 import { specForConcernSource, type ConcernTaskSpec } from './concern-task-spec';
 import { resolveDefaultThemeId } from './theme-resolution';
+import { orderAfterSameReviewTask } from './concern-review-order';
 import { isValidConcernId, toConcernEntry, CONCERN_SELECT } from './concern-backlog-queries';
 import type { ConcernType, ConcernSeverity } from './concern-backlog-types';
 
@@ -146,5 +147,7 @@ export async function convertConcernToTask(
     data: { sourceId: `task_${task.id}` },
   });
   log.info({ concernId, taskId: task.id }, 'Concern converted to task');
+  // After the sourceId update, so a failed ordering still leaves the concern converted.
+  await orderAfterSameReviewTask(concern, task.id);
   return task.id;
 }

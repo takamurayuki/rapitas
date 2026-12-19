@@ -27,6 +27,7 @@ const submit = await import('./concern-backlog-submit');
 const queries = await import('./concern-backlog-queries');
 const mutations = await import('./concern-backlog-mutations');
 const service = await import('./concern-backlog-service');
+const { fileNameOfLocation } = await import('./concern-location-file');
 
 describe('concern-backlog-submit', () => {
   it('exposes submitConcern and the service re-exports the same function', () => {
@@ -54,5 +55,61 @@ describe('concern-backlog-mutations', () => {
     expect(mutations.convertConcernToTask).toBe(service.convertConcernToTask);
     expect(await mutations.deleteConcern(Number.MAX_SAFE_INTEGER + 2)).toBe(false);
     expect(await mutations.convertConcernToTask(0)).toBeNull();
+  });
+});
+
+describe('fileNameOfLocation', () => {
+  const check = (table: [string | null | undefined, string | null][]) => {
+    for (const [input, expected] of table) expect(fileNameOfLocation(input)).toBe(expected);
+  };
+
+  it('受入条件の入力から最初のファイル名を取り出す', () => {
+    check([
+      [
+        'rapitas-backend/services/github-issues/issue-task-sync.ts: const GH_LIST_LIMIT',
+        'issue-task-sync.ts',
+      ],
+      ['issue-task-sync.ts の GH_LIST_LIMIT = 200', 'issue-task-sync.ts'],
+      [
+        'verify-command-runner.kill-regression.test.ts: expect(...)',
+        'verify-command-runner.kill-regression.test.ts',
+      ],
+      ['a.ts と b.ts', 'a.ts'],
+      ['app/tasks/[id].tsx:3', '[id].tsx'],
+    ]);
+  });
+
+  it('ファイル名が無い入力は null', () => {
+    check([
+      ['取得の上限を超える', null],
+      ['', null],
+      [null, null],
+      [undefined, null],
+    ]);
+  });
+
+  it('拡張子の境界', () => {
+    check([
+      ['a.tsx', 'a.tsx'],
+      ['a.json', 'a.json'],
+      ['a.jsonl', null],
+      ['a.ts.snap', null],
+      ['see a.md.', 'a.md'],
+    ]);
+  });
+
+  it('日本語に隣接する名前', () => {
+    check([
+      ['修正はfoo.tsで', 'foo.ts'],
+      ['Foo.ts', 'Foo.ts'],
+    ]);
+  });
+
+  it('バックスラッシュ区切り', () => {
+    check([[String.raw`a\b\c.ts`, 'c.ts']]);
+  });
+
+  it('末尾の名前を取る', () => {
+    check([['chart.js/x.ts', 'x.ts']]);
   });
 });
