@@ -4,8 +4,8 @@
  * Writes the completion-criteria rewrite of the answered options (task 2059):
  * checked before the answer slot is claimed, written after it on the revision
  * that was checked. Only a person's answer writes (task 2065). Not responsible
- * for deciding whether an unattended answer
- * may adopt an option (question-criteria-changes.ts).
+ * for deciding whether an unattended answer may adopt an option
+ * (question-criteria-changes.ts).
  */
 import { prisma } from '../../../../config';
 import { ConflictError } from '../../../../middleware/error-handler';
