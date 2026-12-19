@@ -155,6 +155,10 @@ function protectedPathsOf(content: string, block: ParsedQuestionBlock | null): s
  */
 export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQuestionDecision {
   if (input.themeAutoRunStopped) return { action: 'notify', reason: 'theme_stopped' };
+  // Task 2061: the look of a project is only ever a person's choice — notify, never hold.
+  if (input.pause?.cause === 'visual_direction_question') {
+    return { action: 'notify', reason: 'marked' };
+  }
 
   // Protected paths and prisma/schema/ are decided by a human, even when the
   // question could not be adopted anyway (d3: such a question keeps waiting).

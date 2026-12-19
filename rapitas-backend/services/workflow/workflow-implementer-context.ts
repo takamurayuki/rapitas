@@ -38,6 +38,7 @@ import { implementerBoundarySection } from './boundary-conditions-guidance';
 import { implementerEntryPointSection } from './entry-point-guidance';
 import { buildChosenMockSection } from './screen-mock/screen-mock-context';
 import { buildReportBodySection } from './report-deliverable/report-body';
+import { buildVisualDirectionSection } from './visual-direction/visual-direction-document';
 
 export {
   buildDependencyChangeGuidance,
@@ -164,6 +165,8 @@ export async function buildImplementerContext(
   }
   const chosenMock = await buildChosenMockSection(taskId, 'implementer', language); // 1914
   if (chosenMock) ctx += sections.add('chosenMock', `\n\n${chosenMock}`);
+  const visual = await buildVisualDirectionSection(taskId, 'implementer', language); // 2061
+  if (visual) ctx += sections.add('visualDirection', `\n\n${visual}`);
   if (plan) {
     ctx += sections.add('plan', buildPlanSection(texts.planHeader, plan, language));
   }
