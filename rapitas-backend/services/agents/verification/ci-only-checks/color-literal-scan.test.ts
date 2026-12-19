@@ -190,3 +190,40 @@ describe('targets', () => {
     expect(values('src/docs.css', css)).toHaveLength(1);
   });
 });
+
+describe('tailwind arbitrary values', () => {
+  const inClass = (classes: string) => values('a.tsx', `<div className="${classes}" />`);
+
+  test('detects functions and hex joined by underscores', () => {
+    expect(inClass('shadow-[0_4px_10px_rgba(0,0,0,0.5)]')).toEqual(['rgba(0,0,0,0.5)']);
+    expect(inClass('shadow-[0_0_hsl(1,2%,3%)]')).toEqual(['hsl(1,2%,3%)']);
+    expect(inClass('bg-[linear-gradient(90deg,#fff_0%,#000_100%)]')).toEqual(['#fff', '#000']);
+  });
+
+  test('detects underscores in arbitrary properties and templates', () => {
+    expect(inClass('[box-shadow:0_0_rgba(0,0,0,.5)]')).toHaveLength(1);
+    expect(inClass('hover:shadow-[0_0_rgba(0,0,0,.5)]')).toHaveLength(1);
+    expect(values('a.ts', 'const c = `shadow-[0_0_${x}px_rgba(0,0,0,.5)]`;')).toHaveLength(1);
+  });
+
+  test('keeps the written value', () => {
+    expect(inClass('bg-[rgb(0_0_0)]')).toEqual(['rgb(0_0_0)']);
+    expect(inClass('shadow-[0_0_rgb(0_0_0)]')).toEqual(['rgb(0_0_0)']);
+  });
+
+  test('keeps underscores outside arbitrary values', () => {
+    const code = "const a = ['#add_item', '#bed_room', 'my_rgb(1,2,3)'];";
+    expect(values('a.ts', code)).toEqual([]);
+    expect(inClass('shadow-[0_0_var(--x)] bg-[0_hsl(var(--x))]')).toEqual([]);
+    // `_` is not a space in a style sheet.
+    expect(values('a.css', 'a { content: "x-[#add_item]"; }')).toEqual([]);
+  });
+
+  test('leaves variants, url fragments and escaped underscores', () => {
+    expect(inClass('has-[#add_item]:p-1 group-has-[#add_item]/row:p-1 [&_#add_item]:p-1')).toEqual(
+      [],
+    );
+    expect(inClass('bg-[url(/a.svg#add_item)]')).toEqual([]);
+    expect(inClass('content-[a\\_rgb(1,2,3)]')).toEqual([]);
+  });
+});

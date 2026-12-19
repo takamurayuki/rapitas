@@ -26,6 +26,7 @@ import { describePhaseRun, type PhaseRunLabel } from './phase-run-label';
 import { isValidEntityId } from '../../utils/common/id-validation';
 import { TASK_DESCRIPTION_UPDATED_CAUSE } from '../../services/workflow/plan-decision/plan-decision-causes';
 import { isTaskAwaitingCi } from '../../services/workflow/awaiting-ci-lookup';
+import { NOT_TOOL_USAGE, TOOL_USAGE_LOG_TYPE } from '../../services/agents/tool-usage-log';
 
 const log = createLogger('routes:phase-timeline');
 
@@ -83,6 +84,19 @@ const phaseTimelineRoutes = new Elysia({ prefix: '/workflow' }).get(
         }
       }
 
+      // NOTE: Subtracted instead of filtering _count: a filtered count would read
+      // every row of the log table, not only its executionId index.
+      const usageRows = rowByExecutionId.size
+        ? await prisma.agentExecutionLog.findMany({
+            where: {
+              executionId: { in: [...rowByExecutionId.keys()] },
+              logType: TOOL_USAGE_LOG_TYPE,
+            },
+            select: { executionId: true },
+          })
+        : [];
+      const hasUsageRow = new Set(usageRows.map((r) => r.executionId));
+
       const rawExecutions: RawPhaseExecution[] = (config?.agentSessions ?? []).flatMap((session) =>
         session.agentExecutions.map((e) => ({
           id: e.id,
@@ -91,7 +105,7 @@ const phaseTimelineRoutes = new Elysia({ prefix: '/workflow' }).get(
           startedAt: e.startedAt,
           completedAt: e.completedAt,
           createdAt: e.createdAt,
-          logLineCount: e._count.executionLogs,
+          logLineCount: e._count.executionLogs - (hasUsageRow.has(e.id) ? 1 : 0),
         })),
       );
 
@@ -111,7 +125,7 @@ const phaseTimelineRoutes = new Elysia({ prefix: '/workflow' }).get(
         [];
       const verifyLogChunks = verifyExecutionIds.length
         ? await prisma.agentExecutionLog.findMany({
-            where: { executionId: { in: verifyExecutionIds } },
+            where: { executionId: { in: verifyExecutionIds }, ...NOT_TOOL_USAGE },
             select: { executionId: true, logChunk: true },
           })
         : [];

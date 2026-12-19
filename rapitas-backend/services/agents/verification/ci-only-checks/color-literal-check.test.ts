@@ -44,6 +44,17 @@ describe('color literal check', () => {
     expect(catalogEntry('color-literal')?.fixHint).toContain('docs/design/visual.css');
   });
 
+  test('runCiOnlyChecks reports a color inside a Tailwind arbitrary value', async () => {
+    repo = featureRepo(RULES);
+    repo.write(
+      'src/a.tsx',
+      'export const A = () => <div className="shadow-[0_4px_10px_rgba(0,0,0,0.5)]" />;\n',
+    );
+    const check = await colorCheck(repo.dir);
+    expect(check).toMatchObject({ ran: true, ok: false, errorCount: 1 });
+    expect(check?.details).toContain('src/a.tsx:1 rgba(0,0,0,0.5)');
+  });
+
   test('fails on an added hex color in css', async () => {
     repo = featureRepo(RULES);
     repo.write('src/a.css', 'a { color: #ff0000; }\n');

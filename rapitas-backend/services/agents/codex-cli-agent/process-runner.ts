@@ -16,7 +16,7 @@ import type { ChildProcess } from 'child_process';
 import type { AgentExecutionResult, AgentArtifact, GitCommitInfo } from '../base-agent';
 import type { QuestionWaitingState } from '../question-detection';
 import { createLogger } from '../../../config/logger';
-import type { CodexCliAgentConfig } from './types';
+import type { CodexCliAgentConfig, ProcessRunnerCallbacks } from './types';
 import { resolveCliPath } from './types';
 import type { CodexUsageTotals } from './codex-turn-usage';
 import { filterCliDiagnosticOutput } from '../cli-output-filter';
@@ -31,20 +31,7 @@ import { createCodexCloseHandler } from './process-close-handler';
 
 const logger = createLogger('codex-cli-agent/process-runner');
 
-/** Callbacks the runner needs from the owning agent. */
-export type ProcessRunnerCallbacks = {
-  emitOutput: (text: string, isError?: boolean) => void;
-  emitQuestionDetected: (payload: {
-    question: string;
-    questionType: import('../base-agent').QuestionType;
-    questionDetails: import('../question-detection').QuestionDetails | undefined;
-    questionKey: import('../question-detection').QuestionKey | undefined;
-  }) => void;
-  onSessionId: (sessionId: string) => void;
-  onQuestionDetected: (state: QuestionWaitingState) => void;
-  onStatusChange: (status: string) => void;
-  logPrefix: string;
-};
+export type { ProcessRunnerCallbacks } from './types';
 
 /** Mutable state shared between the runner and the agent class. */
 export type ProcessRunnerState = {
