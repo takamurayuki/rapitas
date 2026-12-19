@@ -593,3 +593,5 @@ services/workflow/workflow-role-prompts.no-change.test.ts
 services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.planning-active.test.ts
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.planning-active.test.ts
 services/workflow/protected-bold-markers.test.ts
+# Task 2060: mock design rules follow the repository the task works in.
+services/workflow/screen-mock/screen-mock-design-rules.test.ts

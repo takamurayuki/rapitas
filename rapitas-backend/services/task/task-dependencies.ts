@@ -133,7 +133,7 @@ export function prerequisitesMessage(open: Prerequisite[]): string {
 }
 
 /** The slice of the client this module uses. */
-interface DependencyDb {
+export interface DependencyDb {
   taskDependency: {
     findMany(args: unknown): Promise<Array<DependencyEdge & { dependsOn?: Prerequisite }>>;
     deleteMany(args: unknown): Promise<unknown>;
@@ -141,6 +141,7 @@ interface DependencyDb {
   };
   task: {
     findMany(args: unknown): Promise<Array<{ id: number }>>;
+    updateMany(args: unknown): Promise<{ count: number }>;
   };
   $transaction<T>(fn: (tx: DependencyDb) => Promise<T>): Promise<T>;
 }
@@ -177,13 +178,19 @@ export async function openPrerequisites(taskId: number): Promise<Prerequisite[]>
  *
  * @param taskId - The task that waits / 待つタスク
  * @param requested - Task ids it should wait for / 待つ相手のID
+ * @param guard - Runs first in the same transaction; throwing aborts the save
+ *   / 同じトランザクションで先に走る確認。例外で保存を中止する
  * @returns The stored ids, or why they were refused / 保存結果か拒否理由
  */
 export async function setPrerequisites(
   taskId: number,
   requested: number[],
+  guard?: (tx: Pick<DependencyDb, 'task' | 'taskDependency'>) => Promise<void>,
 ): Promise<{ ok: true; ids: number[] } | DependencyRefusal> {
-  return db.$transaction((tx) => setPrerequisitesInTransaction(tx, taskId, requested));
+  return db.$transaction(async (tx) => {
+    await guard?.(tx);
+    return setPrerequisitesInTransaction(tx, taskId, requested);
+  });
 }
 
 /** 依存の検証と保存を、呼び出し元のトランザクションで行う。 */

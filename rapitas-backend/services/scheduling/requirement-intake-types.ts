@@ -68,6 +68,12 @@ export interface RequirementIntakeDeps {
    * / テーマごとの結果を通知する
    */
   reportOutcome?: (outcome: IntakeOutcome) => Promise<unknown>;
+  /**
+   * Makes the theme's not-yet-started [DOC] task wait for its feature and screen
+   * tasks. Optional so a test fixture without it never reaches the database.
+   * / [DOC] のタスクの依存を同期する
+   */
+  syncDriftDependencies?: (themeId: number) => Promise<unknown>;
   /** Files one task; a falsy result means nothing was created. */
   createTask: (
     payload:

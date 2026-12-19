@@ -25,7 +25,7 @@ export interface SpecDriftFinding {
 export const DRIFT_TASK_PREFIX = '[DOC]';
 
 /** `[F-NN]` as it appears at the start of a filed task's title. */
-const TITLE_FEATURE_LABEL = /^\s*[[［]\s*(F-\d+)\s*[\]］]/;
+export const TITLE_FEATURE_LABEL = /^\s*[[［]\s*(F-\d+)\s*[\]］]/;
 
 /** Feature ids the requirements document declares. */
 function documentedFeatureIds(requirements: string): Set<string> {

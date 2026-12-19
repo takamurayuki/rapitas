@@ -8,7 +8,10 @@
  * NOTE: Inputs are inline so the file also runs against the code before the
  * change: there the import of the entry still works and the verdicts differ.
  */
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 type Row = Record<string, unknown>;
 let row: Row = {};
@@ -337,5 +340,65 @@ describe('settleCriteriaFromResearch — screen mocks', () => {
     const last = transitions[transitions.length - 1];
     expect([last.metadata.round, last.metadata.state]).toEqual([2, 'ready']);
     expect(written[written.length - 1]).toContain('screen-mock-r2');
+  });
+});
+
+// The design rules follow the repository the task works in (#2060).
+describe('design rules of the three mocks', () => {
+  const RAPITAS_RULE = 'AI-generated look';
+  const projects: string[] = [];
+  const project = (visual?: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mock-project-'));
+    projects.push(dir);
+    if (visual) {
+      mkdirSync(join(dir, 'docs', 'design'), { recursive: true });
+      writeFileSync(join(dir, 'docs', 'design', 'visual.md'), visual);
+    }
+    return dir;
+  };
+  afterEach(() => {
+    for (const dir of projects.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  const sentPrompts = async () => {
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+    const sent = sendAIMessage.mock.calls.map(
+      (c) => (c[0] as { messages: { content: string }[] }).messages[0].content,
+    );
+    expect(sent).toHaveLength(3);
+    return sent;
+  };
+
+  it('passes the rapitas rules to the three mocks of a rapitas task', async () => {
+    row.workingDirectory = join(import.meta.dir, '../../../..');
+    for (const prompt of await sentPrompts()) expect(prompt).toContain(RAPITAS_RULE);
+  });
+
+  it('passes the project visual.md to the three mocks', async () => {
+    row.workingDirectory = project('PROJECT-VISUAL-RULE');
+    for (const prompt of await sentPrompts()) {
+      expect(prompt).toContain('PROJECT-VISUAL-RULE');
+      expect(prompt).not.toContain(RAPITAS_RULE);
+    }
+  });
+
+  it('asks to follow the existing screen style without visual.md', async () => {
+    row.workingDirectory = project();
+    for (const prompt of await sentPrompts()) {
+      expect(prompt).toContain('このプロジェクトの既存の画面のスタイル（CSS）に合わせる');
+      expect(prompt).not.toContain('## デザインの決まり');
+      expect(prompt).not.toContain(RAPITAS_RULE);
+    }
+  });
+
+  it('does not fall back to the rapitas rules when the task cannot be read', async () => {
+    findUniqueError = new Error('db down');
+    const { askScreenMock } = await import('./screen-mock-settle');
+    await askScreenMock(
+      { id: 1913, title: '画面を変える' },
+      { round: 1, fromStatus: 'awaiting_question', rejections: [], previous: [], researchMd: '' },
+    );
+    const last = transitions.filter((t) => t.cause === 'screen_mock_question').pop();
+    expect(last?.metadata.failureReason).toBe('generation_failed');
+    expect(sendAIMessage).not.toHaveBeenCalled();
   });
 });
