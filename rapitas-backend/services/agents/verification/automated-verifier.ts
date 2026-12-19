@@ -31,7 +31,7 @@ import {
 } from './verifier-changed-files';
 import { formatProject, lintProject, mergeChecks } from './verifier-project-lint';
 import { testProject, typecheckProject } from './verifier-project-typecheck-test';
-import { runNamedTests } from './named-tests';
+import { docsEvidence } from './existing-test-suite';
 import { coverageCheck, tamperCheck } from './verifier-task-gates';
 import { runCatalogChecks } from './check-catalog/catalog-checks';
 import { namedTestMentions } from './check-catalog/docs-checks';
@@ -164,8 +164,9 @@ async function runChecks(
     if (format) formatParts.push(format);
   }
   // An empty or documentation-only diff selects no tests, so there would be no
-  // measurement. Run the tests its plan / criteria name instead (named-tests.ts;
-  // no triage). The docs exemption below is judged from these same inputs.
+  // measurement. Run the tests its plan / criteria name instead (named-tests.ts), or the
+  // whole suite when a docs check has no means to run (existing-test-suite.ts).
+  const docs = await docsEvidence(workdir, allChanged, options.preferredBaseBranch);
   const namedTests = namedTestMentions(
     options.planContent,
     options.acceptanceCriteria,
@@ -173,10 +174,8 @@ async function runChecks(
   );
   if (!exempt && (allChanged.length === 0 || isDocsOnlyChange(allChanged))) {
     const names = [options.planContent, ...(options.acceptanceCriteria ?? [])];
-    const named = await timeCheck('test', () => runNamedTests(workdir, names), {
-      project: 'named',
-    });
-    if (named) testParts.push(named);
+    const extra = await timeCheck('test', () => docs.runTests(names), { project: docs.project });
+    if (extra) testParts.push(extra);
   }
 
   const coverage = timeCheckSync('coverage', () =>
@@ -225,7 +224,7 @@ async function runChecks(
     ...(formatParts.length > 0 ? [mergeChecks('format', formatParts)] : []),
     ...(generatedSync ? [generatedSync] : []),
     ...parity,
-    ...catalog,
+    ...docs.mark(catalog),
     ...noChange,
     ...(report.kind === 'violation' ? [reportViolationCheck(report.files)] : []),
     ...ciOnly,

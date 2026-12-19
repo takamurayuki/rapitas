@@ -70,18 +70,34 @@ export interface DocsClaimRepo {
   cleanup: () => void;
 }
 
+/** Which documentation check scripts the repository carries. */
+export type DocScripts = 'both' | 'style-only' | 'drift-only' | 'none';
+
+function docFiles(which: DocScripts): string[] {
+  const style = which === 'both' || which === 'style-only';
+  const drift = which === 'both' || which === 'drift-only';
+  return REAL_DOC_FILES.filter((rel) => {
+    if (rel.includes('check-docs-style')) return style;
+    return rel.includes('docs-drift') ? drift : true;
+  });
+}
+
 /**
  * A repository with the real documentation checks and a passing `node:test`
  * file (`t/ok.test.cjs`, 2 tests) in the base. The import-graph and todo
  * scripts are left out: no claim test reads them and each costs a `node` spawn.
  *
  * @param extraBase - Further files to commit in the base / ベースに追加するファイル
+ * @param opts.docScripts - Which docs check scripts exist (default both) / 置くスクリプト
  * @returns The repository handle / リポジトリ
  */
-export function makeDocsClaimRepo(extraBase: Record<string, string> = {}): DocsClaimRepo {
+export function makeDocsClaimRepo(
+  extraBase: Record<string, string> = {},
+  opts: { docScripts?: DocScripts } = {},
+): DocsClaimRepo {
   const catalog = makeCatalogRepo(
     {
-      ...Object.fromEntries(REAL_DOC_FILES.map((rel) => [rel, fromRepo(rel)])),
+      ...Object.fromEntries(docFiles(opts.docScripts ?? 'both').map((rel) => [rel, fromRepo(rel)])),
       'scripts/docs/docs-style-ignore.json': '{"exceptions":[]}\n',
       'scripts/docs/docs-drift-ignore.json': '{"paths":[],"illustrativeNameDocs":[]}\n',
       'scripts/docs/env-baseline.json': '{"undocumented":[]}\n',

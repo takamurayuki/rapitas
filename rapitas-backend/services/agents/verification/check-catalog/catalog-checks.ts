@@ -14,7 +14,7 @@ import { runCmd, type CmdResult } from '../verify-command-runner';
 import { timeCheck } from '../check-timing';
 import { MAX_DETAIL_CHARS, type VerificationCheck } from '../verification-check-types';
 import { TODO_CEILINGS } from './catalog';
-import { docsOnlyChecks, mixedDocsStyleChecks } from './docs-checks';
+import { DRIFT_SCRIPT, docsOnlyChecks, mixedDocsStyleChecks } from './docs-checks';
 import { attributeWorkingTree, scanForSecrets } from './presave-scan';
 
 /** Each script walks the whole repository; a minute is far above the measured run time. */
@@ -117,7 +117,7 @@ export async function docsDriftCheck(
   workdir: string,
   allChanged: string[],
 ): Promise<VerificationCheck> {
-  const res = await runScript(workdir, 'scripts/docs/check-docs-drift.cjs', ' --json');
+  const res = await runScript(workdir, DRIFT_SCRIPT, ' --json');
   if (!res) return notRun('docs-drift', 'docs-drift: script not present (skipped)');
   if (brokenRun(res)) return notRun('docs-drift', 'docs-drift: script did not finish (skipped)');
   let problems: DriftProblem[];

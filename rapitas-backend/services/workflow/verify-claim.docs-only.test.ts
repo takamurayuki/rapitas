@@ -161,3 +161,86 @@ describe('legacy-docs-marker-without-named-proof-is-rejected', () => {
     expect(verdictOf(measured)).toMatchObject({ kind: 'rejected', code: 'tests-not-run' });
   });
 });
+
+describe('a project without the documentation checks', () => {
+  const REASON = 'このプロジェクトには文書の検査が無いので、既存のテストの実行が要る';
+  const noStyle: Check = { ...docsStyle, ran: false, noMeans: true };
+  const noDrift: Check = { ...docsDrift, ran: false, noMeans: true };
+  const suite: Check = { name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 5 };
+  // NOTE: no docs-no-named-tests mark: the branch must not depend on it.
+  const absentJob = (checks: Check[], over: Partial<MeasuredJob> = {}) =>
+    codeJob({ checks: [docsOnly, ...checks], ...over });
+  const passing = (passed: number) => claimBlock({ tests: { ran: true, failed: 0, passed } });
+
+  test('文書検査の無いプロジェクトは一式の通過で受理する（判定）', () => {
+    const v = checkVerifyClaim(passing(5), absentJob([suite, noStyle, noDrift]));
+    expect(v).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
+  });
+
+  test('通過1件は受理する', () => {
+    const one = { ...suite, passedCount: 1 };
+    const v = checkVerifyClaim(passing(1), absentJob([one, noStyle, noDrift]));
+    expect(v).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
+  });
+
+  test.each([
+    ['not run', { ...noTest }],
+    ['unverifiable', { ...suite, unverifiable: true }],
+    ['indeterminate', { ...suite, indeterminate: true }],
+    ['zero passed', { ...suite, passedCount: 0 }],
+    ['no count', { ...suite, passedCount: undefined }],
+  ] as Array<[string, Check]>)(
+    '一式が未実行・失敗・検証不能・0件なら理由つきで差し戻す: %s',
+    (_label, check) => {
+      const v = checkVerifyClaim(passing(0), absentJob([check, noStyle, noDrift]));
+      expect(v).toMatchObject({ kind: 'rejected', code: 'docs-checks-not-run' });
+      expect(v.kind === 'rejected' && v.message).toContain(REASON);
+    },
+  );
+
+  test.each([
+    ['failed', { ok: false }],
+    ['unverifiable', { unverifiable: true }],
+  ])('一式が未実行・失敗・検証不能・0件なら理由つきで差し戻す: job %s', (_label, over) => {
+    const red = { ...suite, ok: false, errorCount: 1 };
+    const v = checkVerifyClaim(passing(5), absentJob([red, noStyle, noDrift], over));
+    expect(v).toMatchObject({ kind: 'rejected', code: 'job-not-ok' });
+    expect(v.kind === 'rejected' && v.message).toContain(REASON);
+  });
+
+  test('a failed job with the docs checks available carries no such reason', () => {
+    const measured = codeJob({ ok: false, checks: [docsOnly, noTest, docsDrift, docsStyle] });
+    const v = checkVerifyClaim(docsClaim(), measured);
+    expect(v.kind === 'rejected' && v.message).not.toContain(REASON);
+  });
+
+  test('不在でもtestsの件数を照合する', () => {
+    const v = checkVerifyClaim(passing(4), absentJob([suite, noStyle, noDrift]));
+    expect(v).toMatchObject({ kind: 'rejected', code: 'count-mismatch' });
+  });
+
+  test('docs-styleだけある場合は両方の通過を求める', () => {
+    const ok = checkVerifyClaim(passing(5), absentJob([suite, docsStyle, noDrift]));
+    expect(ok).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
+    for (const style of [
+      { ...docsStyle, ran: false },
+      { ...docsStyle, ok: false, errorCount: 1 },
+      { ...docsStyle, unverifiable: true },
+    ]) {
+      const v = checkVerifyClaim(passing(5), absentJob([suite, style, noDrift]));
+      expect(v).toMatchObject({ kind: 'rejected', code: 'docs-checks-not-run' });
+    }
+    const untested = checkVerifyClaim(docsClaim(), absentJob([noTest, docsStyle, noDrift]));
+    expect(untested).toMatchObject({ kind: 'rejected', code: 'docs-checks-not-run' });
+  });
+
+  test('drift-onlyでも両方の通過を求める', () => {
+    const ok = checkVerifyClaim(passing(5), absentJob([suite, noStyle, docsDrift]));
+    expect(ok).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
+    const notRun = { ...docsDrift, ran: false };
+    const v = checkVerifyClaim(passing(5), absentJob([suite, noStyle, notRun]));
+    expect(v).toMatchObject({ kind: 'rejected', code: 'docs-checks-not-run' });
+    const untested = checkVerifyClaim(docsClaim(), absentJob([noTest, noStyle, docsDrift]));
+    expect(untested).toMatchObject({ kind: 'rejected', code: 'docs-checks-not-run' });
+  });
+});

@@ -34,7 +34,7 @@ const PLAYWRIGHT_IMPORT_RE =
  * Playwright instead would need browsers and a dev server inside the gate;
  * E2E is covered by the runtime browser check and CI.
  */
-function isPlaywrightSpec(projectRoot: string, file: string): boolean {
+export function isPlaywrightSpec(projectRoot: string, file: string): boolean {
   try {
     return PLAYWRIGHT_IMPORT_RE.test(readFileSync(join(projectRoot, file), 'utf8'));
   } catch {
