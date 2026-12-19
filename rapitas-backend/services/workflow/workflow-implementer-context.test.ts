@@ -110,9 +110,9 @@ describe('buildImplementerContext', () => {
   mock.module('../../config/database', () => ({
     prisma: {
       workflowTransition: {
-        // A chosen screen mock is a different row: this suite has none.
+        // A chosen mock or visual direction is a different row: this suite has none.
         findFirst: async (a: { where: { cause?: string } }) =>
-          a.where.cause === 'screen_mock_chosen' ? null : stopRow,
+          /_chosen$/.test(a.where.cause ?? '') ? null : stopRow,
         findMany: async () => [],
       },
     },
@@ -190,6 +190,27 @@ describe('buildImplementerContext', () => {
       stopRow = null;
     }
   });
+
+  // Task 2059: the instruction has to reach the role that writes the question.
+  test.each(['ja', 'en'] as const)(
+    'tells the implementer about criteriaChanges (%s)',
+    async (lang) => {
+      const task = { title: 'docs', description: null };
+      const { buildRoleTexts } = await import('./workflow-role-prompts');
+      const roleTexts = buildRoleTexts(987654321, task, lang);
+      const ctx = await buildImplementerContext(
+        987654321,
+        task,
+        lang,
+        'lightweight',
+        'INFO',
+        roleTexts.implementer,
+        roleTexts.questionFormat,
+        'S',
+      );
+      expect(ctx).toContain('"criteriaChanges"');
+    },
+  );
 
   test.each(['ja', 'en'] as const)(
     'includes the prisma guidance block for %s',

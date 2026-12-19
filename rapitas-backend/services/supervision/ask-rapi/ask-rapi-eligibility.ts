@@ -12,6 +12,7 @@ import {
   parseQuestionOptionsBlock,
   type ParsedQuestionBlock,
 } from '../../workflow/question-options-parser';
+import { hasCriteriaChanges } from '../../workflow/question-criteria-changes';
 import { categorizeQuestion, categorizeRecord } from '../answer-records/question-category';
 import type {
   AnswerRecordQuestion,
@@ -103,7 +104,11 @@ export function judgeAskEligibility(input: AskEligibilityInput): AskEligibility 
   if (task.stopping) return no('stopping');
   if (
     options.some(
-      (o) => o.planRevision === true || o.planImpact === 'criteria' || o.planImpact === 'approach',
+      (o) =>
+        o.planRevision === true ||
+        o.planImpact === 'criteria' ||
+        o.planImpact === 'approach' ||
+        hasCriteriaChanges(o),
     )
   ) {
     return no('revision_route');

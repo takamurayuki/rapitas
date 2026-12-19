@@ -8,11 +8,13 @@
  */
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
+import { judgeCriteriaAutoAdopt } from '../../../../services/workflow/question-criteria-changes';
 import { readHumanHoldQuestionIds } from '../../../../services/workflow/plan-question-heavy-option';
 import {
   composeAutoAnswerText,
   isQuestionBlockEligibleForAutoAnswer,
   parseQuestionOptionsBlock,
+  type ParsedQuestionOption,
 } from '../../../../services/workflow/question-options-parser';
 import { writeWorkflowFile } from '../../../../services/workflow/workflow-file-utils';
 
@@ -40,6 +42,18 @@ export async function adoptRecommendedAnswer(taskId: number): Promise<boolean> {
     log.warn(
       { taskId },
       '[plan-question] question.md no longer adoptable — leaving it for a human',
+    );
+    return false;
+  }
+
+  // NOTE: Task 2059 — before the note is written, so a refused question is left untouched.
+  const recommended = block.questions.map(
+    (q) => q.options.find((o) => o.key === q.recommended) as ParsedQuestionOption,
+  );
+  if (!judgeCriteriaAutoAdopt(recommended)) {
+    log.warn(
+      { taskId },
+      '[plan-question] recommendation changes the criteria — leaving it for a human',
     );
     return false;
   }

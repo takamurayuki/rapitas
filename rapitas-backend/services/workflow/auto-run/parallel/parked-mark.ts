@@ -10,7 +10,14 @@
  */
 
 /** Why a task was parked. */
-export type ParkKind = 'overlap' | 'recheck' | 'dependency' | 'operator' | 'approval' | 'decision';
+export type ParkKind =
+  | 'overlap'
+  | 'recheck'
+  | 'dependency'
+  | 'operator'
+  | 'approval'
+  | 'decision'
+  | 'visual_direction';
 
 // NOTE: 'approval' (task 1736) — a plan waiting for a human gives its slot back and waits here.
 const PARK_KINDS: ReadonlyArray<ParkKind> = [
@@ -21,6 +28,8 @@ const PARK_KINDS: ReadonlyArray<ParkKind> = [
   'approval',
   // Task 1595: a selected, not yet dequeued task that came to wait on a human.
   'decision',
+  // Task 2061: another screen task of the theme asks for the visual direction.
+  'visual_direction',
 ];
 
 /** Every parked mark starts with this; buildParkResult keeps `parked` the first key. */
@@ -79,6 +88,8 @@ export interface ParkHoldInputs {
   workflowStatus?: string | null;
   /** Whether the parked task still waits on a human (decision waits). */
   decisionPending?: boolean;
+  /** Whether the asking task still waits (visual_direction waits). */
+  visualQuestionPending?: boolean;
 }
 
 /** A stored result as a plain JSON object, or null when it is not one. */
@@ -224,5 +235,7 @@ export function isParkStillHeld(mark: ParkMark, inputs: ParkHoldInputs): boolean
     case 'decision':
       // Only a positive "nothing to decide" ends the wait.
       return inputs.decisionPending !== false;
+    case 'visual_direction':
+      return inputs.visualQuestionPending !== false;
   }
 }

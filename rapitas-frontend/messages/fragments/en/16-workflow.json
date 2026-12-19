@@ -107,6 +107,7 @@
       "reasonLabel": "Tell us how they differ (three new mocks will be made)",
       "reasonPlaceholder": "e.g. Put the list higher. Keep the current colors.",
       "submitNone": "Send the reason and regenerate",
+      "rejectHint": "Enter what you want changed to regenerate",
       "chosenAnswer": "{id}: {summary}",
       "blockedTitle": "The mocks cannot be shown, so nothing can be chosen",
       "commentPlaceholder": "Comment on this place",

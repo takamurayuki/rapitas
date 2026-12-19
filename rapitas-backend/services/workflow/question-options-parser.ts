@@ -12,8 +12,14 @@
  * is a deliberate duplicate of that parsing logic.
  */
 
+import { readCriteriaChanges, type CriteriaChange } from './question-criteria-changes';
+
 /** One selectable option within a {@link ParsedQuestion}. */
 export interface ParsedQuestionOption {
+  /** Completion-criteria lines this option rewrites (task 2059). / 書き換える完了条件 */
+  criteriaChanges?: CriteriaChange[];
+  /** `criteriaChanges` was given but unreadable; never adopted unattended. / 形が不正 */
+  criteriaChangesInvalid?: true;
   /** Short key the recommendation/selection is recorded under (e.g. "A"). / 選択キー */
   key: string;
   /** Button label / 選択肢の表示文 */
@@ -133,6 +139,7 @@ export function parseQuestionOptionsBlock(content: string): ParsedQuestionBlock 
             o.planImpact === 'none'
               ? { planImpact: o.planImpact }
               : {}),
+            ...readCriteriaChanges(o),
           });
         }
       }
