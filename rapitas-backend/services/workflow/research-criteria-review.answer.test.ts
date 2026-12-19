@@ -77,6 +77,28 @@ describe('applying the answer', () => {
     });
   });
 
+  const adoptAnswer = [{ questionId: CRITERIA_QUESTION_ID, selectedKey: 'adopt' }];
+  const mark = { rapiDelegation: { category: 'criteria_adoption', activationId: 'a' } };
+
+  it('自動の回答は期待する版を指定し、版が無ければ書かない', async () => {
+    for (const answerMeta of [{ reason: 'auto_recommended' }, mark]) {
+      writeTaskCriteria.mockClear();
+      const versioned = { ...meta, criteriaRevision: 'rev-asked' };
+      await applyCriteriaReviewSelection(7, versioned, adoptAnswer, answerMeta);
+      expect(writeTaskCriteria.mock.calls[0][1]).toMatchObject({
+        expectedCriteriaRevision: 'rev-asked',
+      });
+      writeTaskCriteria.mockClear();
+      expect(await applyCriteriaReviewSelection(7, meta, adoptAnswer, answerMeta)).toBe(false);
+      expect(writeTaskCriteria).not.toHaveBeenCalled();
+    }
+  });
+
+  it('人の回答は版を指定しない', async () => {
+    await applyCriteriaReviewSelection(7, { ...meta, criteriaRevision: 'rev-asked' }, adoptAnswer);
+    expect(writeTaskCriteria.mock.calls[0][1]).not.toHaveProperty('expectedCriteriaRevision');
+  });
+
   it('leaves the criteria alone for any other answer', async () => {
     expect(
       await applyCriteriaReviewSelection(7, meta, [
@@ -98,7 +120,13 @@ describe('applying the answer', () => {
 describe('the block the screen reads', () => {
   it('parses as choices for a fixable review and as a form for a missing purpose', async () => {
     const { parseQuestionOptionsBlock } = await import('./question-options-parser');
-    await settleCriteriaFromResearch(7, research(REVISE));
+    await settleCriteriaFromResearch(
+      7,
+      research({
+        ...REVISE,
+        proposed: ['dev-pull.test.cjs のテストが通る', '失敗の理由がログに残る'],
+      }),
+    );
     const fixable = parseQuestionOptionsBlock(written[0].body);
     expect(fixable?.questions[0]).toMatchObject({ recommended: 'adopt', freeTextRequired: false });
 
