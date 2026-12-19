@@ -23,7 +23,10 @@ export interface TransitionRow {
 export interface World {
   clock: number;
   transitions: TransitionRow[];
-  tasks: Record<number, { description?: string | null; workflowMode?: string | null }>;
+  tasks: Record<
+    number,
+    { description?: string | null; workflowMode?: string | null; workflowStatus?: string | null }
+  >;
   plans: Record<number, string | null>;
   research: Record<number, string | null>;
   sets: Record<number, ThemeActiveSet>;
@@ -121,7 +124,8 @@ export function fakePrisma(w: World) {
         return {
           id: a.where.id,
           description: t.description ?? null,
-          workflowStatus: 'plan_approved',
+          // An explicit null is a real status (never started), so only an absent key defaults.
+          workflowStatus: t.workflowStatus === undefined ? 'plan_approved' : t.workflowStatus,
           workflowMode: t.workflowMode ?? null,
         };
       },
