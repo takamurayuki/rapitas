@@ -4,12 +4,13 @@
  * 名指しファイルを import するテストだけが、パスで一覧に載ることを確かめる。
  */
 import { describe, it, expect } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import * as material from './related-tests-material';
 import {
   MAX_RELATED_TESTS_CHARS,
   MAX_TEST_FILES_PER_TARGET,
   importsTarget,
   loadImportScanner,
-  setScannerPathForTest,
   renderRelatedTests,
   type ImportScanner,
   type RelatedTestsDeps,
@@ -29,6 +30,16 @@ function deps(files: Record<string, string>, grep?: (args: string[]) => Promise<
   };
   return d;
 }
+
+describe('解析器の読み込み方', () => {
+  it('scan-imports.cjs の2関数を静的 import で使う', () => {
+    const source = readFileSync(new URL('./related-tests-material.ts', import.meta.url), 'utf8');
+    expect(source).toMatch(
+      /^import\s*\{\s*extractImports,\s*resolveSpecifier,?\s*\}\s*from\s*'[^']*scripts\/import-graph\/scan-imports\.cjs';/m,
+    );
+    expect(scan.extractImports(source).map((i) => i.spec)).not.toContain('node:module');
+  });
+});
 
 describe('import の書き方の違いを解決する', () => {
   const t = 'services/x.test.ts';
@@ -225,22 +236,33 @@ describe('renderRelatedTests', () => {
     expect(section).not.toContain('該当なし');
   });
 
-  it('存在しないパスでは loadImportScanner が null を返す', () => {
-    setScannerPathForTest('../no/such/scan-imports.cjs');
+  it('解析器が無いと loadImportScanner が null を返す', async () => {
+    material.setImportScannerForTest(null);
     try {
       expect(loadImportScanner()).toBeNull();
+      const d = deps({ 'services/a.test.ts': "import './plan-auto-approve';" });
+      const { section, notes } = await renderRelatedTests('/r', [TARGET], d);
+      expect(section.split('\n')).toHaveLength(2);
+      expect(section).toContain('import 解析器を読み込めないため');
+      expect(notes).toEqual([]);
     } finally {
-      setScannerPathForTest(null);
+      material.setImportScannerForTest(undefined);
     }
   });
 
   it('形が不正な scanner は読込失敗として扱う', () => {
-    // 読み込めても extractImports / resolveSpecifier が関数でないモジュール
-    setScannerPathForTest('../../../../../package.json');
-    try {
-      expect(loadImportScanner()).toBeNull();
-    } finally {
-      setScannerPathForTest(null);
+    // extractImports / resolveSpecifier が両方とも関数でなければ使わない
+    for (const broken of [
+      { name: 'not-a-scanner' },
+      { extractImports: () => [] },
+      { resolveSpecifier: () => null },
+    ]) {
+      material.setImportScannerForTest(broken);
+      try {
+        expect(loadImportScanner()).toBeNull();
+      } finally {
+        material.setImportScannerForTest(undefined);
+      }
     }
     expect(typeof loadImportScanner()?.extractImports).toBe('function');
   });
