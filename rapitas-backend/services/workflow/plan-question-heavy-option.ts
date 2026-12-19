@@ -99,8 +99,8 @@ function judgeSentence(sentence: string, out: Set<HeavyKind>): void {
 /**
  * The questions whose recommended option is heavy.
  *
- * Only the option's `label` and `consequence` are read: `recommendedReason`
- * and the body usually describe the REJECTED options.
+ * Only the option's `label`, `consequence` and the `to` of its `criteriaChanges`
+ * are read: `recommendedReason` and the body usually describe the REJECTED options.
  *
  * @param block - Parsed `json:options` content / パース済みブロック
  * @returns One entry per heavy question; [] when none / 重い推奨案の一覧
@@ -110,7 +110,8 @@ export function findHeavyRecommendations(block: ParsedQuestionBlock): HeavyRecom
     const option = q.options.find((o) => o.key === q.recommended);
     if (!option) return [];
     const kinds = new Set<HeavyKind>();
-    for (const text of [option.label, option.consequence ?? '']) {
+    const rewrites = (option.criteriaChanges ?? []).map((c) => c.to);
+    for (const text of [option.label, option.consequence ?? '', ...rewrites]) {
       for (const sentence of text.replace(/`/g, '').split(/[。；;\n]/)) {
         judgeSentence(sentence, kinds);
       }

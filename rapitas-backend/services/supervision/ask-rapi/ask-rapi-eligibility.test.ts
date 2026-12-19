@@ -122,6 +122,20 @@ describe('judgeAskEligibility — the 13 rows in order', () => {
       }),
       'revision_route',
     ],
+    ...[[{ from: '速い', to: '1秒以内' }], null].map(
+      (criteriaChanges): [string, AskEligibilityInput, string] => [
+        `9 revision_route: criteriaChanges ${JSON.stringify(criteriaChanges)}`,
+        input({
+          content: question({
+            options: [
+              { key: 'A', label: '短いポーリング', planImpact: 'none', criteriaChanges },
+              { key: 'B', label: '長い要求' },
+            ],
+          }),
+        }),
+        'revision_route',
+      ],
+    ),
     [
       '11 not_implementer_phase',
       input({ task: task({ workflowStatus: 'plan_approved' }) }),
