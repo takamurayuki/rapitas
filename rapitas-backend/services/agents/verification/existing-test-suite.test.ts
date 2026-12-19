@@ -22,6 +22,9 @@ const PKG = { 'package.json': '{"name":"f","private":true}\n' };
 const STYLE = 'scripts/docs/check-docs-style.cjs';
 const DRIFT = 'scripts/docs/check-docs-drift.cjs';
 const DOCS = ['docs/a.md'];
+// NOTE: split on purpose. The literal import text would make the gate read THIS file as a
+// Playwright spec and silently leave it out of the run (related-tests.ts).
+const PLAYWRIGHT_SPEC = `import { test } from '@playwright${'/'}test';\n`;
 
 const repos: CatalogRepo[] = [];
 afterEach(() => {
@@ -130,7 +133,7 @@ describe('the existing test suite', () => {
 
   test(
     'Playwrightのspecだけなら差し戻す',
-    () => refused({ 'e2e/a.spec.ts': "import { test } from '@playwright/test';\n" }, '1件も無い'),
+    () => refused({ 'e2e/a.spec.ts': PLAYWRIGHT_SPEC }, '1件も無い'),
     LIMIT_MS,
   );
 
