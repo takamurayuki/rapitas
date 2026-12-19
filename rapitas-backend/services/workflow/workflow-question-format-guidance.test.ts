@@ -3,6 +3,7 @@ import {
   QUESTION_FORMAT_GUIDANCE_JA,
   QUESTION_FORMAT_GUIDANCE_EN,
 } from './workflow-question-format-guidance';
+import { buildRoleTexts } from './workflow-role-prompts';
 
 describe('kind field guidance (task 965)', () => {
   test('ja guidance documents execution_continuation/completion_confirmation and existing mutatesGate text is preserved', () => {
@@ -102,5 +103,17 @@ describe('criteriaChanges guidance (task 2059)', () => {
     ],
   ])('%s guidance says a criteria rewrite waits for a person (task 2065)', (_, text, rule) => {
     expect(text).toContain(rule);
+  });
+});
+
+// Task 2065: the rule has to arrive through the entry that hands each role its texts.
+describe('buildRoleTexts の questionFormat (task 2065)', () => {
+  test.each([
+    ['ja', '推奨に指定しても自動採用されず、人の回答を待つ'],
+    ['en', 'is never auto-adopted even when recommended; it waits for a person'],
+  ] as const)('tells the implementer about criteriaChanges (%s)', (language, rule) => {
+    const { questionFormat } = buildRoleTexts(2065, { title: 't', description: null }, language);
+    expect(questionFormat).toContain('criteriaChanges');
+    expect(questionFormat).toContain(rule);
   });
 });
