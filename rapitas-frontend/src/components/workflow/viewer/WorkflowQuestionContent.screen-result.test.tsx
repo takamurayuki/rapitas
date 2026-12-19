@@ -173,3 +173,32 @@ describe('WorkflowQuestionContent result check wiring', () => {
     expect(confirmMock).not.toHaveBeenCalled();
   });
 });
+
+describe('WorkflowQuestionContent result check without a mock (#2056)', () => {
+  it('renders a no-mock result check', async () => {
+    const md = resultQuestion().replace(
+      /```json:screen-result\n[\s\S]*?\n```/,
+      '```json:screen-result\n' +
+        JSON.stringify({ round: 1, htmlBase64: null, imageUrl: null, darkImageUrl: null }) +
+        '\n```',
+    );
+    renderContent(md);
+    await ready();
+    expect(screen.getByTestId('screen-mock-result-check')).toBeInTheDocument();
+    expect(screen.getByText('imageMissing')).toBeInTheDocument();
+    expect(screen.queryByText('mockTitle')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'ok' })).toBeEnabled();
+  });
+
+  it('treats a failed image as no image without a mock', async () => {
+    fetchMock.mockClear();
+    const md = resultQuestion().replace(/"htmlBase64":"[^"]*"/, '"htmlBase64":null');
+    renderContent(md);
+    await ready();
+    fireEvent.error(screen.getByAltText('imageAlt'));
+    expect(screen.getByText('imageMissing')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ok' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(bodyOf().selections).toEqual([{ questionId: 'screen-result-r1', selectedKey: 'ok' }]);
+  });
+});

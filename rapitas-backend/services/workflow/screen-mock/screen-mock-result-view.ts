@@ -5,36 +5,47 @@
  * show the chosen mock beside the finished screen. Not responsible for the question text
  * (screen-mock-result-question.ts) or for serving the image (screen-mock-result-image.ts).
  */
-import { lstat } from 'node:fs/promises';
-import { MAX_RESULT_IMAGE_BYTES, resultImageFile } from './screen-mock-result-image';
+// NOTE: No size or type check of its own (lstat was removed): a second copy of the window's rules
+// offered files the window refused, such as a non-PNG (#2056).
+import { fsResultImageIo, readResultImage } from './screen-mock-result-image';
 
 /** What the view block is built from. */
 export interface ResultViewInput {
   taskId: number;
   round: number;
-  /** The chosen mock's HTML / 選んだ案の HTML */
-  html: string;
+  /** The chosen mock's HTML, or null when no mock was chosen / 選んだ案の HTML。案が無ければ null */
+  html: string | null;
+  /** False when there is no servable light image (only without a mock) / 配信できる画像が無ければ false */
+  hasImage?: boolean;
   /** Whether a dark-mode image was taken / 暗い表示の画像があるか */
   hasDark: boolean;
 }
 
 /**
- * Whether a non-empty dark-mode image is there. Any failure means "no dark image": the dark view
- * is optional, so it is simply not offered.
+ * Whether the image window would serve this screenshot: the window's own read decides.
  *
  * @param worktree - Worktree root, or null / worktree のルート
- * @returns True when the file has at least one byte / 1バイト以上なら true
+ * @param name - `result` or `result-dark` / 名前
+ * @returns True only when the window would answer with the image / 配信できる場合だけ true
  */
-export async function hasDarkResultImage(worktree: string | null): Promise<boolean> {
-  const file = worktree ? resultImageFile(worktree, 'result-dark') : null;
-  if (!file) return false;
-  try {
-    // Same test the window applies (no link, 1 byte to 5MB), so an offered image is one it serves.
-    const info = await lstat(file);
-    return info.isFile() && info.size > 0 && info.size <= MAX_RESULT_IMAGE_BYTES;
-  } catch {
-    return false;
-  }
+export async function isServableResultImage(
+  worktree: string | null,
+  name: 'result' | 'result-dark',
+): Promise<boolean> {
+  if (!worktree) return false;
+  // NOTE: The task id only reaches worktreeOf, which is replaced here.
+  const io = { ...fsResultImageIo, worktreeOf: async () => worktree };
+  return (await readResultImage(0, name, io)).kind === 'ok';
+}
+
+/**
+ * Whether a servable dark-mode image is there. The dark view is optional.
+ *
+ * @param worktree - Worktree root, or null / worktree のルート
+ * @returns True when the file can be served / 配信できれば true
+ */
+export function hasDarkResultImage(worktree: string | null): Promise<boolean> {
+  return isServableResultImage(worktree, 'result-dark');
 }
 
 /**
@@ -49,8 +60,8 @@ export function buildResultViewBlock(input: ResultViewInput): string {
   const query = `?round=${input.round}`;
   const payload = {
     round: input.round,
-    htmlBase64: Buffer.from(input.html, 'utf-8').toString('base64'),
-    imageUrl: `${base}/result${query}`,
+    htmlBase64: input.html === null ? null : Buffer.from(input.html, 'utf-8').toString('base64'),
+    imageUrl: input.hasImage === false ? null : `${base}/result${query}`,
     darkImageUrl: input.hasDark ? `${base}/result-dark${query}` : null,
   };
   return `\n\`\`\`json:screen-result\n${JSON.stringify(payload)}\n\`\`\`\n`;

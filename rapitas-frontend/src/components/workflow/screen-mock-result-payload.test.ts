@@ -95,3 +95,33 @@ describe('parseScreenResult', () => {
     });
   });
 });
+
+// A task with no chosen mock (#2056): the backend sends a null mock, with or without an image.
+describe('parseScreenResult without a mock', () => {
+  const url = '/workflow/tasks/9/screen-result/result?round=2';
+
+  it('reads a result check with neither a mock nor an image', () => {
+    const r = parseScreenResult(body({ htmlBase64: null, imageUrl: null }));
+    expect(r?.ok && r.view).toMatchObject({ html: null, imageUrl: null, darkImageUrl: null });
+  });
+
+  it('reads a result check without a mock that has an image', () => {
+    const r = parseScreenResult(body({ htmlBase64: null }));
+    expect(r?.ok && r.view).toMatchObject({ html: null, imageUrl: url });
+  });
+
+  it('keeps the mock checks as they were', () => {
+    // A chosen mock always has an image path; a missing mock key is not the same as null.
+    expect(parseScreenResult(body({ imageUrl: null }))).toMatchObject({
+      ok: false,
+      reason: 'invalid_json',
+    });
+    expect(parseScreenResult(body({ htmlBase64: undefined }))).toMatchObject({
+      ok: false,
+      reason: 'decode',
+    });
+    expect(
+      parseScreenResult(body({ htmlBase64: null, imageUrl: 'https://evil.test/a.png' })),
+    ).toMatchObject({ ok: false, reason: 'invalid_json' });
+  });
+});

@@ -86,6 +86,7 @@ mock.module('../../../utils/ai-client', () => ({ sendAIMessage }));
 
 const { settleCriteriaFromResearch } = await import('../research-criteria-review');
 const { parseQuestionOptionsBlock } = await import('../question-options-parser');
+const { keptPartHasScreen } = await import('./screen-mock-split-scope');
 
 const fitBlock = (extra: string) =>
   `調査\n\`\`\`json task-fit\n{"plannedFiles":["rapitas-frontend/src/a.tsx"],"kinds":["screen"]${extra}}\n\`\`\``;
@@ -175,6 +176,16 @@ describe('settleCriteriaFromResearch — screen mocks', () => {
       expect(sendAIMessage).not.toHaveBeenCalled();
       splitRow = null;
       expect(await raiseScreenMockAfterAnswer(1913)).toBe(true);
+    });
+
+    it('split part with src tsx raises mocks', async () => {
+      splitRow = kept(['src/store/subjects.ts', 'src\\pages\\SubjectDetailPage.tsx']);
+      expect(await settleCriteriaFromResearch(1913, screenResearch)).toBe(true);
+      expect(sendAIMessage).toHaveBeenCalledTimes(3);
+      // The entry that decides it: src/ screen files count outside rapitas-frontend/ too.
+      expect(await keptPartHasScreen(1913)).toBe(true);
+      splitRow = kept(['src/store/subjects.ts', 'src/pages/SubjectDetailPage.test.tsx']);
+      expect(await keptPartHasScreen(1913)).toBe(false);
     });
 
     it.each([

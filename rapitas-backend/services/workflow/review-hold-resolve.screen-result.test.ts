@@ -59,11 +59,17 @@ const publishAfterReviewOverride = mock(async (..._a: unknown[]) => 'completed')
 mock.module('./review-hold-publish', () => ({ publishAfterReviewOverride }));
 mock.module('./verify-completion-inflight', () => ({ registerVerifyCompletion: () => {} }));
 
+// Without a mock the diff decides (#2056); the task here changes no screen file.
+mock.module('./screen-mock/screen-diff-check', () => ({
+  checkScreenDiff: async () => ({ kind: 'none' }),
+}));
+
 const { resolveReviewHold } = await import('./review-hold-resolve');
 const { applyScreenMockAnswer } = await import('./screen-mock/screen-mock-result-answer');
 const { registerResultOverridePublisher } =
   await import('./screen-mock/screen-mock-result-override');
 const claims = await import('./publish/override/override-publish-claim');
+const { PNG_SIGNATURE } = await import('./screen-mock/screen-mock-result-image');
 
 const performAutoCommitAndPR = mock(async () => ({}));
 const publisher = {
@@ -178,9 +184,15 @@ describe('question body', () => {
   });
 
   test('offers the dark image only when the file exists', async () => {
-    writeFileSync(join(dir, '.wf-screens', 'result-dark.png'), Buffer.alloc(4, 1));
+    writeFileSync(join(dir, '.wf-screens', 'result-dark.png'), PNG_SIGNATURE);
     await override();
     expect(block()?.darkImageUrl).toBe('/workflow/tasks/1919/screen-result/result-dark?round=1');
+  });
+
+  test('offers no dark image for a file the window would refuse', async () => {
+    writeFileSync(join(dir, '.wf-screens', 'result-dark.png'), Buffer.alloc(16, 1));
+    await override();
+    expect(block()?.darkImageUrl).toBeNull();
   });
 });
 

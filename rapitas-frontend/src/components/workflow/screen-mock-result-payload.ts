@@ -2,7 +2,8 @@
  * screen-mock-result-payload
  *
  * Pure reader for the `json:screen-result` block that the backend puts in the result question
- * (rapitas-backend screen-mock-result-view.ts). Not responsible for rendering or for sending
+ * (rapitas-backend screen-mock-result-view.ts), with a chosen mock or without one (#2056).
+ * Not responsible for rendering or for sending
  * the answer.
  */
 import { parseOptionsBlock } from './workflow-question-utils';
@@ -18,15 +19,15 @@ const RESULT_OPEN_RE = /```json:screen-result/;
 /** Image URLs are paths of the backend's own window; anything else is not loaded. */
 const IMAGE_PATH_RE = /^\/workflow\/tasks\/\d+\/screen-result\/result(-dark)?(\?[\w=&]*)?$/;
 
-/** What the screen needs to compare the chosen mock with the finished screen. */
+/** What the screen needs to check the finished screen, against the chosen mock if there is one. */
 export interface ScreenResultView {
   round: number;
   /** `screen-result-r<round>` — the id the backend expects in `selections`. */
   questionId: string;
-  /** The chosen mock's HTML, decoded. */
-  html: string;
-  /** Backend-relative path of the light image. */
-  imageUrl: string;
+  /** The chosen mock's HTML, decoded; null when no mock was chosen. */
+  html: string | null;
+  /** Backend-relative path of the light image; null only without a mock and without an image. */
+  imageUrl: string | null;
   /** Backend-relative path of the dark image; null when none was taken. */
   darkImageUrl: string | null;
 }
@@ -91,19 +92,27 @@ export function parseScreenResult(md: string): ScreenResultParse | null {
     return fail('invalid_json');
   }
   const { imageUrl, darkImageUrl } = o;
-  if (!isImagePath(imageUrl)) return fail('invalid_json');
+  // Only an explicit null means "no mock"; only then may there be no image either.
+  const noMock = o.htmlBase64 === null;
+  if (!isImagePath(imageUrl) && !(noMock && imageUrl === null)) return fail('invalid_json');
   if (darkImageUrl !== null && darkImageUrl !== undefined && !isImagePath(darkImageUrl)) {
     return fail('invalid_json');
   }
-  const html = decodeBase64Utf8(o.htmlBase64);
-  if (html === null || html.trim() === '') return fail('decode');
+  const html = noMock ? null : decodeBase64Utf8(o.htmlBase64);
+  if (!noMock && (html === null || html.trim() === '')) return fail('decode');
   const round = o.round as number;
   const questionId = `screen-result-r${round}`;
   // A mismatch means the options belong to another round: answering would be refused as stale.
   if (parseOptionsBlock(text)?.questions[0]?.id !== questionId) return fail('round_mismatch');
   return {
     ok: true,
-    view: { round, questionId, html, imageUrl, darkImageUrl: (darkImageUrl as string) ?? null },
+    view: {
+      round,
+      questionId,
+      html,
+      imageUrl: imageUrl as string | null,
+      darkImageUrl: (darkImageUrl as string) ?? null,
+    },
     rest,
   };
 }
