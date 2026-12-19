@@ -48,6 +48,8 @@ export type VerificationCheckName =
   | 'unlisted-tests'
   // NOTE: task 1851 — CI's Markdownlint workflow, scoped to the changed .md files.
   | 'markdownlint'
+  // NOTE: task 2064 — only in a project with docs/design/visual.md: colors added outside the CSS variables.
+  | 'color-literal'
   // NOTE: task 1713 — present only when every changed file is documentation; the claim
   // reconciliation then asks for these instead of a test run (verify-claim.docs-only.ts).
   | 'docs-only'

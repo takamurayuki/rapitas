@@ -1,8 +1,9 @@
 /**
  * Workflow Orchestrator — Preflight intake stage
  *
- * The stops that come just before the first research: the intake quality gate
- * and then the visual-direction question of a screen project (task 2061). Split
+ * The stops that come just before the first research: the intake quality gate,
+ * the visual criterion of a project with visual rules (task 2064), and then the
+ * visual-direction question of a screen project (task 2061). Split
  * out of the preflight (file-size limit). Not responsible for the other
  * preflight guards or for mode selection.
  */
@@ -47,6 +48,23 @@ async function visualDirectionStop(
   };
 }
 
+// NOTE: Held rather than skipped over: research started without it would never get the criterion.
+async function visualRulesStop(
+  taskId: number,
+  role: WorkflowRole,
+): Promise<WorkflowAdvanceResult | null> {
+  try {
+    const { ensureVisualCriterion } = await import('./visual-direction/visual-rules-task');
+    await ensureVisualCriterion(taskId);
+    return null;
+  } catch (err) {
+    log.warn({ err, taskId }, '[WorkflowOrchestrator] visual criterion not added — holding');
+    const reason = err instanceof Error ? err.message : String(err);
+    const error = `見た目の条件を追加できないため、次の回でやり直します（${reason}）`;
+    return { success: false, skipped: true, role, status: 'draft' as WorkflowStatus, error };
+  }
+}
+
 /**
  * Run the intake gate and the visual-direction question for a task about to
  * start its research. The task is refreshed in place with what intake saved.
@@ -84,6 +102,12 @@ export async function runIntakeStage(
       '[WorkflowOrchestrator] intake gate failed — proceeding to research (fail-open)',
     );
   }
+  // NOTE: Other tasks skip it entirely, so a failing read below still surfaces as before.
+  const { isVisualRulesTaskTitle } = await import('./visual-direction/visual-rules-project');
+  const hold = isVisualRulesTaskTitle(task.title ?? '')
+    ? await visualRulesStop(taskId, role)
+    : null;
+  if (hold) return hold;
   // Intake can persist new criteria. Refresh the execution input too, including
   // when the user pinned the mode and provisional mode selection is skipped.
   const freshSpec = await prisma.task.findUnique({

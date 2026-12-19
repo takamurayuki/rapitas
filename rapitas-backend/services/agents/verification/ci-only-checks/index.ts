@@ -3,9 +3,11 @@
  *
  * The checks only CI ran before (tasks 1686, 1836, 1851), scoped to the change:
  * gitleaks secret scanning, the SQLite compatible suite, the test registration
- * check and markdownlint. Not responsible for the overall verdict.
+ * check and markdownlint; plus the color-literal search of a generated project
+ * with visual rules (task 2064). Not responsible for the overall verdict.
  */
 import type { VerificationCheck } from '../verification-check-types';
+import { colorLiteralGate } from './color-literal-check';
 import { gitleaksCheck } from './gitleaks-check';
 import { hasMarkdownlintGate, markdownlintCheck } from './markdownlint-check';
 import { sqliteCompatCheck } from './sqlite-compat-check';
@@ -40,6 +42,7 @@ export async function runCiOnlyChecks(
     hasMarkdownlintGate(workdir)
       ? await timeCheck('markdownlint', () => markdownlintCheck(workdir, allChanged))
       : null,
+    await colorLiteralGate(workdir, preferredBaseBranch),
   ];
   return results.filter((check): check is VerificationCheck => check !== null);
 }

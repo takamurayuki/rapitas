@@ -180,6 +180,14 @@ export const CHECK_CATALOG: readonly CheckCatalogEntry[] = [
       'リポジトリの直下で npx --yes markdownlint-cli2 --no-globs ":<file>" を実行して直してください。変えたファイルに以前からある誤りも直します。規則の無効化や除外の追加で回避しないでください。',
   },
   {
+    id: 'color-literal',
+    selfVerify: true,
+    gateMessage:
+      'このプロジェクトの見た目の決まり（docs/design/visual.md）に反する色の直書きで、検証が不合格になります。',
+    fixHint:
+      '色は docs/design/visual.css の CSS の変数を var(--…) で使ってください。色でない文字列が一致した場合は、変数のファイルに移すか、16進の形にならない名前にしてください。',
+  },
+  {
     id: 'attribution',
     selfVerify: true,
     presaveName: 'attribution',
