@@ -14,6 +14,7 @@ import { readNoRepoChange } from './no-repo-change';
 import { isLikelyFile, isWorkflowRecordName } from './plan-file-tokens';
 import { sharedDirectories } from './shared-directories';
 import { dependencyRefsOf, extractDependencyRefs } from './dependency-refs';
+import { isResearchStage } from './recheck/recheck-planning-active';
 import {
   CONFLICT_PRONE_FILE_RULES,
   MIN_PATTERN_PREFIX_SEGMENTS,
@@ -189,6 +190,8 @@ export interface PairSide {
   description: string | null;
   /** Lets a plan sent back for rewriting be skipped as dependency text. / 書き直し待ちの計画を見分ける */
   workflowStatus?: string | null;
+  /** Tells a lightweight implementer at research_done apart. / 軽量モードの判別 */
+  workflowMode?: string | null;
 }
 
 /** Facts about the pair gathered by the caller. */
@@ -248,8 +251,12 @@ export function judgePair(
   const actMissing = isEmptyPlanFileSet(act);
   if (candMissing || actMissing) {
     if (!ctx.requirePlans) return { ok: true };
-    return candMissing
-      ? reject('candidate_plan_missing', `task ${candidate.taskId} has no plan files`)
+    if (candMissing) {
+      return reject('candidate_plan_missing', `task ${candidate.taskId} has no plan files`);
+    }
+    // Task 2052: a researching task writes no code yet, and is re-checked once it plans.
+    return isResearchStage(active.workflowStatus, active.workflowMode)
+      ? { ok: true }
       : reject('active_plan_missing', `running task ${active.taskId} has no plan files`);
   }
 

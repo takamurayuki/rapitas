@@ -28,6 +28,7 @@ import {
 } from './recheck-opponents';
 import { holdImplementer as hold, noOpponent, type HoldInput } from './recheck-hold';
 import { findCollision } from './recheck-judge';
+import { markPlanningOpponents } from './recheck-companion-mark';
 import { resolveThemeSlot } from '../slot/theme-slot-policy';
 import { guardSlotRequirements } from '../slot/slot-gate';
 import { guardEnrolledParallel } from '../slot/enrolled-parallel';
@@ -78,15 +79,27 @@ const defaultDeps: RecheckGateDeps = {
     (await import('../../../workflow-file-utils')).readWorkflowFile(taskId, fileType),
   judge: async (prisma, opponent, candidateId, cwd, readPlan) => {
     const { buildParallelFilter } = await import('../parallel-filter');
-    // requirePlans on every side: this is the last check before files change,
-    // so an opponent without a plan is waited on (ordering prevents cycles).
+    // requirePlans on every side: this is the last check before files change, so
+    // an opponent without a plan is waited on (ordering prevents cycles) unless
+    // it is still researching, in which case it is marked to check later (2052).
+    let planningIds: number[] = [];
     const filter = buildParallelFilter(
       prisma as Client,
       [{ taskId: opponent.taskId, sameTheme: true }],
       cwd,
-      { readPlan },
+      {
+        readPlan,
+        onAdmit: (_id, admission) => {
+          planningIds = admission.planningOpponentIds ?? [];
+        },
+      },
     );
-    return filter({ id: candidateId, status: 'todo' });
+    const verdict = await filter({ id: candidateId, status: 'todo' });
+    if (verdict.ok && !(await markPlanningOpponents(prisma, null, planningIds, {}))) {
+      // Surfaces as judge_failed, which the hang backstop does not exempt.
+      throw new Error(`could not mark researching task ${opponent.taskId}`);
+    }
+    return verdict;
   },
   now: () => Date.now(),
   enqueue: async (item) =>
@@ -171,7 +184,10 @@ export async function guardParallelRecheck(
   }
   const markAt = mark.markAt;
   // テーマ削除後も未消化の印は残るため、在籍なしとして実装を保留する。
-  if (requireEnrollment && task.themeId == null) {
+  // NOTE: a planning_active mark adds no slot requirement — its task may run from
+  // the queue or another theme; guardSlotRequirements above still applies.
+  const needsSlot = requireEnrollment && !mark.planningActive;
+  if (needsSlot && task.themeId == null) {
     return hold(ctx, markAt, noOpponent('not_enrolled', 'task holds no slot in its theme'));
   }
   const themeId = task.themeId;
@@ -185,7 +201,7 @@ export async function guardParallelRecheck(
     return hold(ctx, markAt, noOpponent('active_set_unreadable', 'theme running set unreadable'));
   }
   const members = [set.headTaskId, ...set.companions.map((c) => c.taskId)];
-  if (requireEnrollment && !members.includes(taskId)) {
+  if (needsSlot && !members.includes(taskId)) {
     // NOTE: G1 — the slot was lost (auto-run stopped, selection undone,
     // addCompanion failed) while the mark is unconsumed. A self-driven advance
     // (plan auto-approve, resume-redispatch, post-restart) must not start the
@@ -193,8 +209,17 @@ export async function guardParallelRecheck(
     return hold(ctx, markAt, noOpponent('not_enrolled', 'task holds no slot in its theme'));
   }
 
-  const peers =
-    themeId == null ? [] : await d.loadPeers(prisma, themeId).catch(() => [] as PeerActiveTask[]);
+  let peers: PeerActiveTask[] = [];
+  try {
+    if (themeId != null) peers = await d.loadPeers(prisma, themeId);
+  } catch (err) {
+    log.warn({ err, taskId }, '[parallel-recheck] peer read failed');
+    // NOTE: a planning_active mark is consumed when nothing is running, so an
+    // unreadable peer list must not pass for an empty one (task 2052).
+    if (mark.planningActive) {
+      return hold(ctx, markAt, noOpponent('peers_unreadable', 'repository peers unreadable'));
+    }
+  }
   let opponents: RecheckOpponent[] = dropNewerMarked(
     { taskId, markAt },
     await collectRecheckOpponents(taskId, set, peers, (id) => readRecheckMark(prisma, id)),
@@ -223,13 +248,19 @@ export async function guardParallelRecheck(
   // A declared no-change plan is still judged below: stated dependencies hold it.
   if (!exempt && rules.isEmptyPlanFileSet(rules.collectPlanFiles(candPlan))) {
     // Nothing running means nothing to overlap; the mark stays for the next advance.
-    if (!requireEnrollment && opponents.length === 0) {
+    // NOTE: not a planning_active one — left pending, later tasks would keep
+    // skipping this one as "checks later" while it implements.
+    if (!requireEnrollment && opponents.length === 0 && !mark.planningActive) {
       clearRecheckHold(taskId);
       return { done: false };
     }
-    const missing = noOpponent('candidate_files_missing', 'no planned files to compare');
-    missing.comparedTaskIds = opponents.map((o) => o.taskId);
-    return hold(ctx, markAt, noteContradiction(missing, conflict));
+    // A planning_active mark with nothing running is consumed below, else it would
+    // hold forever and others would keep skipping this task as "checks later".
+    if (!mark.planningActive || opponents.length > 0) {
+      const missing = noOpponent('candidate_files_missing', 'no planned files to compare');
+      missing.comparedTaskIds = opponents.map((o) => o.taskId);
+      return hold(ctx, markAt, noteContradiction(missing, conflict));
+    }
   }
 
   const collision = await findCollision(
