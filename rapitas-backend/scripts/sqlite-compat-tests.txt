@@ -171,6 +171,7 @@ services/workflow/question-timeout/question-hold-writers.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-dedicated.sqlite.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-file-split-choices.sqlite.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-file-split.sqlite.test.ts
+routes/workflow/handlers/workflow-handlers-resume-criteria-changes.sqlite.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-real.test.ts
 
 # Task 1877: a CI repair held for an overlap gives its slot back, and stale reservations never run.

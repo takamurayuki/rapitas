@@ -78,3 +78,14 @@ describe('planRevision when-to / when-not-to guidance (task 1546)', () => {
     }
   });
 });
+
+// Task 2059: the rewrite only happens when the asker is told to attach it.
+describe('criteriaChanges guidance (task 2059)', () => {
+  test.each([
+    ['ja', QUESTION_FORMAT_GUIDANCE_JA, '全文を一字一句'],
+    ['en', QUESTION_FORMAT_GUIDANCE_EN, 'word for word'],
+  ])('%s guidance asks for criteriaChanges with full from and to', (_, text, exact) => {
+    expect(text).toContain('`{"criteriaChanges": [{"from": "...", "to": "..."}]}`');
+    expect(text).toContain(exact);
+  });
+});

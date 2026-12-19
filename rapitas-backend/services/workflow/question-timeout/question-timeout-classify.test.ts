@@ -278,3 +278,57 @@ describe('classifyStaleQuestion — Markdown bold is not a glob (task 2057)', ()
     expect(classify(md([q]))).toMatchObject({ action: 'notify', reason: 'protected_path' });
   });
 });
+
+// Task 2059: a recommendation that rewrites the completion criteria.
+describe('criteriaChanges の時間切れ分類', () => {
+  const changes = [{ from: '旧条件', to: '新条件' }];
+  const rec = (option: Q) =>
+    md([
+      {
+        ...OK_Q,
+        options: [
+          { key: 'A', label: '直す', ...option },
+          { key: 'B', label: 'x' },
+        ],
+      },
+    ]);
+  const rewriting = rec({ planImpact: 'criteria', planRevision: true, criteriaChanges: changes });
+  const current = { acceptanceCriteria: ['旧条件'] };
+
+  test('from が在れば planRevision と criteria の推奨を採用する', () => {
+    expect(classify(rewriting, current).action).toBe('adopt');
+  });
+
+  test('from が無ければ通知する', () => {
+    expect(classify(rewriting, { acceptanceCriteria: ['別'] })).toMatchObject({
+      action: 'notify',
+      reason: 'marked',
+    });
+    expect(classify(rewriting)).toMatchObject({ action: 'notify', reason: 'marked' });
+  });
+
+  test('criteria で criteriaChanges が無ければ通知する', () => {
+    expect(classify(rec({ planImpact: 'criteria' }), current)).toMatchObject({
+      action: 'notify',
+    });
+  });
+
+  test.each(['mutatesGate', 'requiresOperatorAction'])(
+    '%s は criteriaChanges があっても通知する',
+    (flag) => {
+      const content = rec({ criteriaChanges: changes, [flag]: true });
+      expect(classify(content, current)).toMatchObject({ action: 'notify', reason: 'marked' });
+    },
+  );
+
+  test('上限では採用しない', () => {
+    expect(
+      classify(rewriting, { ...current, adoptedCount: MAX_AUTO_ADOPTIONS_PER_TASK }),
+    ).toMatchObject({ action: 'hold', reason: 'auto_adopt_cap' });
+  });
+
+  test('to が重い推奨は通知する', () => {
+    const content = rec({ criteriaChanges: [{ from: '旧条件', to: 'テーブルに列を追加する' }] });
+    expect(classify(content, current)).toMatchObject({ action: 'notify', reason: 'marked' });
+  });
+});

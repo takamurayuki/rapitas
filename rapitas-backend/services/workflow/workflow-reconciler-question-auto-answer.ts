@@ -37,6 +37,7 @@ import {
   type AdoptAnswerDeps,
 } from './question-timeout/question-auto-adopt';
 import { notifyOnce, readPassRecords } from './question-timeout/question-timeout-pass-records';
+import { criteriaListsOf } from '../task/task-criteria-revision';
 import { parseQuestionOptionsBlock } from './question-options-parser';
 import { isFileSplitQuestion } from './task-fit/file-split/file-split-timeout-keep';
 import { applyQuestionAnswerByKind } from '../../routes/workflow/handlers/workflow-handlers-resume-dispatch';
@@ -70,6 +71,7 @@ interface CandidateTask {
   workflowStatus: string | null;
   themeId?: number | null;
   updatedAt?: Date;
+  acceptanceCriteria?: string | null;
 }
 
 /** Counts returned by {@link healStaleQuestionAutoAnswer}. */
@@ -132,6 +134,7 @@ export async function healStaleQuestionAutoAnswer(
         workflowStatus: true,
         themeId: true,
         updatedAt: true,
+        acceptanceCriteria: true,
       },
     })
     .catch(() => [] as CandidateTask[]);
@@ -218,6 +221,11 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
       themeAutoRunStopped,
       adoptedCount: records.adoptedCount,
       overrideHold,
+      acceptanceCriteria: criteriaListsOf({
+        goals: null,
+        constraints: null,
+        acceptanceCriteria: task.acceptanceCriteria ?? null,
+      }).acceptanceCriteria,
     }),
   );
   const minutes = Math.round(waitMs / 60_000);
@@ -272,6 +280,7 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
       code === 'question_already_answered' ||
       code === 'question_auto_adopt_cap' ||
       code === 'auto_answer_stale' ||
+      code === 'criteria_change_unapplicable' ||
       code === 'auto_answer_needs_human'
     )
       return 'skipped';

@@ -9,6 +9,7 @@
  */
 import { createHash } from 'node:crypto';
 import { parseQuestionOptionsBlock } from '../../workflow/question-options-parser';
+import { hasCriteriaChanges } from '../../workflow/question-criteria-changes';
 import { categorizeQuestion, categorizeRecord } from '../answer-records/question-category';
 import type { RecordCategory } from '../answer-records/answer-record-types';
 import { questionNeedsHuman } from '../decision-inbox-question';
@@ -132,7 +133,11 @@ export function judgeDelegationEligibility(input: EligibilityInput): Eligibility
   // Any option that would send an answer to the planner: the planner is not ラピ's to steer.
   if (
     options.some(
-      (o) => o.planRevision === true || o.planImpact === 'criteria' || o.planImpact === 'approach',
+      (o) =>
+        o.planRevision === true ||
+        o.planImpact === 'criteria' ||
+        o.planImpact === 'approach' ||
+        hasCriteriaChanges(o),
     )
   ) {
     return no('revision_route');
