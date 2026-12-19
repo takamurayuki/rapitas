@@ -43,6 +43,11 @@ export const mockAttemptVerifyRepair = mock(
   (taskId: number, currentStatus: string | null, reason: string, verifyContent: string) =>
     attemptVerifyRepairImpl.current(taskId, currentStatus, reason, verifyContent),
 );
+// Without a mock the diff decides (#2056); these tasks change no screen file.
+mock.module('./screen-mock/screen-diff-check', () => ({
+  checkScreenDiff: async () => ({ kind: 'none' }),
+}));
+
 mock.module('./verify-self-repair', () => ({
   hasFreshVerifyRejection: mockHasFreshVerifyRejection,
   attemptVerifyRepair: mockAttemptVerifyRepair,
