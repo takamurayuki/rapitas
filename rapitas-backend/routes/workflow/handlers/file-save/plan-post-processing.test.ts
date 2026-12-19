@@ -348,3 +348,22 @@ describe('runPlanPostProcessing — オペレーターの決定との食い違�
     expect(result.autoApproved).toBe(false);
   });
 });
+
+// Task 2057: both plan-side entries (plan-human-hold.ts, plan-post-processing.ts) read the plan
+// through findProtectedPlanPaths, which must not take Markdown bold for a glob.
+describe('計画側の太字の箇条書きは空', () => {
+  const plan = (...rows: string[]) => ['## 変更予定ファイル', '', ...rows].join('\n');
+
+  test('plan-human-hold.ts: 太字の箇条書きだけでは人の保留にしない', async () => {
+    savedPlan = plan('- **既存機能**', '- `src/foo.ts`');
+
+    expect(await resolvePlanHumanHold(2057)).toBeNull();
+  });
+
+  test('plan-post-processing.ts: スキーマの記録に保護パスの保留を足さない', async () => {
+    savedPlan = plan('- **既存機能**', '- `rapitas-backend/prisma/schema/pause.prisma`');
+    await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(recorded.map((r) => r.cause)).toEqual(['auto_approve_blocked_forbidden_change']);
+  });
+});

@@ -152,6 +152,12 @@ describe('healStaleQuestionAutoAnswer — adoption', () => {
     expect(call.stopOverride).toBeUndefined();
   });
 
+  test('太字の見出しだけの質問は時間切れで推奨を採用する', async () => {
+    seed(question({}, '# 質問\n\n- **plan.md の該当箇所**: 既存機能チェック\n\n'));
+    expect((await run(16)).autoAnswered).toBe(1);
+    expect(rows('question_timeout_notified')).toHaveLength(0);
+  });
+
   test('設定した30分: 16分では採用せず、31分で採用する', async () => {
     settings({ minutes: 30 });
     seed();

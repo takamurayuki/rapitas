@@ -591,3 +591,4 @@ services/workflow/workflow-role-prompts.no-change.test.ts
 # Task 2052: a planned candidate starts next to a still-researching task.
 services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.planning-active.test.ts
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.planning-active.test.ts
+services/workflow/protected-bold-markers.test.ts
