@@ -2,7 +2,8 @@
  * Question Criteria Changes
  *
  * Reads the `criteriaChanges` item of a question option and decides, without any
- * read or write, how it applies to the task's completion criteria (task 2059).
+ * read or write, how it applies to the task's completion criteria (task 2059),
+ * and whether an unattended answer may adopt it (never, task 2065).
  * Not responsible for writing the criteria, and never guesses a change from the
  * option's wording.
  */
@@ -92,17 +93,14 @@ export function planCriteriaChanges(
 }
 
 /**
- * Whether an unattended answer may adopt these recommendations: every rewrite
- * must apply, and a `criteria` impact without a rewrite waits for a person.
+ * Whether an unattended answer may adopt these recommendations: rewriting the
+ * criteria, or a `criteria` impact without a rewrite, waits for a person.
  *
  * @param options - The recommended options. / 推奨の選択肢
- * @param current - Current acceptance criteria, normalised. / 現在の完了条件
- * @returns False when the answer and the criteria would disagree. / 食い違うなら false
+ * @returns False when a person has to answer. / 人の回答が要るなら false
  */
-export function judgeCriteriaAutoAdopt(
-  options: ParsedQuestionOption[],
-  current: string[],
-): boolean {
-  if (options.some((o) => o.planImpact === 'criteria' && !hasCriteriaChanges(o))) return false;
-  return planCriteriaChanges(options, current).kind !== 'fail';
+export function judgeCriteriaAutoAdopt(options: ParsedQuestionOption[]): boolean {
+  // NOTE: Task 2065 — a readable `from` no longer allows adoption, so the current criteria are
+  // not an input; an unreadable `criteriaChanges` counts as a rewrite too.
+  return !options.some((o) => o.planImpact === 'criteria' || hasCriteriaChanges(o));
 }
