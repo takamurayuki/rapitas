@@ -17,6 +17,13 @@ import {
 import { RUNTIME_CONFIG_FILE, BOOTSTRAP_TASK_PREFIX } from '../organization/project-bootstrap-task';
 import { reportIntakeOutcome } from './requirement-intake-outcome';
 import type { RequirementIntakeDeps } from './requirement-intake-types';
+import { DRIFT_TASK_PREFIX, type DriftTaskPayload } from '../organization/spec-drift';
+import {
+  fileHeldDriftTask,
+  isWaitedTitle,
+  syncDriftDependencies,
+} from './requirement-intake-drift-deps';
+import { holdUnstartedDocs } from './requirement-intake-drift-hold';
 
 /** Upper bound on themes scanned per run. */
 const MAX_THEMES = 50;
@@ -117,6 +124,16 @@ export function defaultRequirementIntakeDeps(themeId?: number): RequirementIntak
       })) === 0,
     // NOTE: markAutoCreated is deliberately not called — flagging these as
     // backlog-created would make the auto-run exhaustion check ignore them.
-    createTask: (payload) => createTask(prisma, { ...payload, status: 'todo' }),
+    // The [DOC] follow-up is filed held, so it cannot start before its
+    // prerequisites are registered. An existing one is held before a task it has
+    // to wait for is inserted; a failed hold fails this filing (retried next run).
+    createTask: async (payload) => {
+      if (payload.title.startsWith(DRIFT_TASK_PREFIX)) {
+        return fileHeldDriftTask(payload as DriftTaskPayload);
+      }
+      if (isWaitedTitle(payload.title)) await holdUnstartedDocs(payload.themeId);
+      return createTask(prisma, { ...payload, status: 'todo' });
+    },
+    syncDriftDependencies,
   };
 }
