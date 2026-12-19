@@ -5,6 +5,26 @@
  * Not responsible for process spawning or output parsing.
  */
 
+import type { QuestionType } from '../base-agent';
+import type { QuestionDetails, QuestionKey, QuestionWaitingState } from '../question-detection';
+
+/** Callbacks the process runner needs from the owning agent. */
+export type ProcessRunnerCallbacks = {
+  emitOutput: (text: string, isError?: boolean) => void;
+  emitQuestionDetected: (payload: {
+    question: string;
+    questionType: QuestionType;
+    questionDetails: QuestionDetails | undefined;
+    questionKey: QuestionKey | undefined;
+  }) => void;
+  onSessionId: (sessionId: string) => void;
+  onQuestionDetected: (state: QuestionWaitingState) => void;
+  onStatusChange: (status: string) => void;
+  /** Size of one command's output (task 2072); absent means not measured. */
+  onToolResult?: (toolName: string, chars: number) => void;
+  logPrefix: string;
+};
+
 /** Configuration for the CodexCliAgent. */
 export type CodexCliAgentConfig = {
   workingDirectory?: string;

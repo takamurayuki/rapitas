@@ -7,6 +7,7 @@
  * knowing the execution's role.
  */
 import { createLogger } from '../../../config/logger';
+import { NOT_TOOL_USAGE } from '../../agents/tool-usage-log';
 import type { OutputHandlerContext } from '../../agents/orchestrator/execution-helpers-types';
 import {
   buildCodeChangeRecord,
@@ -114,7 +115,7 @@ export async function beginCodeChangeSegment(
     // Kept before the log query so that its failure cannot drop the history.
     segment.previous = previous;
     const lastLog = await prisma.agentExecutionLog.findFirst({
-      where: { executionId },
+      where: { executionId, ...NOT_TOOL_USAGE },
       orderBy: { sequenceNumber: 'desc' },
       select: { sequenceNumber: true },
     });

@@ -13,6 +13,7 @@ import {
   type OperationRecord,
 } from '../../../services/workflow/plan-deviation';
 import { taskExecutionFilter } from '../../../services/workflow/auto-run/task-execution-sessions';
+import { NOT_TOOL_USAGE } from '../../../services/agents/tool-usage-log';
 
 /** How many recent executions are scanned for recorded operations. */
 const RECENT_EXECUTION_SCAN = 20;
@@ -110,7 +111,7 @@ export function createDefaultDeviationDeps(): DeviationDeps {
         async getBounds() {
           const prisma = await db();
           const agg = await prisma.agentExecutionLog.aggregate({
-            where: { executionId },
+            where: { executionId, ...NOT_TOOL_USAGE },
             _min: { sequenceNumber: true },
             _max: { sequenceNumber: true },
           });
@@ -121,7 +122,7 @@ export function createDefaultDeviationDeps(): DeviationDeps {
         async getRange(from, to) {
           const prisma = await db();
           return prisma.agentExecutionLog.findMany({
-            where: { executionId, sequenceNumber: { gte: from, lte: to } },
+            where: { executionId, sequenceNumber: { gte: from, lte: to }, ...NOT_TOOL_USAGE },
             orderBy: { sequenceNumber: 'asc' },
             select: { sequenceNumber: true, logChunk: true },
           });
