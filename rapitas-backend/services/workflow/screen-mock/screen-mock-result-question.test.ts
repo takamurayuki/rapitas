@@ -37,6 +37,8 @@ mock.module('../../communication/notification-service', () => ({
   notifyIntakeQuestionPending: notifyPending,
 }));
 const pipeline = mock(async (_p: unknown) => ({}));
+// Without a mock the diff decides (#2056, screen-mock-result-nomock.test.ts); here it has no screen.
+mock.module('./screen-diff-check', () => ({ checkScreenDiff: async () => ({ kind: 'none' }) }));
 
 const { gateScreenMockResult, RESULT_SCREENSHOT_PATH, buildResultQuestion } =
   await import('./screen-mock-result-question');
@@ -82,7 +84,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('gateScreenMockResult', () => {
-  it('result question is not asked when no mock was chosen', async () => {
+  it('result question is not asked when no mock was chosen and no screen file changed', async () => {
     db = createResultDb({ chosenMock: false });
     db.state.worktreePath = dir;
     expect(await gateScreenMockResult(gateInput())).toBe('pass');

@@ -271,7 +271,6 @@ services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.no-repo-chan
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.no-repo-change.test.ts
 services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-change.test.ts
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts
-# Task 1840: periodic log of process-table reader launches and timeouts
 services/agents/process-snapshot/reader-stats-log.test.ts
 # Task 1843: task-scoped AgentExecution reads go through the sessionId index
 services/workflow/auto-run/task-execution-sessions.tx.test.ts
@@ -280,9 +279,7 @@ services/workflow/auto-run/task-execution-sessions.aggregate.test.ts
 # Task 1843: split from stale-execution-recovery.test.ts (500-line limit)
 services/agents/orchestrator/stale-execution-recovery.successor.test.ts
 services/agents/orchestrator/stale-execution-recovery.sessions.test.ts
-# Task 1831: a continuing parallel re-check hold is logged every five minutes
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts
-# A restart no longer waits on an aux CLI child older than the longest aux call
 services/scheduling/auto-restart-merged-code/aux-children.test.ts
 # The CLI epilogue does not judge again a verify.md changed only by the gate's own repair feedback
 services/workflow/verify-fallback-jury-gate.repair-feedback.test.ts
@@ -361,7 +358,6 @@ services/agents/verification/verifier-material/collect-verifier-material.test.ts
 services/agents/verification/verifier-material/verifier-material.wiring.test.ts
 services/agents/verification/verifier-material/related-tests-material.test.ts
 services/agents/verification/verifier-material/verifier-constraints.wiring.test.ts
-
 # Task 1877: stale CI repair reservations (decision table).
 services/workflow/auto-run/ci-wait/__tests__/ci-repair-stale-judge.test.ts
 # Task 1850: post-verify stage on the task card and the CI wait on the execution log header.
@@ -370,7 +366,6 @@ services/workflow/verify-stage/post-verify-state.test.ts
 services/workflow/verify-stage/post-verify-entry.test.ts
 routes/workflow/workflow-auto-commit.card-stage.test.ts
 routes/workflow/phase-timeline.awaiting-ci.test.ts
-
 # Task 1857: a task answered mid-implementation takes the slot before unstarted work.
 services/workflow/auto-run/auto-run-selection.answered.test.ts
 services/workflow/auto-run/answered-resume-priority.test.ts
@@ -525,7 +520,6 @@ tests/services/blocked-task-causes.test.ts
 services/memory/concern-backlog-spec-seed.test.ts
 services/memory/concern-backlog-split.test.ts
 routes/workflow/handlers/file-save/status-transition.verify-fail-round-review.test.ts
-
 services/claude-md-generator/generate-document-package-stages.test.ts
 services/claude-md-generator/document-package-stage-prompts.test.ts
 services/claude-md-generator/generate-document-package-fixed-sections.test.ts
@@ -595,6 +589,12 @@ services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.planning-acti
 services/workflow/protected-bold-markers.test.ts
 # Task 2060: mock design rules follow the repository the task works in.
 services/workflow/screen-mock/screen-mock-design-rules.test.ts
+services/workflow/task-fit/task-fit.screen-instruction.test.ts
+services/workflow/screen-mock/screen-file-kinds.test.ts
+services/workflow/screen-mock/screen-mock-backstop.test.ts
+services/workflow/plan-auto-approve.screen-mock.test.ts
+services/workflow/screen-mock/screen-diff-check.test.ts
+services/workflow/screen-mock/screen-mock-result-nomock.test.ts
 services/workflow/visual-direction/visual-direction-answer.test.ts
 services/workflow/visual-direction/visual-direction-context.test.ts
 services/workflow/visual-direction/visual-direction-document.test.ts

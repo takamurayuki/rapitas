@@ -127,6 +127,7 @@ describe('resolveVerifyPhaseStatus — screen-mock result gate', () => {
     expect(rowsOf('screen_result_question')).toHaveLength(0);
   });
 
+  // The diff here is the fixture's: no screen file (the diff side is screen-mock-result-nomock).
   it('scene4: no chosen mock proceeds', async () => {
     db = createResultDb({ chosenMock: false });
     db.state.task.workflowStatus = 'in_progress';

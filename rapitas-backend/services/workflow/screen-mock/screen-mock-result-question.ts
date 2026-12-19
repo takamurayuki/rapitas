@@ -1,11 +1,12 @@
 /**
  * screen-mock-result-question
  *
- * The one question asked before a screen-changing task's PR is made (#1919): the
- * person compares the finished screen with the mock they chose and answers
- * 「このとおりでよい」 or 「直してほしい（理由）」. Holds the gate that asks it (or holds the
- * task when no screenshot was taken), and applies the answer. Not responsible for
- * choosing the mock (screen-mock-answer.ts) or for judging the image content.
+ * The one question asked before a screen-changing task's PR is made (#1919): the person checks
+ * the finished screen and answers 「このとおりでよい」 or 「直してほしい（理由）」. With a chosen mock
+ * the two are compared; without one, screen files in the diff are enough to ask (#2056).
+ * Holds the gate that asks it (or holds a mock task when no screenshot was taken). Not
+ * responsible for choosing the mock (screen-mock-answer.ts), the question text
+ * (screen-mock-result-body.ts) or for judging the image content.
  */
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -16,23 +17,15 @@ import { createNotification } from '../../communication/notification-service';
 import type { CompletionReviewReceipt } from '../requirement-replan-commit';
 import { readQuestionMetadata } from '../question-kind-resolver';
 import { RESULT_SCREENSHOT_PATH, SCREEN_MOCK_CAUSES } from './screen-mock-question';
-import {
-  buildResultViewBlock,
-  hasDarkResultImage,
-  type ResultViewInput,
-} from './screen-mock-result-view';
+import { hasDarkResultImage, isServableResultImage } from './screen-mock-result-view';
+import { RESULT_KEYS, buildResultQuestion, resultQuestionId } from './screen-mock-result-body';
+import type { ScreenDiff } from './screen-diff-check';
 import type { ResultOverride } from './screen-mock-result-override';
 import { readChosenMock, withRoundLock, writeTransitionStrict } from './screen-mock-store';
 
 const log = createLogger('screen-mock-result');
 
-export { RESULT_SCREENSHOT_PATH };
-
-/** Answer keys of the result question. */
-export const RESULT_KEYS = { ok: 'ok', fix: 'fix' } as const;
-
-/** The question id of a round. */
-export const resultQuestionId = (round: number) => `screen-result-r${round}`;
+export { RESULT_SCREENSHOT_PATH, RESULT_KEYS, resultQuestionId, buildResultQuestion };
 
 const RESULT_CAUSES = [
   SCREEN_MOCK_CAUSES.resultQuestion,
@@ -42,48 +35,6 @@ const RESULT_CAUSES = [
 
 /** What the gate decided. `pass` lets the PR be made; the others stop before it. */
 export type ResultGate = 'pass' | 'asked' | 'held';
-
-// NOTE: Each option carries requiresOperatorAction so no timeout can adopt an answer.
-const option = (key: string, label: string, consequence: string) => ({
-  key,
-  label,
-  consequence,
-  requiresOperatorAction: true,
-});
-
-/**
- * Build the question.md of one round.
- *
- * @param round - Round, 1 for the first ask / 回
- * @param title - Task title / タスクの題名
- * @param summary - One line of the chosen mock / 選ばれた案の一行
- * @param view - Mock HTML and image facts for the screen; omitted = no `json:screen-result` block / 画面用の情報
- * @returns question.md body / 質問の本文
- */
-export function buildResultQuestion(
-  round: number,
-  title: string,
-  summary: string,
-  view?: ResultViewInput,
-): string {
-  const question = {
-    id: resultQuestionId(round),
-    summary: '出来上がりの画面を確かめてください',
-    options: [
-      option(RESULT_KEYS.ok, 'このとおりでよい', 'コミットと PR へ進む'),
-      option(RESULT_KEYS.fix, '直してほしい', '理由を実装役へ返し、直したあともう一度確かめる'),
-    ],
-    freeTextRequired: false,
-  };
-  const options = JSON.stringify({ kind: 'execution_continuation', questions: [question] });
-  return (
-    `# 出来上がりの確認（${round} 回目）\n\n対象タスク: ${title}\n\n` +
-    `選んだ案（${summary}）と、出来上がった画面（verify.md に並べてあります）を見比べてください。` +
-    `「直してほしい」のときは、直す点を理由に書いてください。\n\n` +
-    `\`\`\`json:options\n${options}\n\`\`\`\n` +
-    (view ? buildResultViewBlock(view) : '')
-  );
-}
 
 /**
  * Whether a non-empty screenshot is at the agreed path. A missing, empty or unreadable
@@ -156,8 +107,9 @@ async function hold(taskId: number, title: string, status: string) {
  * @param input - Task and the pipeline inputs kept for the answer; `fromStatus` is the status the
  *   task must be at for the question to be raised (default `verify_done`, the HTTP path; the CLI
  *   epilogue passes its live status) / タスクと回答後の再開に要る入力。`fromStatus` は質問を出せる元の状態
- * @returns `pass` for a task with no chosen mock or one already confirmed; `asked` when the
- *   question is open or was just raised; `held` when no screenshot was taken / 判定
+ * @returns `pass` for a confirmed task, or one with no chosen mock and no screen file in its diff;
+ *   `asked` when the question is open or was just raised; `held` when a mock task has no
+ *   screenshot / 判定
  */
 export async function gateScreenMockResult(input: {
   taskId: number;
@@ -170,7 +122,6 @@ export async function gateScreenMockResult(input: {
   const { taskId } = input;
   const fromStatus = input.fromStatus ?? 'verify_done';
   const mock = await readChosenMock(taskId);
-  if (!mock) return 'pass';
   return withRoundLock(taskId, async () => {
     const latest = await latestResultRow(taskId);
     if (latest?.cause === SCREEN_MOCK_CAUSES.resultConfirmed) return 'pass';
@@ -183,13 +134,22 @@ export async function gateScreenMockResult(input: {
       !readQuestionMetadata(latest.metadata).receipt &&
       !!input.completionReceipt;
     if (latest?.cause === SCREEN_MOCK_CAUSES.resultQuestion && !supersede) return 'asked';
+    // Without a chosen mock the diff decides: a screen file, or a diff nobody can read.
+    let diff: ScreenDiff | undefined;
+    if (!mock) {
+      // Loaded on demand: a task with a mock never needs git here.
+      const { checkScreenDiff } = await import('./screen-diff-check');
+      diff = await checkScreenDiff(taskId);
+      if (diff.kind === 'none') return 'pass';
+    }
     const task = await prisma.task.findUnique({
       where: { id: taskId },
       select: { title: true, workflowStatus: true },
     });
     const title = task?.title ?? '';
     const worktree = await worktreeOf(taskId);
-    if (!(await hasResultScreenshot(worktree))) {
+    // NOTE: Without a mock the person looks at the real screen, so a missing image holds nothing.
+    if (mock && !(await hasResultScreenshot(worktree))) {
       await hold(taskId, title, fromStatus);
       return 'held';
     }
@@ -207,15 +167,18 @@ export async function gateScreenMockResult(input: {
     try {
       // NOTE: The body is written before the row. A failed body write leaves no row, so the next
       // gate asks again; a row written first would make that retry look already asked.
+      const hasImage = mock ? true : await isServableResultImage(worktree, 'result');
+      const view = {
+        taskId,
+        round,
+        html: mock?.html ?? null,
+        hasImage,
+        hasDark: hasImage && (await hasDarkResultImage(worktree)),
+      };
       await writeWorkflowFile(
         taskId,
         'question',
-        buildResultQuestion(round, title, mock.summary, {
-          taskId,
-          round,
-          html: mock.html,
-          hasDark: await hasDarkResultImage(worktree),
-        }),
+        buildResultQuestion(round, title, mock?.summary ?? null, view, diff),
       );
       await writeTransitionStrict({
         taskId,

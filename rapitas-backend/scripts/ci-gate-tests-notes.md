@@ -270,3 +270,15 @@ Task 1897: the merge-tree conflict probe against real git repositories
 ## `routes/tasks/task-retry-handler.conflict-reentry.test.ts`
 
 Task 1897: task 1581's history through retryTask resumes with the implementer, not the verifier
+
+## `services/agents/process-snapshot/reader-stats-log.test.ts`
+
+Task 1840: periodic log of process-table reader launches and timeouts
+
+## `services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts`
+
+Task 1831: a continuing parallel re-check hold is logged every five minutes
+
+## `services/scheduling/auto-restart-merged-code/aux-children.test.ts`
+
+A restart no longer waits on an aux CLI child older than the longest aux call

@@ -203,3 +203,15 @@ describe('HTTP で巻き戻した後の収穫（受入条件2）', () => {
     expect(task.workflowStatus).toBe('research_done');
   });
 });
+
+describe('計画後のモックの歯止め（#2056）', () => {
+  test('reports awaiting_question when the plan stops for mocks', async () => {
+    plan = planWith([A]);
+    maybeAutoApprovePlan.mockImplementationOnce(async () => {
+      task = { ...task, workflowStatus: 'awaiting_question' };
+      return { autoApproved: false, newStatus: 'awaiting_question' };
+    });
+    const out = await epilogue(new Date(Date.now() - 1000));
+    expect(out.phaseStatus).toBe('awaiting_question');
+  });
+});
