@@ -173,3 +173,20 @@ describe('WorkflowQuestionContent result check wiring', () => {
     expect(confirmMock).not.toHaveBeenCalled();
   });
 });
+
+describe('WorkflowQuestionContent result check without a mock (#2056)', () => {
+  it('renders a no-mock result check', async () => {
+    const md = resultQuestion().replace(
+      /```json:screen-result\n[\s\S]*?\n```/,
+      '```json:screen-result\n' +
+        JSON.stringify({ round: 1, htmlBase64: null, imageUrl: null, darkImageUrl: null }) +
+        '\n```',
+    );
+    renderContent(md);
+    await ready();
+    expect(screen.getByTestId('screen-mock-result-check')).toBeInTheDocument();
+    expect(screen.getByText('imageMissing')).toBeInTheDocument();
+    expect(screen.queryByText('mockTitle')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'ok' })).toBeEnabled();
+  });
+});

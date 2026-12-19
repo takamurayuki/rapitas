@@ -171,3 +171,45 @@ describe('ScreenMockResultCheck', () => {
     expect(screen.queryByRole('button', { name: 'ok' })).not.toBeInTheDocument();
   });
 });
+
+describe('ScreenMockResultCheck without a mock (#2056)', () => {
+  const noMock = (imageUrl: string | null): ScreenResultView => ({
+    ...view(),
+    html: null,
+    imageUrl,
+  });
+
+  it('shows no mock column and lets ok be pressed without any image', () => {
+    const { onSubmit } = setup({ view: noMock(null) });
+    expect(screen.queryByTestId('mock-frame')).not.toBeInTheDocument();
+    expect(screen.queryByText('mockTitle')).not.toBeInTheDocument();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByText('imageMissing')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ok' }));
+    expect(onSubmit).toHaveBeenCalledWith('ok', [
+      { questionId: 'screen-result-r1', selectedKey: 'ok' },
+    ]);
+  });
+
+  it('uses the full width for the image', () => {
+    setup({ view: noMock(view().imageUrl) });
+    expect(screen.getByAltText('imageAlt').closest('section')?.className).not.toContain(
+      'grid-cols-2',
+    );
+  });
+
+  it('keeps ok disabled until the image has loaded, and after it fails', () => {
+    setup({ view: noMock(view().imageUrl) });
+    const ok = screen.getByRole('button', { name: 'ok' });
+    expect(ok).toBeDisabled();
+    loadImage();
+    expect(ok).toBeEnabled();
+    fireEvent.error(screen.getByAltText('imageAlt'));
+    expect(ok).toBeDisabled();
+  });
+
+  it('still disables ok while submitting without an image', () => {
+    setup({ view: noMock(null), submitting: true });
+    expect(screen.getByRole('button', { name: 'ok' })).toBeDisabled();
+  });
+});

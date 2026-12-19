@@ -4,6 +4,7 @@
  *
  * Result check (#1978): shows the chosen mock beside the image of the finished screen and sends
  * 「このとおりでよい」 or 「直してほしい」+reason straight away, with no confirm dialog.
+ * Without a chosen mock (#2056) there is no mock column and the image, if any, takes the width.
  * Not responsible for reading the question (screen-mock-result-payload) or for posting the answer.
  * NOTE: The image is a plain <img> OUTSIDE the mock frame; the frame itself is never changed.
  */
@@ -59,9 +60,11 @@ function Check({
 
   // NOTE: String.prototype.trim also strips U+3000, which the backend trim() treats as blank.
   const trimmed = reason.trim();
-  const lightStatus = status[view.imageUrl] ?? 'loading';
+  const { imageUrl } = view;
+  const lightStatus = imageUrl === null ? null : (status[imageUrl] ?? 'loading');
   // Not "ok" until the image has actually loaded: a person must not approve what they never saw.
-  const canOk = lightStatus === 'ok' && !submitting;
+  // NOTE: With no image at all (only without a mock) the person checks the real screen instead.
+  const canOk = (lightStatus === null || lightStatus === 'ok') && !submitting;
   const canFix = trimmed.length > 0 && !submitting;
 
   const send = (answer: string, key: string) => {
@@ -71,18 +74,20 @@ function Check({
   };
   const setImg = (url: string, s: ImageStatus) => setStatus((p) => ({ ...p, [url]: s }));
   const src = (url: string) => `${API_BASE_URL}${url}`;
-  const activeUrl = dark && view.darkImageUrl ? view.darkImageUrl : view.imageUrl;
-  const activeStatus = status[activeUrl] ?? 'loading';
+  const activeUrl = dark && view.darkImageUrl ? view.darkImageUrl : imageUrl;
+  const activeStatus = activeUrl === null ? 'error' : (status[activeUrl] ?? 'loading');
 
   return (
     <div className="flex flex-col gap-3" data-testid="screen-mock-result-check">
-      <section className="grid gap-3 sm:grid-cols-2">
-        <article className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
-          <h3 className="mb-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-            {t('mockTitle')}
-          </h3>
-          <ScreenMockFrame title={t('mockTitle')} html={view.html} />
-        </article>
+      <section className={`grid gap-3 ${view.html === null ? '' : 'sm:grid-cols-2'}`}>
+        {view.html !== null && (
+          <article className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
+            <h3 className="mb-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+              {t('mockTitle')}
+            </h3>
+            <ScreenMockFrame title={t('mockTitle')} html={view.html} />
+          </article>
+        )}
         <article className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
           <h3 className="mb-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
             {t('imageTitle')}
@@ -107,15 +112,17 @@ function Check({
             </div>
           )}
           {/* The light image stays mounted while the dark tab is open so its load state is kept. */}
-          {/* eslint-disable-next-line @next/next/no-img-element -- backend-served screenshot, not a static asset */}
-          <img
-            src={src(view.imageUrl)}
-            alt={t('imageAlt')}
-            hidden={activeUrl !== view.imageUrl || lightStatus === 'error'}
-            onLoad={() => setImg(view.imageUrl, 'ok')}
-            onError={() => setImg(view.imageUrl, 'error')}
-            className="max-h-[70vh] w-full rounded border border-zinc-200 object-contain dark:border-zinc-700"
-          />
+          {imageUrl !== null && (
+            // eslint-disable-next-line @next/next/no-img-element -- backend-served screenshot, not a static asset
+            <img
+              src={src(imageUrl)}
+              alt={t('imageAlt')}
+              hidden={activeUrl !== imageUrl || lightStatus === 'error'}
+              onLoad={() => setImg(imageUrl, 'ok')}
+              onError={() => setImg(imageUrl, 'error')}
+              className="max-h-[70vh] w-full rounded border border-zinc-200 object-contain dark:border-zinc-700"
+            />
+          )}
           {dark && view.darkImageUrl && status[view.darkImageUrl] !== 'error' && (
             // eslint-disable-next-line @next/next/no-img-element -- backend-served screenshot
             <img
