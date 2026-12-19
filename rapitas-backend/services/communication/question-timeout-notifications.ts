@@ -16,6 +16,7 @@ const HOLD_REASON_LABELS: Record<string, string> = {
   free_text: '自由に書く答えが要る問いがある',
   unparsable: '選択肢を読み取れない',
   auto_adopt_cap: '自動採用の上限に達した',
+  criteria_changed: '質問の後に完了条件が変わった',
 };
 
 const HOLD_REASON_LABELS_EN: Record<string, string> = {
@@ -23,6 +24,7 @@ const HOLD_REASON_LABELS_EN: Record<string, string> = {
   free_text: 'a question needs a free-text answer',
   unparsable: 'the options could not be read',
   auto_adopt_cap: 'the auto-adoption limit was reached',
+  criteria_changed: 'the completion criteria changed after the question',
 };
 
 const WAIT_REASON_LABELS: Record<string, string> = {

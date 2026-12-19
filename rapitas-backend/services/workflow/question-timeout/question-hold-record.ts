@@ -30,7 +30,8 @@ export type QuestionHoldReason =
   | 'no_recommendation'
   | 'free_text'
   | 'unparsable'
-  | 'auto_adopt_cap';
+  | 'auto_adopt_cap'
+  | 'criteria_changed';
 
 /** Metadata stored on a `question_held_no_recommendation` row. */
 export interface QuestionHoldMetadata {

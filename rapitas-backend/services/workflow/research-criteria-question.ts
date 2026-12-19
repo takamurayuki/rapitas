@@ -7,6 +7,7 @@
  * stopping the workflow and applying the answer live in
  * research-criteria-review.ts.
  */
+import { scopeTestCriteria } from '../intake/criteria-autofix';
 import type { CriteriaReview } from './criteria-review';
 import type { TaskFitQuestions } from './task-fit/task-fit-question';
 
@@ -60,6 +61,29 @@ export function purposeUnclear(criteria: string[], review: CriteriaReview): bool
 }
 
 /**
+ * Whether the rewrite keeps every criterion word for word and only adds to
+ * them (task 2058): then adopting it cannot narrow the request. Compared as
+ * trimmed strings, never by meaning. A criterion the criteria write would
+ * reword (a whole-suite demand) disqualifies the rewrite.
+ *
+ * @param criteria - The criteria as they stand / 現在の受入条件
+ * @param proposed - The rewrite / 書き直しの案
+ * @returns True when only additions are made / 足すだけの場合 true
+ */
+export function onlyAddsCriteria(criteria: string[], proposed: string[]): boolean {
+  const trimmed = (items: string[]) => items.map((s) => s.trim()).filter(Boolean);
+  const originals = trimmed(criteria);
+  if (originals.length === 0) return false;
+  const rest = trimmed(proposed);
+  for (const criterion of originals) {
+    const at = rest.indexOf(criterion);
+    if (at < 0 || scopeTestCriteria([criterion])[0] !== criterion) return false;
+    rest.splice(at, 1);
+  }
+  return rest.some((added) => !originals.includes(added));
+}
+
+/**
  * The machine-readable choices, as the question screen reads them.
  *
  * NOTE: Asked 2026-11-20 — the screen showed only a free-text box. A rewrite
@@ -68,8 +92,12 @@ export function purposeUnclear(criteria: string[], review: CriteriaReview): bool
  * carries no button then: the question screen hides the buttons of a
  * free-text question, and a guess at the goal is not something to adopt with
  * one click anyway.
+ *
+ * NOTE: Task 2058 — only a rewrite that adds to the criteria is recommended.
+ * One that changes or drops any keeps both buttons but no recommendation, so
+ * the timeout holds it for a person.
  */
-function criteriaQuestion(review: CriteriaReview, unclear: boolean): object {
+function criteriaQuestion(review: CriteriaReview, unclear: boolean, additive: boolean): object {
   const adopt = {
     key: CRITERIA_OPTION.adopt,
     label: '推奨の完了条件に書き換える',
@@ -97,8 +125,11 @@ function criteriaQuestion(review: CriteriaReview, unclear: boolean): object {
         options: [adopt, keep],
         freeTextRequired: false,
         freeTextReason: null,
-        recommended: CRITERIA_OPTION.adopt,
-        recommendedReason: `調査の点検で ${review.findings.length} 件の指摘があり、書き直しの案はその指摘を解消するように作られています。`,
+        recommended: additive ? CRITERIA_OPTION.adopt : '',
+        // NOTE: No word of delegation-exclusion-terms here, or ラピ could never answer.
+        recommendedReason: additive
+          ? `調査の点検で ${review.findings.length} 件の指摘があり、書き直しの案は元の完了条件を一字も変えずに残して条件を足すだけのため、依頼の内容は狭まりません。`
+          : '',
       };
 }
 
@@ -156,8 +187,9 @@ export function reviewQuestion(
     const which = f.index !== null && criteria[f.index] ? `「${criteria[f.index]}」` : '条件全体';
     return `- ${which}: ${KIND_JA[f.kind] ?? f.kind} — ${f.problem}`;
   });
-  const unclear = purposeUnclear(criteria, review);
-  if (unclear) {
+  // NOTE: Judged first — an additive rewrite is safe to adopt even when the purpose is unclear.
+  const additive = onlyAddsCriteria(criteria, review.proposed);
+  if (!additive && purposeUnclear(criteria, review)) {
     const questions = asks(openItems);
     return [
       '# 仕様確認: 何を良くしたいかの確認',
@@ -179,7 +211,7 @@ export function reviewQuestion(
       '何を良くしたいかを入力欄に書いて回答してください。タスクの詳細で目的と完了条件を書き換えてから回答しても構いません。回答すると、調査はやり直さずに計画から進みます。',
       '',
       ...fit.sections,
-      optionsBlock([criteriaQuestion(review, true), ...fit.questions]),
+      optionsBlock([criteriaQuestion(review, true, false), ...fit.questions]),
     ].join('\n');
   }
   return [
@@ -196,6 +228,6 @@ export function reviewQuestion(
     '「推奨の完了条件に書き換える」を選ぶと、完了条件を上の案に書き換えます。いまの条件のままでよければ「今の完了条件のまま進める」を選んでください。どちらも、調査はやり直さずに計画から進みます。',
     '',
     ...fit.sections,
-    optionsBlock([criteriaQuestion(review, false), ...fit.questions]),
+    optionsBlock([criteriaQuestion(review, false, additive), ...fit.questions]),
   ].join('\n');
 }

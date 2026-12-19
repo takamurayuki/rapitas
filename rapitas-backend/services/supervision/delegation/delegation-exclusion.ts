@@ -34,6 +34,7 @@ export type ExclusionReason =
   | 'theme_paused'
   | 'stopping'
   | 'revision_route'
+  | 'criteria_changed'
   | TermGroup;
 
 /** What one question is judged from. */
@@ -49,6 +50,8 @@ export interface EligibilityInput {
   /** The pause's shadow row; null when it has none. */
   shadow: Pick<ShadowRow, 'state' | 'questionSha256' | 'bodyTruncated' | 'variants'> | null;
   task: { autoRunExcluded: boolean; stopping: boolean; themePaused: boolean };
+  /** The criteria are still the version the criteria question was asked about. */
+  criteriaRevisionCurrent: boolean;
 }
 
 /** One applied choice. */
@@ -133,6 +136,11 @@ export function judgeDelegationEligibility(input: EligibilityInput): Eligibility
     )
   ) {
     return no('revision_route');
+  }
+  // Task 2058: adopting a rewrite made from older criteria would overwrite what changed since.
+  const adopts = selections.some((s) => s.questionId === 'criteria' && s.selectedKey === 'adopt');
+  if (input.pauseCause === 'criteria_review_question' && adopts && !input.criteriaRevisionCurrent) {
+    return no('criteria_changed');
   }
   const words = [content, ...options.flatMap((o) => [o.label, o.consequence ?? ''])].join('\n');
   const term = findExcludedTerm(words);
