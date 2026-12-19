@@ -29,6 +29,7 @@ import { join } from 'node:path';
 import { createLogger } from '../../../../../config/logger';
 import { bootstrapProjectDependencies } from './project-dependency-bootstrap';
 import { ensureRunCheckedWrapper, defaultWrapperSource } from './worktree-command-wrapper';
+import { formatRunCheckedWrapper } from './wrapper-format';
 
 const execAsync = promisify(exec);
 const logger = createLogger('git-operations/dependency-installer');
@@ -216,6 +217,7 @@ export async function installWorktreeDependencies(worktreePath: string): Promise
       worktreePath,
       defaultWrapperSource(import.meta.dir),
     );
+    await formatRunCheckedWrapper(worktreePath);
     logger.info(
       `[installWorktreeDependencies] No setup-worktree.cjs; project bootstrap ${result.action} (${result.detail}), run-checked ${wrapper} for ${worktreePath}`,
     );

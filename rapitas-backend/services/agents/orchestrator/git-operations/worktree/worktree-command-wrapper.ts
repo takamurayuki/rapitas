@@ -37,6 +37,9 @@ export const WORKFLOW_ARTIFACT_PATTERNS: readonly string[] = [
   '/verify.md',
 ];
 
+/** First line rapitas adds to its copy; also how the copy is recognised later. */
+export const LINT_DISABLE_LINE = '/* eslint-disable */';
+
 /** Everything a worktree's local exclude list must hide, wrapper aside. */
 const RUN_ARTIFACT_PATTERNS = [VERIFICATION_LOGS_PATTERN, ...WORKFLOW_ARTIFACT_PATTERNS];
 
@@ -116,7 +119,7 @@ export async function ensureRunCheckedWrapper(
  * tooling, so the project's lint has nothing to say about it.
  */
 function withLintDisabled(content: string): string {
-  const header = '/* eslint-disable */\n';
+  const header = `${LINT_DISABLE_LINE}\n`;
   if (!content.startsWith('#!')) return header + content;
   const end = content.indexOf('\n');
   if (end === -1) return `${content}\n${header}`;
