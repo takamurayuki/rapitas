@@ -21,11 +21,11 @@ import assistantResearchRoute from './assistant-research.routes';
 import assistantRoadmapRoute from './assistant-roadmap.routes';
 import assistantStatusRoute from './assistant-status.routes';
 import assistantUpdateRoute from './assistant-update.routes';
-import claudeMdGeneratorGenerateClaudeMdRoute from './claude-md-generator/generate-claude-md.routes';
-import claudeMdClaudeMdGeneratorRoute from './claude-md/claude-md-generator.routes';
 import claudeMdReviewSpecRoute from './claude-md/review-spec.routes';
 import claudeMdSetupThemeRoute from './claude-md/setup-theme.routes';
+import claudeMdSpecGeneratorRoute from './claude-md/spec-generator.routes';
 import rapiChatSpacesRoute from './rapi-chat-spaces.routes';
+import specGeneratorGenerateClaudeMdRoute from './spec-generator/generate-claude-md.routes';
 
 export { aiChatRoutes } from './ai-chat';
 export { copilotChatRoutes } from './copilot-chat';
@@ -48,8 +48,8 @@ export const aiDomainRoutes = new Elysia()
   .use(assistantRoadmapRoute)
   .use(assistantStatusRoute)
   .use(assistantUpdateRoute)
-  .use(claudeMdGeneratorGenerateClaudeMdRoute)
-  .use(claudeMdClaudeMdGeneratorRoute)
   .use(claudeMdReviewSpecRoute)
   .use(claudeMdSetupThemeRoute)
-  .use(rapiChatSpacesRoute);
+  .use(claudeMdSpecGeneratorRoute)
+  .use(rapiChatSpacesRoute)
+  .use(specGeneratorGenerateClaudeMdRoute);

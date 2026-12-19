@@ -66,24 +66,21 @@ describe('generateClaudeMd', () => {
 
     await expect(generate()).resolves.toEqual({ claude_md: '# C' });
 
-    expect(fetchSpy).toHaveBeenCalledWith(
-      `${API_BASE_URL}/claude-md-generator/generate-claude-md`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          genre: 'genre_game',
-          subs: 'sub_game_puzzle',
-          elems: 'elem_ai',
-          plat: 'plat_web',
-          scale: 'scale_small',
-          prio: 'prio_speed',
-          proposal,
-          context: { users: '50' },
-          reviewAnswers: 'answer',
-        }),
-      },
-    );
+    expect(fetchSpy).toHaveBeenCalledWith(`${API_BASE_URL}/spec-generator/generate-claude-md`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        genre: 'genre_game',
+        subs: 'sub_game_puzzle',
+        elems: 'elem_ai',
+        plat: 'plat_web',
+        scale: 'scale_small',
+        prio: 'prio_speed',
+        proposal,
+        context: { users: '50' },
+        reviewAnswers: 'answer',
+      }),
+    });
   });
 
   it.each([

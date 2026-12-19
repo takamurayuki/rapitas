@@ -246,7 +246,7 @@ export default function Header() {
           icon: MessageSquare,
         },
         {
-          href: '/claude-md-generator',
+          href: '/spec-generator',
           label: t('claudeGeneration'),
           icon: FileCog,
         },

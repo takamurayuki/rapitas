@@ -135,7 +135,7 @@ export async function generateClaudeMd(
     dynGenres,
   );
 
-  const response = await fetch(`${API_BASE_URL}/claude-md-generator/generate-claude-md`, {
+  const response = await fetch(`${API_BASE_URL}/spec-generator/generate-claude-md`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

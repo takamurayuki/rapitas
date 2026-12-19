@@ -71,6 +71,15 @@ const nextConfig: NextConfig = {
       : path.resolve(__dirname, '..'),
   },
 
+  // Bookmarks of the spec generator's former URL keep working. Temporary (307):
+  // browsers cache a 308 for good, so a mistake could not be taken back.
+  // redirects() does not apply to `output: 'export'`.
+  ...(!isStaticExport && {
+    redirects: async () => [
+      { source: '/claude-md-generator', destination: '/spec-generator', permanent: false },
+    ],
+  }),
+
   // NOTE(security): No app document may be framed anywhere (nav60 §3.3). The
   // in-app browser's iframes and child webviews hold external pages that can
   // redirect or link back to the app's origin; with `allow-same-origin` such

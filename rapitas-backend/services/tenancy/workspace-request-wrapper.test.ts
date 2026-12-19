@@ -36,6 +36,8 @@ async function timeoutCallsFor(method: string, path: string) {
 
 describe('per-request idle timeout', () => {
   it('is lifted for a POST to the document-package window', async () => {
+    // Literal on purpose: the screen posts this path, whatever the constant says.
+    expect(GENERATE_CLAUDE_MD_PATH).toBe('/spec-generator/generate-claude-md');
     expect(await timeoutCallsFor('POST', GENERATE_CLAUDE_MD_PATH)).toEqual([
       { method: 'POST', path: GENERATE_CLAUDE_MD_PATH, seconds: 0 },
     ]);
