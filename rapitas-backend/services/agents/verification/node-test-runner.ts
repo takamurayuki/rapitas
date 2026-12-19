@@ -2,7 +2,8 @@
  * node-test-runner
  *
  * Everything specific to `node --test` files in the verification gate: which
- * files they are, the command that runs them, the reporter flags and how the
+ * files they are (`.test.cjs` / `.test.mjs` by name, `.test.js` by a direct
+ * `node:test` load), the command that runs them, the reporter flags and how the
  * TAP summary is read. Not responsible for running commands or judging a check.
  */
 import { readFileSync } from 'fs';
@@ -20,28 +21,36 @@ const TAP_SUMMARY_RE =
   /\n# tests (\d+)\n# suites \d+\n# pass (\d+)\n# fail (\d+)\n# cancelled (\d+)\n# skipped (\d+)\n# todo (\d+)\n# duration_ms [\d.]+\n*$/;
 
 /**
- * Whether a `.test.cjs` / `.test.mjs` file is to be run by `node --test`: yes
- * unless it imports another runner, since tests may reach `node:test` through
- * a shared helper.
+ * Whether a test file is to be run by `node --test`. A `.test.cjs` / `.test.mjs`
+ * file is, unless it imports another runner, since tests may reach `node:test`
+ * through a shared helper. A `.test.js` file is shared with other runners, so it
+ * is only when it loads `node:test` directly and no other runner.
  *
  * @param projectRoot - Directory `file` is relative to / 基準ディレクトリ
  * @param file - Test file / テストファイル
- * @returns False for other names and other runners; true otherwise, including
- *   unreadable files and syntax errors / 他の名前と他ランナーは false、読めない場合と構文の誤りは true
+ * @returns False for other names and other runners. Unreadable files and syntax
+ *   errors are true for `.cjs` / `.mjs` and false for `.js` / 他の名前と他ランナーは false。
+ *   読めない場合と構文の誤りは .cjs・.mjs が true、.js が false
  */
 export function isNodeTestFile(projectRoot: string, file: string): boolean {
-  if (!NODE_TEST_NAME_RE.test(file)) return false;
+  const nodeByDefault = NODE_TEST_NAME_RE.test(file);
+  if (!nodeByDefault && !file.endsWith('.test.js')) return false;
   try {
     // NOTE: scanImports finds nothing past a `#!` line, so that line is dropped first
     // (`\s` also covers a leading byte-order mark).
     const source = readFileSync(join(projectRoot, file), 'utf8').replace(/^\s*#!.*/, '');
     // NOTE: Parsed, not regex-matched: a regex cannot tell code from comments and strings.
-    return !new Bun.Transpiler({ loader: 'js' })
-      .scanImports(source)
-      .some(({ path }) => OTHER_RUNNERS.has(path));
+    const imports = new Bun.Transpiler({ loader: 'js' }).scanImports(source);
+    if (imports.some(({ path }) => OTHER_RUNNERS.has(path))) return false;
+    // NOTE: `require.resolve` only looks the path up; it does not load the runner.
+    return (
+      nodeByDefault ||
+      imports.some(({ path, kind }) => path === 'node:test' && kind !== 'require-resolve')
+    );
   } catch {
-    // NOTE: A broken test must fail visibly under node, never be skipped silently.
-    return true;
+    // NOTE: A broken .cjs / .mjs test must fail visibly under node, never be skipped
+    // silently. A .js file that cannot be read gives no evidence that it is node's.
+    return nodeByDefault;
   }
 }
 

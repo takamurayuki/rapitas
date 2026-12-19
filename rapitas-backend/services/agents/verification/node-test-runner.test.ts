@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
+import { runNamedTests } from './named-tests';
 import {
   buildNodeTestCommand,
   isNodeTestFile,
@@ -16,6 +17,7 @@ import {
 } from './node-test-runner';
 import { buildFileScopedCommand, buildScopedTestCommands } from './related-tests';
 import { runMeasuredTest } from './verification-test-measurement';
+import { testProject } from './verifier-project-typecheck-test';
 
 let root: string;
 
@@ -56,7 +58,7 @@ describe('isNodeTestFile: name first, other runners excluded', () => {
     ['scripts/a.test.cjs', true],
     ['scripts/b.test.mjs', true],
     ['scripts/bun.test.cjs', false],
-    ['scripts/c.test.js', false],
+    ['scripts/c.test.js', true],
     ['scripts/d.spec.cjs', false],
     ['scripts/e.test.mjs', false],
     ['scripts/c.test.ts', false],
@@ -117,6 +119,112 @@ describe('isNodeTestFile: every valid way to load node:test', () => {
   ])('%s is not a node test', (_label, content) => {
     expect(detect(content)).toBe(false);
   });
+});
+
+describe('isNodeTestFile: .test.js needs a direct node:test load', () => {
+  const detect = (content: string, name = 'probe.test.js') => {
+    writeFileSync(join(root, 'scripts', name), content);
+    return isNodeTestFile(root, `scripts/${name}`);
+  };
+
+  test.each([
+    ['require of node:test is a node test', "const test = require('node:test');"],
+    ['import of node:test is a node test', "import { test } from 'node:test';"],
+    ['dynamic import of node:test is a node test', "await import('node:test');"],
+    ['re-export of node:test is a node test', "export { test } from 'node:test';"],
+    [
+      'shebang before node:test is a node test',
+      "#!/usr/bin/env node\nconst test = require('node:test');",
+    ],
+  ])('%s', (_label, content) => {
+    expect(detect(content)).toBe(true);
+  });
+
+  test.each([
+    ['another runner is not a node test: vitest', "const { test } = require('vitest');"],
+    ['another runner is not a node test: bun:test', "import { test } from 'bun:test';"],
+    ['another runner is not a node test: jest', "const jest = require('jest');"],
+    ['another runner is not a node test: @jest/globals', "require('@jest/globals');"],
+    [
+      'node:test beside another runner is not a node test',
+      "require('node:test');\nrequire('vitest');",
+    ],
+    ['no import is not a node test', "const a = require('node:assert');"],
+    ['no import is not a node test: empty file', ''],
+    ['a helper only is not a node test', "require('./helpers/test-utils.cjs');"],
+    [
+      'node:test in a string or comment is not a node test',
+      "// require('node:test')\nconst s = 'node:test';",
+    ],
+    ['subpath or require.resolve is not a node test: subpath', "require('node:test/reporters');"],
+    [
+      'subpath or require.resolve is not a node test: require.resolve',
+      "require.resolve('node:test');",
+    ],
+    ['a broken js test is not a node test', "const test = require('node:test'); const = ;"],
+  ])('%s', (_label, content) => {
+    expect(detect(content)).toBe(false);
+  });
+
+  test('an unreadable js test is not a node test', () => {
+    expect(isNodeTestFile(root, 'scripts/missing.test.js')).toBe(false);
+  });
+
+  test('jsx is not a node test', () => {
+    expect(detect("require('node:test');", 'probe.test.jsx')).toBe(false);
+  });
+});
+
+describe('a node:test .test.js through the production entries', () => {
+  let saved: string | undefined;
+  beforeEach(() => {
+    saved = process.env.RAPITAS_VERIFY_TESTS;
+    delete process.env.RAPITAS_VERIFY_TESTS;
+  });
+  afterEach(() => {
+    if (saved === undefined) delete process.env.RAPITAS_VERIFY_TESTS;
+    else process.env.RAPITAS_VERIFY_TESTS = saved;
+  });
+
+  test('the real desktop js test gets a node command', async () => {
+    const repo = resolve(import.meta.dir, '../../../..');
+    const desktop = join(repo, 'rapitas-desktop');
+    const file = 'rapitas-desktop/scripts/backend-resource-dedup.test.js';
+    const planned = buildScopedTestCommands(desktop, repo, [file]);
+    expect(planned).toHaveLength(1);
+    expect(planned![0]).toMatch(/^node --test\b.*"scripts\/backend-resource-dedup\.test\.js"$/);
+
+    // The gate's own entry, with a fake runner so nothing is executed.
+    const launched: string[] = [];
+    await testProject(desktop, repo, [file], {
+      skipTriage: true,
+      run: async (command) => {
+        launched.push(command);
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+    expect(launched).toHaveLength(1);
+    expect(launched[0]).toMatch(/^node --test\b.*"scripts\/backend-resource-dedup\.test\.js"$/);
+  });
+
+  test('runNamedTests runs a named node:test js file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rapitas-node-named-'));
+    try {
+      const scripts = join(dir, 'rapitas-desktop', 'scripts');
+      mkdirSync(scripts, { recursive: true });
+      writeFileSync(join(dir, 'rapitas-desktop', 'package.json'), '{"name":"desktop"}');
+      writeFileSync(
+        join(scripts, 'named.test.js'),
+        "const test = require('node:test');\ntest('one', () => {});\ntest('two', () => {});\n",
+      );
+
+      const check = await runNamedTests(dir, ['`rapitas-desktop/scripts/named.test.js`']);
+
+      expect(check).toMatchObject({ ran: true, ok: true, passedCount: 2 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe('opt-in full suite never widens a node-only scope', () => {
