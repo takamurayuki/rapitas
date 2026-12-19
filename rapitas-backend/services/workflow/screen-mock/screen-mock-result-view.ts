@@ -5,8 +5,9 @@
  * show the chosen mock beside the finished screen. Not responsible for the question text
  * (screen-mock-result-question.ts) or for serving the image (screen-mock-result-image.ts).
  */
-import { lstat } from 'node:fs/promises';
-import { MAX_RESULT_IMAGE_BYTES, resultImageFile } from './screen-mock-result-image';
+// NOTE: No size or type check of its own (lstat was removed): a second copy of the window's rules
+// offered files the window refused, such as a non-PNG (#2056).
+import { fsResultImageIo, readResultImage } from './screen-mock-result-image';
 
 /** What the view block is built from. */
 export interface ResultViewInput {
@@ -21,25 +22,20 @@ export interface ResultViewInput {
 }
 
 /**
- * Whether the image window would serve this screenshot. Any failure means no.
+ * Whether the image window would serve this screenshot: the window's own read decides.
  *
  * @param worktree - Worktree root, or null / worktree のルート
  * @param name - `result` or `result-dark` / 名前
- * @returns True for a regular file of 1 byte to 5MB / 1バイトから5MBの通常ファイルなら true
+ * @returns True only when the window would answer with the image / 配信できる場合だけ true
  */
 export async function isServableResultImage(
   worktree: string | null,
   name: 'result' | 'result-dark',
 ): Promise<boolean> {
-  const file = worktree ? resultImageFile(worktree, name) : null;
-  if (!file) return false;
-  try {
-    // Same test the window applies (no link, 1 byte to 5MB), so an offered image is one it serves.
-    const info = await lstat(file);
-    return info.isFile() && info.size > 0 && info.size <= MAX_RESULT_IMAGE_BYTES;
-  } catch {
-    return false;
-  }
+  if (!worktree) return false;
+  // NOTE: The task id only reaches worktreeOf, which is replaced here.
+  const io = { ...fsResultImageIo, worktreeOf: async () => worktree };
+  return (await readResultImage(0, name, io)).kind === 'ok';
 }
 
 /**

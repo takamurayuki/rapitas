@@ -12,6 +12,8 @@ let planText: string | null = null;
 let research = '';
 let chosen = false;
 let planReadFails = false;
+let archiveFails = false;
+let askFails = false;
 let writeFails = false;
 const rows: Row[] = [];
 const archived: string[] = [];
@@ -63,11 +65,13 @@ mock.module('../workflow-file-utils', () => ({
   readWorkflowFile: async (_id: number, type: string) => (type === 'research' ? research : null),
   writeWorkflowFile: async () => '',
   archiveWorkflowFile: async (_id: number, type: string) => {
+    if (archiveFails) throw new Error('archive failed');
     archived.push(type);
     return true;
   },
 }));
 const askScreenMock = mock(async (_task: unknown, _input: unknown) => {
+  if (askFails) throw new Error('ask failed');
   status = 'awaiting_question';
   return true;
 });
@@ -93,6 +97,8 @@ beforeEach(() => {
   chosen = false;
   planReadFails = false;
   writeFails = false;
+  archiveFails = false;
+  askFails = false;
   rows.length = 0;
   archived.length = 0;
   askScreenMock.mockClear();
@@ -191,6 +197,32 @@ describe('applyScreenMockPlanBackstop', () => {
     expect((await run()).verdict).toBe('unreadable');
     expect(status).toBe('plan_created');
     expect(askScreenMock).not.toHaveBeenCalled();
+  });
+
+  // The status is already back at research_done when these steps fail (#2056 F2).
+  const failsAfterRollback = async (fail: () => void, heal: () => void) => {
+    fail();
+    expect(await run()).toEqual({ verdict: 'stopped', status: 'research_done' });
+    heal();
+    // The planner saves the plan again: the same check stops it and asks.
+    status = 'plan_created';
+    expect(await run()).toEqual({ verdict: 'stopped', status: 'awaiting_question' });
+  };
+
+  it('reports research_done when archiving fails', async () => {
+    await failsAfterRollback(
+      () => (archiveFails = true),
+      () => (archiveFails = false),
+    );
+    expect(askScreenMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports research_done when asking fails', async () => {
+    await failsAfterRollback(
+      () => (askFails = true),
+      () => (askFails = false),
+    );
+    expect(askScreenMock).toHaveBeenCalledTimes(2);
   });
 
   it('stops when the rollback cannot be written', async () => {

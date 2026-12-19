@@ -189,4 +189,16 @@ describe('WorkflowQuestionContent result check without a mock (#2056)', () => {
     expect(screen.queryByText('mockTitle')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ok' })).toBeEnabled();
   });
+
+  it('treats a failed image as no image without a mock', async () => {
+    fetchMock.mockClear();
+    const md = resultQuestion().replace(/"htmlBase64":"[^"]*"/, '"htmlBase64":null');
+    renderContent(md);
+    await ready();
+    fireEvent.error(screen.getByAltText('imageAlt'));
+    expect(screen.getByText('imageMissing')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ok' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(bodyOf().selections).toEqual([{ questionId: 'screen-result-r1', selectedKey: 'ok' }]);
+  });
 });

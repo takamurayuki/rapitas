@@ -69,6 +69,7 @@ const { applyScreenMockAnswer } = await import('./screen-mock/screen-mock-result
 const { registerResultOverridePublisher } =
   await import('./screen-mock/screen-mock-result-override');
 const claims = await import('./publish/override/override-publish-claim');
+const { PNG_SIGNATURE } = await import('./screen-mock/screen-mock-result-image');
 
 const performAutoCommitAndPR = mock(async () => ({}));
 const publisher = {
@@ -183,9 +184,15 @@ describe('question body', () => {
   });
 
   test('offers the dark image only when the file exists', async () => {
-    writeFileSync(join(dir, '.wf-screens', 'result-dark.png'), Buffer.alloc(4, 1));
+    writeFileSync(join(dir, '.wf-screens', 'result-dark.png'), PNG_SIGNATURE);
     await override();
     expect(block()?.darkImageUrl).toBe('/workflow/tasks/1919/screen-result/result-dark?round=1');
+  });
+
+  test('offers no dark image for a file the window would refuse', async () => {
+    writeFileSync(join(dir, '.wf-screens', 'result-dark.png'), Buffer.alloc(16, 1));
+    await override();
+    expect(block()?.darkImageUrl).toBeNull();
   });
 });
 

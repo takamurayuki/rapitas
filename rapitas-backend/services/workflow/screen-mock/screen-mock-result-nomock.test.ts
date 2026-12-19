@@ -45,6 +45,8 @@ const { gateScreenMockBeforeCliPr } = await import('../workflow-cli-executor-scr
 const { applyScreenMockAnswer, assertScreenMockAnswer } =
   await import('./screen-mock-result-answer');
 const { buildChosenMockSection } = await import('./screen-mock-context');
+const { PNG_SIGNATURE, fsResultImageIo, readResultImage } =
+  await import('./screen-mock-result-image');
 
 const receipt = { taskId: 1919, executionId: null, evaluatedUpdatedAt: new Date(1), review: {} };
 const gate = () => gateScreenMockResult({ taskId: 1919, completionReceipt: receipt as never });
@@ -74,7 +76,15 @@ const write = (file: string, body: string | Buffer = 'x') => {
   mkdirSync(dirname(join(dir, file)), { recursive: true });
   writeFileSync(join(dir, file), body);
 };
-const shoot = (bytes: number) => write('.wf-screens/result.png', Buffer.alloc(bytes, 1));
+/** A screenshot of the given size; a signed one starts with (as much as fits of) the PNG header. */
+const shoot = (bytes: number, signed = true) => {
+  const body = Buffer.alloc(bytes, 1);
+  if (signed) PNG_SIGNATURE.copy(body, 0, 0, Math.min(bytes, PNG_SIGNATURE.length));
+  write('.wf-screens/result.png', body);
+};
+/** What the image window answers for the same file. */
+const served = async () =>
+  (await readResultImage(1919, 'result', { ...fsResultImageIo, worktreeOf: async () => dir })).kind;
 
 beforeEach(() => {
   db = createResultDb({ chosenMock: false });
@@ -120,16 +130,23 @@ describe('gateScreenMockResult without a chosen mock', () => {
   });
 
   it.each([
-    [0, false],
-    [1, true],
-    [5 * 1024 * 1024, true],
-    [5 * 1024 * 1024 + 1, false],
-  ])('offers the image only within the served range: %i bytes', async (bytes, offered) => {
-    write('src/A.tsx');
-    shoot(bytes);
-    expect(await gate()).toBe('asked');
-    expect(view().imageUrl === null).toBe(!offered);
-  });
+    [0, true, false],
+    [1, true, false],
+    [7, true, false],
+    [8, true, true],
+    [5 * 1024 * 1024, true, true],
+    [5 * 1024 * 1024 + 1, true, false],
+    [64, false, false],
+  ])(
+    'offers the image only within the served range: %i bytes, signed %p',
+    async (bytes, signed, offered) => {
+      write('src/A.tsx');
+      shoot(bytes, signed);
+      expect(await gate()).toBe('asked');
+      expect(view().imageUrl !== null).toBe(offered);
+      expect((await served()) === 'ok').toBe(offered);
+    },
+  );
 
   it('unreadable diff asks', async () => {
     rmSync(join(dir, '.git'), { recursive: true, force: true });

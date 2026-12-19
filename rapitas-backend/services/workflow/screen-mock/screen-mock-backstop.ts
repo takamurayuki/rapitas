@@ -95,6 +95,10 @@ async function takeBackAndAsk(taskId: number, files: string[]): Promise<string |
       });
     }
   }
+  return currentStatus(taskId);
+}
+
+async function currentStatus(taskId: number): Promise<string | undefined> {
   const now = await prisma.task.findUnique({
     where: { id: taskId },
     select: { workflowStatus: true },
@@ -132,6 +136,8 @@ export async function applyScreenMockPlanBackstop(
     return { verdict: 'stopped', status: await takeBackAndAsk(taskId, files) };
   } catch (err) {
     log.error({ err, taskId }, '[screen-mock] could not take the plan back — not approving');
-    return { verdict: 'stopped', status: 'plan_created' };
+    // The rollback may already be committed, so the status is read back rather than assumed.
+    const status = await currentStatus(taskId).catch(() => undefined);
+    return { verdict: 'stopped', status: status ?? 'plan_created' };
   }
 }

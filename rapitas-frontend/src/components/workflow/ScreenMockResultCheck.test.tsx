@@ -198,14 +198,22 @@ describe('ScreenMockResultCheck without a mock (#2056)', () => {
     );
   });
 
-  it('keeps ok disabled until the image has loaded, and after it fails', () => {
+  it('keeps ok disabled while the image is loading', () => {
     setup({ view: noMock(view().imageUrl) });
     const ok = screen.getByRole('button', { name: 'ok' });
     expect(ok).toBeDisabled();
     loadImage();
     expect(ok).toBeEnabled();
+  });
+
+  it('treats a failed image as no image without a mock', () => {
+    const { onSubmit } = setup({ view: noMock(view().imageUrl) });
     fireEvent.error(screen.getByAltText('imageAlt'));
-    expect(ok).toBeDisabled();
+    expect(screen.getByText('imageMissing')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ok' }));
+    expect(onSubmit).toHaveBeenCalledWith('ok', [
+      { questionId: 'screen-result-r1', selectedKey: 'ok' },
+    ]);
   });
 
   it('still disables ok while submitting without an image', () => {

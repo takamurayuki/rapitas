@@ -83,7 +83,7 @@ describe('implementer prompt includes the fix reason', () => {
     expect(await build()).not.toContain('前回の出来上がりへの指摘');
   });
 
-  it('includes the fix reason of a result check without a mock (#2056)', async () => {
+  it('fix reason reaches the implementer without a mock', async () => {
     db = createResultDb({ chosenMock: false });
     await row('screen_result_fix', { reason: '直す点あり' });
     expect(await build()).toContain('直す点あり');

@@ -62,9 +62,11 @@ function Check({
   const trimmed = reason.trim();
   const { imageUrl } = view;
   const lightStatus = imageUrl === null ? null : (status[imageUrl] ?? 'loading');
-  // Not "ok" until the image has actually loaded: a person must not approve what they never saw.
-  // NOTE: With no image at all (only without a mock) the person checks the real screen instead.
-  const canOk = (lightStatus === null || lightStatus === 'ok') && !submitting;
+  // Not "ok" while the image is loading or, beside a mock, when it failed: a person must not
+  // approve what they never saw.
+  // NOTE: Without a mock the person checks the real screen, so a failed image counts as no image.
+  const noImageNeeded = lightStatus === null || (view.html === null && lightStatus === 'error');
+  const canOk = (noImageNeeded || lightStatus === 'ok') && !submitting;
   const canFix = trimmed.length > 0 && !submitting;
 
   const send = (answer: string, key: string) => {

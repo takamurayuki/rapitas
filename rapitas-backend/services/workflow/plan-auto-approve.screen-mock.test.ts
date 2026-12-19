@@ -10,6 +10,7 @@ let status = 'plan_created';
 let autoApprove = false;
 let research = '';
 let planReadFails = false;
+let askFails = false;
 const approvals: string[] = [];
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
 const updateMany = async (a: {
@@ -57,6 +58,7 @@ mock.module('./workflow-file-utils', () => ({
   archiveWorkflowFile: async () => true,
 }));
 const askScreenMock = mock(async () => {
+  if (askFails) throw new Error('ask failed');
   status = 'awaiting_question';
   return true;
 });
@@ -91,6 +93,7 @@ beforeEach(() => {
   autoApprove = false;
   research = '';
   planReadFails = false;
+  askFails = false;
   approvals.length = 0;
   askScreenMock.mockClear();
 });
@@ -115,6 +118,13 @@ describe('maybeAutoApprovePlan — screen-mock backstop', () => {
       '"screenInternalFix":{"declared":true,"reason":"型だけ"}}\n```';
     expect((await approve()).newStatus).toBe('plan_approved');
     expect(askScreenMock).not.toHaveBeenCalled();
+  });
+
+  it('reports research_done when asking fails', async () => {
+    autoApprove = true;
+    askFails = true;
+    expect(await approve()).toEqual({ newStatus: 'research_done', autoApproved: false });
+    expect(approvals).toHaveLength(0);
   });
 
   it('unreadable plan is not approved', async () => {
