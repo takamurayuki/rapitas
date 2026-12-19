@@ -127,6 +127,8 @@ describe('askVisualDirection', () => {
       SCREEN_HTML.replace('<div data-dialog>', '<div data-dialog hidden>'),
       SCREEN_HTML.replace('data-place="formSubmit"', ''),
       '<!doctype html><p>案</p><!-- button data-place="formSubmit" -->',
+      // A comment opener inside an attribute value starts no comment, so the style stays live.
+      `${SCREEN_HTML}<p title="<!--"></p><p style="color:red">x</p><p title="-->"></p>`,
     ];
     for (const html of bad) {
       state.styleOverride = () => ({ html });

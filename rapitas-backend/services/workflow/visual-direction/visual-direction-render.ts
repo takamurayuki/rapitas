@@ -67,14 +67,17 @@ function stylesheet(style: VisualStyle): string {
   return `<style>\n${rules.join('\n')}\n</style>`;
 }
 
-const TAG =
-  /<([a-z][a-z0-9]*)((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*)\s*\/?>/gi;
+// NOTE: A comment or a tag, read left to right in one pass. Removing comments first would let a
+// `<!--` inside an attribute value swallow live markup up to the next `-->`.
+const TOKEN =
+  /<!--[\s\S]*?--!?>|<([a-z][a-z0-9]*)((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*)\s*\/?>/gi;
 const ATTR = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=`]+)))?/g;
 
 /** Why a validated screen cannot take the style, or null when it can. */
 function screenRefusal(html: string): string | null {
   const placed = new Set<string>();
-  for (const [, name, raw] of html.replace(/<!--[\s\S]*?-->/g, '').matchAll(TAG)) {
+  for (const [, name, raw] of html.matchAll(TOKEN)) {
+    if (!name) continue; // a comment
     if (name.toLowerCase() === 'style') return 'own_style';
     for (const [, attr, a, b, c] of raw.matchAll(ATTR)) {
       const key = attr.toLowerCase();
