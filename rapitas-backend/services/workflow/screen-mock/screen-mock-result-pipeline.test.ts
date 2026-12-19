@@ -46,8 +46,12 @@ mock.module('../requirement-replan-commit', () => ({
   assertReviewedTaskCurrent: async () => undefined,
 }));
 
-// Without a mock the diff decides (#2056); this file's task changes no screen file.
-mock.module('./screen-diff-check', () => ({ checkScreenDiff: async () => ({ kind: 'none' }) }));
+// Without a mock the diff decides (#2056).
+let screenFiles: string[] = [];
+mock.module('./screen-diff-check', () => ({
+  checkScreenDiff: async () =>
+    screenFiles.length > 0 ? { kind: 'screen', files: screenFiles } : { kind: 'none' },
+}));
 
 const { runVerifyCommitPrPipeline } =
   await import('../../../routes/workflow/handlers/file-save/verify-commit-pr-pipeline');
@@ -64,6 +68,7 @@ const run = () =>
 let dir: string;
 beforeEach(() => {
   db = createResultDb();
+  screenFiles = [];
   dir = mkdtempSync(join(tmpdir(), 'screen-result-pipe-'));
   db.state.worktreePath = dir;
   commitAndPr.mockClear();
@@ -88,6 +93,18 @@ describe('runVerifyCommitPrPipeline — result question', () => {
     expect(out.newStatus).toBe('verify_done');
     expect(commitAndPr).not.toHaveBeenCalled();
     expect(db.rows.filter((r) => r.cause === 'screen_result_capture_missing')).toHaveLength(1);
+    expect(createNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it('runVerifyCommitPrPipeline holds a no-mock screen diff without an image and makes no PR', async () => {
+    db = createResultDb({ chosenMock: false });
+    db.state.worktreePath = dir;
+    screenFiles = ['src/A.tsx'];
+    const out = await run();
+    expect(out.taskMarkedDone).toBe(false);
+    expect(out.newStatus).toBe('verify_done');
+    expect(commitAndPr).not.toHaveBeenCalled();
+    expect(db.rows.map((r) => r.cause)).toEqual(['screen_result_capture_missing']);
     expect(createNotification).toHaveBeenCalledTimes(1);
   });
 

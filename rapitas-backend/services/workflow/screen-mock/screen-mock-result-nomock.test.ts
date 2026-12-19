@@ -14,12 +14,15 @@ import { createResultDb, pick, resultPauseMeta } from './screen-mock-result.test
 
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 let db = createResultDb({ chosenMock: false });
+let configuredDir: string | null = null;
 const prisma = new Proxy(
   {},
   {
     get: (_t, key) =>
       key === 'agentExecutionConfig'
-        ? { findUnique: async () => null }
+        ? {
+            findUnique: async () => (configuredDir ? { workingDirectory: configuredDir } : null),
+          }
         : db.prisma[key as keyof typeof db.prisma],
   },
 );
@@ -51,6 +54,7 @@ const { PNG_SIGNATURE, fsResultImageIo, readResultImage } =
 const receipt = { taskId: 1919, executionId: null, evaluatedUpdatedAt: new Date(1), review: {} };
 const gate = () => gateScreenMockResult({ taskId: 1919, completionReceipt: receipt as never });
 const asked = () => db.rows.filter((r) => r.cause === 'screen_result_question');
+const captureMissing = () => db.rows.filter((r) => r.cause === 'screen_result_capture_missing');
 const view = () =>
   JSON.parse(/```json:screen-result\n([\s\S]*?)\n```/.exec(written.at(-1)!)![1]) as {
     htmlBase64: string | null;
@@ -88,6 +92,7 @@ const served = async () =>
 
 beforeEach(() => {
   db = createResultDb({ chosenMock: false });
+  configuredDir = null;
   dir = mkdtempSync(join(tmpdir(), 'screen-nomock-'));
   git('init', '-q', '-b', 'main');
   write('README.md');
@@ -101,19 +106,43 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('gateScreenMockResult without a chosen mock', () => {
-  it('asks the person and makes no PR when the diff has a screen file, without any image', async () => {
+  it('asks with the captured image when the diff has a screen file', async () => {
     write('src/pages/SettingsPage.tsx');
+    shoot(64);
     expect(await gate()).toBe('asked');
     expect(asked()).toHaveLength(1);
     expect(db.state.task.workflowStatus).toBe('awaiting_question');
     expect(written[0]).toContain('src/pages/SettingsPage.tsx');
     expect(written[0]).toContain('モックは選んでいません');
+    expect(written[0]).toContain('付けた画像');
+    expect(written[0]).not.toContain('実際の画面を開いて');
     expect(written[0]).toContain('"requiresOperatorAction":true');
-    expect(view()).toMatchObject({ htmlBase64: null, imageUrl: null, darkImageUrl: null });
+    expect(view().htmlBase64).toBeNull();
+    expect(view().imageUrl).not.toBeNull();
+  });
+
+  it('holds without a question when the diff has a screen file and no image', async () => {
+    write('src/pages/SettingsPage.tsx');
+    expect(await gate()).toBe('held');
+    expect(asked()).toHaveLength(0);
+    expect(captureMissing()).toHaveLength(1);
+    expect(written).toHaveLength(0);
+    expect(db.state.task.workflowStatus).toBe('verify_done');
+  });
+
+  it('holds a no-mock task without a worktree', async () => {
+    write('src/A.tsx');
+    shoot(64);
+    // The diff is still read from the configured directory; the image window has no worktree.
+    db.state.worktreePath = null;
+    configuredDir = dir;
+    expect(await gate()).toBe('held');
+    expect(asked()).toHaveLength(0);
   });
 
   it('lists the first 20 files and the total', async () => {
     for (let i = 10; i < 35; i++) write(`src/P${i}.tsx`);
+    shoot(64);
     await gate();
     expect(written[0]).toContain('25 件');
     expect(written[0]).toContain('src/P29.tsx');
@@ -142,28 +171,48 @@ describe('gateScreenMockResult without a chosen mock', () => {
     async (bytes, signed, offered) => {
       write('src/A.tsx');
       shoot(bytes, signed);
-      expect(await gate()).toBe('asked');
-      expect(view().imageUrl !== null).toBe(offered);
+      expect(await gate()).toBe(offered ? 'asked' : 'held');
+      expect(asked()).toHaveLength(offered ? 1 : 0);
+      if (offered) expect(view().imageUrl).not.toBeNull();
       expect((await served()) === 'ok').toBe(offered);
     },
   );
 
-  it('unreadable diff asks', async () => {
+  it('unreadable diff holds without an image and asks with one', async () => {
     rmSync(join(dir, '.git'), { recursive: true, force: true });
+    expect(await gate()).toBe('held');
+    expect(asked()).toHaveLength(0);
+    shoot(64);
     expect(await gate()).toBe('asked');
     expect(written[0]).toContain('差分を読めなかった');
   });
 
   it('two gate calls ask once', async () => {
     write('src/A.tsx');
+    expect(await Promise.all([gate(), gate()])).toEqual(['held', 'held']);
+    // A hold changes no status, so each call records its own stop row (as with a chosen mock).
+    expect(captureMissing()).toHaveLength(2);
+    expect(asked()).toHaveLength(0);
+    shoot(64);
     expect(await Promise.all([gate(), gate()])).toEqual(['asked', 'asked']);
     expect(asked()).toHaveLength(1);
     expect(written).toHaveLength(1);
   });
 
+  it('CLI gate holds a no-mock screen diff without an image', async () => {
+    db.state.task.workflowStatus = 'in_progress';
+    write('src/A.vue');
+    expect(await gateScreenMockBeforeCliPr(1919, receipt as never, 'in_progress')).toBe(
+      'in_progress',
+    );
+    expect(asked()).toHaveLength(0);
+    expect(captureMissing()).toHaveLength(1);
+  });
+
   it('CLI gate asks for a no-mock screen diff', async () => {
     db.state.task.workflowStatus = 'in_progress';
     write('src/A.vue');
+    shoot(64);
     expect(await gateScreenMockBeforeCliPr(1919, receipt as never, 'in_progress')).toBe(
       'awaiting_question',
     );
@@ -174,6 +223,7 @@ describe('gateScreenMockResult without a chosen mock', () => {
 describe('answers to a no-mock result check', () => {
   beforeEach(async () => {
     write('src/A.tsx');
+    shoot(64);
     await gate();
   });
 
@@ -194,7 +244,40 @@ describe('answers to a no-mock result check', () => {
     expect(await buildChosenMockSection(1919, 'implementer', 'ja')).toContain('一覧が崩れている');
     expect(await buildChosenMockSection(1919, 'planner', 'ja')).toBe('');
     db.state.task.workflowStatus = 'verify_done';
+    // The answer removed the old image, so the next check needs a new capture.
+    expect(await gate()).toBe('held');
+    shoot(64);
     expect(await gate()).toBe('asked');
     expect(asked()).toHaveLength(2);
+  });
+});
+
+describe('the capture instruction for a verifier without a chosen mock', () => {
+  it.each(['ja', 'en'] as const)('asks for the images and the URL path (%s)', async (language) => {
+    write('src/A.tsx');
+    const section = await buildChosenMockSection(1919, 'verifier', language);
+    expect(section).toContain('.wf-screens/result.png');
+    expect(section).toContain('.wf-screens/result-dark.png');
+    expect(section).toContain(language === 'ja' ? 'URL のパス' : 'URL path');
+    expect(section).toContain('verify.md');
+  });
+
+  it('stays out without a screen diff, and for the other roles', async () => {
+    write('src/types.ts');
+    expect(await buildChosenMockSection(1919, 'verifier', 'ja')).toBe('');
+    write('src/A.tsx');
+    expect(await buildChosenMockSection(1919, 'planner', 'ja')).toBe('');
+    expect(await buildChosenMockSection(1919, 'implementer', 'ja')).toBe('');
+  });
+
+  it('is given when the diff cannot be read', async () => {
+    rmSync(join(dir, '.git'), { recursive: true, force: true });
+    expect(await buildChosenMockSection(1919, 'verifier', 'ja')).toContain('# 画面の撮影');
+  });
+
+  it('is not added for a task with a chosen mock', async () => {
+    db = createResultDb();
+    write('src/A.tsx');
+    expect(await buildChosenMockSection(1919, 'verifier', 'ja')).not.toContain('# 画面の撮影');
   });
 });

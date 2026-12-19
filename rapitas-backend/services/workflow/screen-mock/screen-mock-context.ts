@@ -2,9 +2,9 @@
  * screen-mock-context
  *
  * Turns the mock a person chose (#1913) into the section the planner, implementer
- * and verifier read, so the choice reaches the built screen (#1914). Returns an
- * empty string only when no mock was chosen and no fix was asked, which leaves the context
- * byte-identical; a choice that cannot be read throws.
+ * and verifier read, so the choice reaches the built screen (#1914). Without a mock, a verifier
+ * is told to capture the screen when the diff changes one or cannot be read (#2073). Returns an empty string when there is
+ * nothing to say, which leaves the context byte-identical; a choice that cannot be read throws.
  * Not responsible for asking the person or for judging the finished screen.
  */
 import { MOCK_HTML_MAX_BYTES, RESULT_SCREENSHOT_PATH } from './screen-mock-question';
@@ -47,6 +47,12 @@ const GUIDE = {
   },
 } as const;
 
+/** What a verifier without a chosen mock is told when the diff changes a screen (#2073). */
+const CAPTURE = {
+  ja: `# 画面の撮影（出来上がりの確認に使う）\n\nこのタスクは画面を変えています（差分を読めず、否定できない場合を含む）。変更した画面を撮り、${RESULT_SCREENSHOT_PATH}（worktree 直下）に置くこと。暗い表示があれば .wf-screens/result-dark.png にも置くこと。画像は PNG、5MB 以内、通常のファイル（リンク不可）にすること。どの画面（URL のパス）を撮ったかを verify.md に書くこと。条件を満たす画像が置かれるまで PR は作られない。撮れなかった場合は、理由を verify.md に書くこと。`,
+  en: `# Screen capture (used for the result check)\n\nThis task changes a screen (or the diff could not be read, so that cannot be ruled out). Capture the changed screen and save it to ${RESULT_SCREENSHOT_PATH} in the worktree. If there is a dark view, also save it to .wf-screens/result-dark.png. The image must be a PNG of at most 5MB and a regular file (no link). Write which screen (URL path) you captured in verify.md. No PR is made until such an image is there. If you could not capture it, write why in verify.md.`,
+} as const;
+
 /**
  * Format the section for one role.
  *
@@ -85,7 +91,8 @@ export function formatChosenMockSection(
  * @param taskId - Task / タスク
  * @param role - Which role reads it / 読む役
  * @param language - Output language / 出力言語
- * @returns The section, or '' when no mock was chosen and no fix is pending / 節。案も直しの指摘も無ければ空文字
+ * @returns The chosen mock and fix reason, the capture instruction for a verifier of a screen diff
+ *   without a mock, or '' / 案と直しの指摘。案の無い画面変更の検証役には撮影の指示。該当が無ければ空文字
  * @throws When a chosen mock cannot be read, so the role does not start without it / 選ばれた案を読めないとき（案なしで役を始めない）
  */
 export async function buildChosenMockSection(
@@ -94,6 +101,11 @@ export async function buildChosenMockSection(
   language: 'ja' | 'en',
 ): Promise<string> {
   const mock = await readChosenMock(taskId);
+  if (!mock && role === 'verifier') {
+    // Loaded on demand: only this case needs git.
+    const { checkScreenDiff } = await import('./screen-diff-check');
+    return (await checkScreenDiff(taskId)).kind === 'none' ? '' : CAPTURE[language];
+  }
   const section = mock ? formatChosenMockSection(mock, role, language) : '';
   if (role !== 'implementer') return section;
   // #1919: the person's reason for 「直してほしい」 reaches the implementer through the one

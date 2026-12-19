@@ -8,6 +8,7 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
 
 let planBody: string | null = null;
+let diffKind: 'none' | 'screen' = 'none';
 const passThrough = async (...args: unknown[]) => (args[args.length - 1] as () => unknown)();
 mock.module('./workflow-stage-timing', () => ({ observeWorkflowStage: passThrough }));
 mock.module('./workflow-context-snapshot', () => ({ snapshotSection: passThrough }));
@@ -71,15 +72,20 @@ mock.module('./plan-growth/plan-carve-out', () => ({
   buildCarveOutVerifierSection: async () => '',
 }));
 
+mock.module('./screen-mock/screen-diff-check', () => ({
+  checkScreenDiff: async () =>
+    diffKind === 'screen' ? { kind: 'screen', files: ['src/A.tsx'] } : { kind: 'none' },
+}));
+
 const { buildVerifierContext } = await import('./workflow-verifier-context');
 
 const texts = { planHeader: '', diffHeader: '', instruction: '' } as unknown as Parameters<
   typeof buildVerifierContext
 >[6];
-const build = (language = 'ja') =>
+const build = (language = 'ja', role: 'verifier' | 'auto_verifier' = 'verifier') =>
   buildVerifierContext(
     1826,
-    'verifier',
+    role,
     { title: '入口', description: '本文' },
     language,
     'standard',
@@ -96,6 +102,7 @@ const TABLE = `## 本番の入口
 
 beforeEach(() => {
   planBody = null;
+  diffKind = 'none';
 });
 
 test('the verifier instruction lists each row and asks for an entry test that fails without the component', async () => {
@@ -116,5 +123,14 @@ test('a plan without the table or with all 該当なし adds no entry-point sect
   ]) {
     planBody = p;
     expect(await build()).not.toContain('### 本番の入口');
+  }
+});
+
+test('the verifier is told to capture the screen when the diff has one', async () => {
+  for (const role of ['verifier', 'auto_verifier'] as const) {
+    diffKind = 'screen';
+    expect(await build('ja', role)).toContain('.wf-screens/result.png');
+    diffKind = 'none';
+    expect(await build('ja', role)).not.toContain('.wf-screens/result.png');
   }
 });
