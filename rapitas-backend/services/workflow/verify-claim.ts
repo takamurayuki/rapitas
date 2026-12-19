@@ -10,7 +10,7 @@
 
 /** Claim a verify.md makes about its own result. / 検証レポートの主張 */
 import { quoteEvidenceLine } from './verify-repeat-evidence';
-import { checkDocsOnlyClaim } from './verify-claim.docs-only';
+import { checkDocsOnlyClaim, existingTestsNote } from './verify-claim.docs-only';
 import { checkNoChangeClaim } from './verify-claim.no-change';
 import * as claimCriteria from './verify-claim-criteria';
 
@@ -38,6 +38,7 @@ export interface MeasuredJob extends claimCriteria.CriteriaSnapshotFields {
     passedCount?: number;
     unverifiable?: boolean;
     indeterminate?: boolean;
+    noMeans?: boolean;
   }>;
 }
 
@@ -255,7 +256,7 @@ export function reconcileSuccessClaim(claim: VerifyClaim, job: MeasuredJob): Ver
   if (job.ok !== true || job.unverifiable === true) {
     return reject(
       'job-not-ok',
-      `report claims success but job ${claim.runId} measured ok=${String(job.ok)} unverifiable=${job.unverifiable === true}`,
+      `report claims success but job ${claim.runId} measured ok=${String(job.ok)} unverifiable=${job.unverifiable === true}${existingTestsNote(job)}`,
     );
   }
   // A documentation-only change, or no change at all, has no test to run (the job proves which).

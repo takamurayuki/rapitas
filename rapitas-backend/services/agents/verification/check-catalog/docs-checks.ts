@@ -19,7 +19,9 @@ import { MAX_DETAIL_CHARS, type VerificationCheck } from '../verification-check-
 import { isDocFile, isDocsOnlyChange } from '../docs-only-files';
 import { scanNamedTests } from '../named-tests';
 
-const STYLE_SCRIPT = 'scripts/docs/check-docs-style.cjs';
+/** Repo-relative scripts of the two docs checks; one definition so absence is judged on the same path. */
+export const STYLE_SCRIPT = 'scripts/docs/check-docs-style.cjs';
+export const DRIFT_SCRIPT = 'scripts/docs/check-docs-drift.cjs';
 const STYLE_IGNORE = 'scripts/docs/docs-style-ignore.json';
 const EXEMPT_RE = /^docs\/archive\//;
 
