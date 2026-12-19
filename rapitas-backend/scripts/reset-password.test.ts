@@ -25,6 +25,9 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'reset-pw-'));
   dbPath = join(dir, 'test.db');
   db = new Database(dbPath);
+  // NOTE: One fsync per fixture statement once pushed this hook past bun's 5s limit on a CI
+  // runner (PR #2202). The database is thrown away, so durability buys nothing here.
+  db.exec('PRAGMA synchronous = OFF');
   db.exec(`
     CREATE TABLE "User" (
       id INTEGER PRIMARY KEY,
