@@ -1,13 +1,26 @@
 /** Real disposable process trees; no backend, DB, or unrelated PID is touched. */
-import { expect, test } from 'bun:test';
-import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { expect, test, mock, afterAll } from 'bun:test';
+import * as childProcess from 'node:child_process';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename, resolve } from 'node:path';
 import { observeProcess, createOwnershipRegistry } from './aux-cli-ownership';
 import { createAuxCliRecovery } from './aux-cli-recovery';
 import { observeWindowsAuxJob, requestWindowsAuxJobStop } from './windows-aux-job';
 import { createWindowsAuxExecutionManager } from './windows-aux-execution';
+import { AUX_JOB_LAUNCHER_NAME } from './windows-aux-job-binary';
+
+// Records what the entry points start, then really starts it (captured before the mock).
+const spawn = childProcess.spawn;
+const started: string[] = [];
+mock.module('child_process', () => ({
+  ...childProcess,
+  spawn: (...args: Parameters<typeof spawn>) => {
+    started.push(String(args[0]));
+    return spawn(...args);
+  },
+}));
 
 for (const mode of ['root-exit', 'launcher-stop', 'recovered-job-stop', 'own-deadline'] as const) {
   test.skipIf(process.platform !== 'win32')(
@@ -113,5 +126,92 @@ setInterval(()=>{},1000);
       }
     },
     25000,
+  );
+}
+
+/** A CLI that leaves a descendant behind and answers in the shape each caller reads. */
+const ENTRY_FIXTURE = `
+const {spawn}=require('node:child_process');
+const fs=require('node:fs');
+process.stdin.resume();
+process.stdin.on('end',()=>{
+  const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit'});
+  fs.writeFileSync(process.env.RAPITAS_AUX_TEST_PIDS,JSON.stringify({root:process.pid,child:child.pid}));
+  if(process.argv.includes('stream-json'))
+    console.log(JSON.stringify({type:'assistant',message:{content:[{type:'text',text:'ok'}]}}));
+  else console.log(JSON.stringify({result:'ok',usage:{input_tokens:1,output_tokens:1}}));
+  process.exit(0);
+});
+`;
+
+const prompt = [{ role: 'user' as const, content: 'normal' }];
+const ENTRIES: Record<string, (cli: string, directory: string) => Promise<string>> = {
+  'claude-cli-provider.ts': async () => {
+    const { callClaudeCli } = await import('./claude-cli-provider');
+    return (await callClaudeCli(undefined, prompt, undefined, 10)).content;
+  },
+  'claude-cli-stream.ts': async () => {
+    const { callClaudeCliStream } = await import('./claude-cli-provider');
+    return new Response(await callClaudeCliStream(undefined, prompt, undefined, 10)).text();
+  },
+  'codex-cli-runner.ts': async (cli, directory) => {
+    const { runCodexProcess } = await import('./codex-cli-runner');
+    const result = await runCodexProcess({
+      codexPath: cli,
+      args: [],
+      cwd: directory,
+      env: { ...process.env },
+      stdin: 'normal',
+      timeoutMs: 30000,
+    });
+    expect(result.code).toBe(0);
+    return result.stdout;
+  },
+};
+
+// One ownership ledger for the file, never the real one: the launch manager keeps
+// the first directory it saw.
+const entryData = mkdtempSync(join(tmpdir(), 'rapitas-aux-entry-data-'));
+afterAll(() => rmSync(entryData, { recursive: true, force: true }));
+
+for (const [entry, call] of Object.entries(ENTRIES)) {
+  test.skipIf(process.platform !== 'win32')(
+    `private Windows job closes descendants: from ${entry}`,
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), 'rapitas-aux-entry-'));
+      const pidsPath = join(directory, 'pids.json');
+      const cli = join(directory, 'fixture.cmd');
+      const prior = {
+        RAPITAS_DATA_DIR: process.env.RAPITAS_DATA_DIR,
+        RAPITAS_AUX_TEST_PIDS: process.env.RAPITAS_AUX_TEST_PIDS,
+      };
+      process.env.RAPITAS_DATA_DIR = entryData;
+      process.env.RAPITAS_AUX_TEST_PIDS = pidsPath;
+      await writeFile(cli, `@echo off\r\n"${process.execPath}" "%~dp0fixture.cjs" %*\r\n`);
+      await writeFile(join(directory, 'fixture.cjs'), ENTRY_FIXTURE);
+      mock.module('../common/cli-path-resolver', () => ({ getClaudePathAsync: async () => cli }));
+      started.length = 0;
+      try {
+        expect(await call(cli, directory)).toContain('ok');
+        expect(started.length).toBeGreaterThan(0);
+        for (const command of started) expect(command.endsWith(AUX_JOB_LAUNCHER_NAME)).toBe(true);
+        const pids = JSON.parse(await readFile(pidsPath, 'utf8'));
+        expect(await observeProcess(pids.root)).toEqual({ kind: 'absent' });
+        expect(await observeProcess(pids.child)).toEqual({ kind: 'absent' });
+      } finally {
+        for (const [key, value] of Object.entries(prior)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+        const cleanupDirectory = resolve(directory);
+        if (
+          dirname(cleanupDirectory) !== resolve(tmpdir()) ||
+          !basename(cleanupDirectory).startsWith('rapitas-aux-entry-')
+        )
+          throw new Error('Refusing cleanup outside this test temporary directory');
+        await rm(cleanupDirectory, { recursive: true, force: true });
+      }
+    },
+    60000,
   );
 }
