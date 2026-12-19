@@ -5,13 +5,18 @@
  * applyQuestionAnswerByKind: malformed comments, a base of the wrong size, a stale result,
  * a repeated proceed, a failed read and the picks that follow A5 and A6.
  */
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 type Row = Record<string, unknown>;
 const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 let pause: Row | null = null;
 let seeded: Row[] = [];
 let failRead = false;
+let workingDirectory: string | null = null;
+let failRulesRead = false;
 const recorded: { cause: string; toStatus: string; metadata: Row }[] = [];
 const updateMany = mock(async (_a: unknown) => ({ count: 1 }));
 mock.module('../../../config', () => ({
@@ -47,14 +52,19 @@ mock.module('../../../config', () => ({
     },
     task: {
       updateMany,
-      findUnique: async () => ({
-        id: 1913,
-        title: '画面を変える',
-        description: '説明',
-        acceptanceCriteria: ['条件1'],
-        workflowStatus: 'awaiting_question',
-        updatedAt: new Date(),
-      }),
+      findUnique: async (a: { select?: { workingDirectory?: boolean } }) => {
+        // Only the design-rules read selects the working directory.
+        if (failRulesRead && a.select?.workingDirectory) throw new Error('db down');
+        return {
+          id: 1913,
+          title: '画面を変える',
+          description: '説明',
+          acceptanceCriteria: ['条件1'],
+          workflowStatus: 'awaiting_question',
+          updatedAt: new Date(),
+          workingDirectory,
+        };
+      },
     },
   },
   createLogger: () => noopLogger,
@@ -196,6 +206,8 @@ beforeEach(() => {
   setPause(threeMeta());
   seeded = [];
   failRead = false;
+  workingDirectory = null;
+  failRulesRead = false;
   research = null;
   written.length = 0;
   recorded.length = 0;
@@ -310,5 +322,66 @@ describe('interruptions of the one-mock flow', () => {
       baseRound: 2,
       sourceKey: 'mock-3',
     });
+  });
+});
+
+// The single re-draw picks the design rules the same way as the three mocks (#2060).
+describe('design rules of the single re-draw', () => {
+  const RAPITAS_RULE = 'AI-generated look';
+  const projects: string[] = [];
+  const project = (visual?: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mock-project-'));
+    projects.push(dir);
+    if (visual) {
+      mkdirSync(join(dir, 'docs', 'design'), { recursive: true });
+      writeFileSync(join(dir, 'docs', 'design', 'visual.md'), visual);
+    }
+    return dir;
+  };
+  afterEach(() => {
+    for (const dir of projects.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  const sentPrompt = async () => {
+    await answerQ('screen-mock-r1', 'mock-2', [whole]);
+    expect(prompts).toHaveLength(1);
+    return prompts[0];
+  };
+
+  it('passes the rapitas rules to the single re-draw of a rapitas task', async () => {
+    workingDirectory = join(import.meta.dir, '../../../..');
+    expect(await sentPrompt()).toContain(RAPITAS_RULE);
+  });
+
+  it('passes the project visual.md to the single re-draw', async () => {
+    workingDirectory = project('PROJECT-VISUAL-RULE');
+    const prompt = await sentPrompt();
+    expect(prompt).toContain('PROJECT-VISUAL-RULE');
+    expect(prompt).not.toContain(RAPITAS_RULE);
+  });
+
+  it('asks to follow the existing screen style without visual.md', async () => {
+    workingDirectory = project();
+    const prompt = await sentPrompt();
+    expect(prompt).toContain('このプロジェクトの既存の画面のスタイル（CSS）に合わせる');
+    expect(prompt).not.toContain('## デザインの決まり');
+    expect(prompt).not.toContain(RAPITAS_RULE);
+  });
+
+  it('decides the same for the three mocks and the single re-draw of one project', async () => {
+    workingDirectory = project('PROJECT-VISUAL-RULE');
+    await answerQ('screen-mock-r1', 'none', undefined, '配色が暗い');
+    await answerQ('screen-mock-r2', 'mock-3', [whole]);
+    expect(prompts).toHaveLength(4);
+    for (const prompt of prompts) {
+      expect(prompt).toContain('PROJECT-VISUAL-RULE');
+      expect(prompt).not.toContain(RAPITAS_RULE);
+    }
+  });
+
+  it('does not fall back to the rapitas rules when the re-draw cannot read the task', async () => {
+    failRulesRead = true;
+    await answerQ('screen-mock-r1', 'mock-2', [whole]);
+    expect(lastRow()).toMatchObject({ state: 'failed', failureReason: 'generation_failed' });
+    expect(sendAIMessage).not.toHaveBeenCalled();
   });
 });

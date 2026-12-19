@@ -7,7 +7,7 @@
  */
 import { describe, test, expect } from 'bun:test';
 import { execSync } from 'child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -157,6 +157,28 @@ describe('isBackendPrimaryCheckout', () => {
     if (!primaryPath) return; // skip when git is unavailable
     await expect(isBackendPrimaryCheckout(primaryPath)).resolves.toBe(true);
   });
+
+  // The entry of gitCommonDir: from a subdirectory git answers `../.git`, which
+  // only matches the root's `.git` once the shared helper has resolved it.
+  test(
+    "true from a subdirectory of the backend's repository, false for another repository",
+    async () => {
+      const own = mkdtempSync(join(tmpdir(), 'wt-guard-own-'));
+      const other = mkdtempSync(join(tmpdir(), 'wt-guard-other-'));
+      const previousCwd = process.cwd();
+      try {
+        for (const dir of [own, other]) execSync('git init -q', { cwd: dir, stdio: 'pipe' });
+        mkdirSync(join(own, 'sub'));
+        process.chdir(own);
+        await expect(isBackendPrimaryCheckout(join(own, 'sub'))).resolves.toBe(true);
+        await expect(isBackendPrimaryCheckout(other)).resolves.toBe(false);
+      } finally {
+        process.chdir(previousCwd);
+        for (const dir of [own, other]) rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    GIT_TEST_TIMEOUT_MS,
+  );
 });
 
 // ---------------------------------------------------------------------------

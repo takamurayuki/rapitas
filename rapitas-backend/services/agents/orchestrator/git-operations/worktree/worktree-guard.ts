@@ -15,6 +15,7 @@ import { existsSync } from 'fs';
 import { resolve } from 'path';
 import { promisify } from 'util';
 import { createLogger } from '../../../../../config/logger';
+import { gitCommonDir } from '../core/git-common-dir';
 import { clearGitCache, execGitReadonly } from '../core/git-exec';
 
 const execAsync = promisify(exec);
@@ -135,35 +136,6 @@ export async function ensureNotPrimaryWorkTree(
       `checkout — the worktree may have vanished or the path may be invalid. Cause: ${reasonText}`,
     { cause: reason },
   );
-}
-
-/**
- * Resolve the absolute, normalized git-common-dir for a directory (the shared
- * `.git` of a repo and all its linked worktrees). Returns null on failure.
- *
- * @param workingDirectory - Directory inside a git repo. / git リポジトリ内のディレクトリ
- * @returns Normalized common dir, or null. / 正規化済み common dir、失敗時 null
- */
-async function gitCommonDir(workingDirectory: string): Promise<string | null> {
-  try {
-    const normalize = (p: string) => p.trim().replace(/\\/g, '/').replace(/\/+$/, '');
-    const commonDir = await execGitReadonly('git rev-parse --git-common-dir', {
-      cwd: workingDirectory,
-    });
-    let common = normalize(commonDir.stdout);
-    if (!/^([a-zA-Z]:)?\//.test(common)) {
-      // A relative answer is relative to the CWD git ran in, not the toplevel:
-      // from a subdirectory of the primary checkout git says `../.git`, and
-      // gluing that onto the toplevel produced `<root>/../.git`, which never
-      // equalled the primary's `<root>/.git` (isBackendPrimaryCheckout was
-      // false for the backend's own checkout, 2026-09-07). path.resolve
-      // collapses the `..` and yields the same absolute path from either side.
-      common = normalize(resolve(workingDirectory, common));
-    }
-    return common;
-  } catch {
-    return null;
-  }
 }
 
 /**

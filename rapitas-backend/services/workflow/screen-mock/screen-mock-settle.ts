@@ -7,8 +7,6 @@
  * person to regenerate. Not responsible for applying the answer (see
  * screen-mock-answer.ts) or for checking the mock html (screen-mock-validate.ts).
  */
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import { writeWorkflowFile } from '../workflow-file-utils';
@@ -28,6 +26,7 @@ import {
 } from './screen-mock-question';
 import { explainGeneratedMock } from './screen-mock-validate';
 import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
+import { readMockDesignRules } from './screen-mock-design-rules';
 import { keptPartHasScreen } from './screen-mock-split-scope';
 import {
   alreadyChosen,
@@ -39,8 +38,6 @@ import {
 
 const log = createLogger('screen-mock-settle');
 
-const DESIGN_DOC = path.join(import.meta.dir, '../../../../docs/design/ui-design-language.md');
-const DESIGN_DOC_CHARS = 12_000;
 const RESEARCH_CHARS = 6_000;
 
 /** The task fields the mock flow reads. */
@@ -102,12 +99,8 @@ async function generate(
   input: AskScreenMockInput,
   researchMd: string,
 ): Promise<{ mocks: ScreenMock[] } | { failure: string }> {
-  let designDoc: string;
-  try {
-    designDoc = (await readFile(DESIGN_DOC, 'utf-8')).slice(0, DESIGN_DOC_CHARS);
-  } catch {
-    return { failure: 'design_doc_unreadable' };
-  }
+  const rules = await readMockDesignRules(task.id);
+  if (!rules.ok) return { failure: 'design_doc_unreadable' };
   // NOTE: The model has no tools; without the source it draws the screen from the feature name.
   const planned = extractTaskFit(researchMd)?.plannedFiles ?? [];
   const currentScreenSection = formatCurrentScreenSection(await readCurrentScreen(planned));
@@ -121,7 +114,7 @@ async function generate(
           constraints: parseSpecArray(task.constraints),
           currentScreenSection,
           researchExcerpt: researchMd.slice(0, RESEARCH_CHARS),
-          designDoc,
+          designDoc: rules.designDoc,
           variant,
           previous: input.previous,
           rejections: input.rejections,
