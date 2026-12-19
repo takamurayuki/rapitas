@@ -107,6 +107,7 @@
       "reasonLabel": "どう違うかを書いてください（3案を作り直します）",
       "reasonPlaceholder": "例: 一覧をもっと上に置きたい。色は今のままがよい。",
       "submitNone": "理由を送って作り直す",
+      "rejectHint": "作り直すには、直したい点を入力してください",
       "chosenAnswer": "{id}: {summary}",
       "blockedTitle": "モックを表示できないため、選べません",
       "commentPlaceholder": "この場所へのコメント",
