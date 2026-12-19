@@ -594,3 +594,9 @@ services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.planning-acti
 services/workflow/protected-bold-markers.test.ts
 # Task 2060: mock design rules follow the repository the task works in.
 services/workflow/screen-mock/screen-mock-design-rules.test.ts
+services/workflow/task-fit/task-fit.screen-instruction.test.ts
+services/workflow/screen-mock/screen-file-kinds.test.ts
+services/workflow/screen-mock/screen-mock-backstop.test.ts
+services/workflow/plan-auto-approve.screen-mock.test.ts
+services/workflow/screen-mock/screen-diff-check.test.ts
+services/workflow/screen-mock/screen-mock-result-nomock.test.ts

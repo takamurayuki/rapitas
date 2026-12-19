@@ -78,10 +78,16 @@ describe('implementer prompt includes the fix reason', () => {
     expect(await build()).not.toContain('ボタンが右にない');
   });
 
-  it('adds nothing for a task with no chosen mock', async () => {
+  it('adds nothing for a task with no chosen mock and no fix', async () => {
     db = createResultDb({ chosenMock: false });
-    await row('screen_result_fix', { reason: '直す' });
-    expect(await build()).not.toContain('直す');
+    expect(await build()).not.toContain('前回の出来上がりへの指摘');
+  });
+
+  it('includes the fix reason of a result check without a mock (#2056)', async () => {
+    db = createResultDb({ chosenMock: false });
+    await row('screen_result_fix', { reason: '直す点あり' });
+    expect(await build()).toContain('直す点あり');
+    expect(await build()).not.toContain('人が選んだ画面の案');
   });
 });
 

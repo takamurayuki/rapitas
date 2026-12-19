@@ -59,6 +59,11 @@ const publishAfterReviewOverride = mock(async (..._a: unknown[]) => 'completed')
 mock.module('./review-hold-publish', () => ({ publishAfterReviewOverride }));
 mock.module('./verify-completion-inflight', () => ({ registerVerifyCompletion: () => {} }));
 
+// Without a mock the diff decides (#2056); the task here changes no screen file.
+mock.module('./screen-mock/screen-diff-check', () => ({
+  checkScreenDiff: async () => ({ kind: 'none' }),
+}));
+
 const { resolveReviewHold } = await import('./review-hold-resolve');
 const { applyScreenMockAnswer } = await import('./screen-mock/screen-mock-result-answer');
 const { registerResultOverridePublisher } =

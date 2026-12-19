@@ -26,7 +26,7 @@ export const SCREEN_FILE_EXTENSIONS: readonly string[] = [
  */
 export function isScreenFile(file: string): boolean {
   const segments = file.replace(/\\/g, '/').split('/');
-  const name = (segments.at(-1) ?? '').toLowerCase();
+  const name = (segments[segments.length - 1] ?? '').toLowerCase();
   if (!SCREEN_FILE_EXTENSIONS.some((ext) => name.endsWith(ext))) return false;
   if (name.includes('.test.') || name.includes('.spec.')) return false;
   // `.wf-*` holds the flow's own screenshots and transport files, `.worktrees` other tasks.

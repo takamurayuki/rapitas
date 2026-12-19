@@ -46,6 +46,9 @@ mock.module('../requirement-replan-commit', () => ({
   assertReviewedTaskCurrent: async () => undefined,
 }));
 
+// Without a mock the diff decides (#2056); this file's task changes no screen file.
+mock.module('./screen-diff-check', () => ({ checkScreenDiff: async () => ({ kind: 'none' }) }));
+
 const { runVerifyCommitPrPipeline } =
   await import('../../../routes/workflow/handlers/file-save/verify-commit-pr-pipeline');
 
@@ -88,7 +91,7 @@ describe('runVerifyCommitPrPipeline — result question', () => {
     expect(createNotification).toHaveBeenCalledTimes(1);
   });
 
-  it('goes on to the PR when no mock was chosen', async () => {
+  it('goes on to the PR when no mock was chosen and no screen file changed', async () => {
     db = createResultDb({ chosenMock: false });
     await run().catch(() => undefined);
     expect(commitAndPr).toHaveBeenCalledTimes(1);

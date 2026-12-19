@@ -85,6 +85,11 @@ mock.module('./workflow-file-utils', () => ({
   writeWorkflowFile: mock(() => Promise.resolve()),
 }));
 
+// Without a mock the diff decides (#2056); the task here changes no screen file.
+mock.module('./screen-mock/screen-diff-check', () => ({
+  checkScreenDiff: async () => ({ kind: 'none' }),
+}));
+
 mock.module('./completion-gate', () => ({
   evaluateCompletionGate: () => Promise.resolve({ allow: true, reason: 'real diff' }),
 }));

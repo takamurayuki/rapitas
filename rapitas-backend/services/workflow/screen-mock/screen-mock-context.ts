@@ -3,8 +3,8 @@
  *
  * Turns the mock a person chose (#1913) into the section the planner, implementer
  * and verifier read, so the choice reaches the built screen (#1914). Returns an
- * empty string only when no mock was chosen, which leaves the context byte-identical; a
- * choice that cannot be read throws.
+ * empty string only when no mock was chosen and no fix was asked, which leaves the context
+ * byte-identical; a choice that cannot be read throws.
  * Not responsible for asking the person or for judging the finished screen.
  */
 import { MOCK_HTML_MAX_BYTES, RESULT_SCREENSHOT_PATH } from './screen-mock-question';
@@ -85,7 +85,7 @@ export function formatChosenMockSection(
  * @param taskId - Task / タスク
  * @param role - Which role reads it / 読む役
  * @param language - Output language / 出力言語
- * @returns The section, or '' only when no mock was chosen / 節。案が選ばれていないときだけ空文字
+ * @returns The section, or '' when no mock was chosen and no fix is pending / 節。案も直しの指摘も無ければ空文字
  * @throws When a chosen mock cannot be read, so the role does not start without it / 選ばれた案を読めないとき（案なしで役を始めない）
  */
 export async function buildChosenMockSection(
@@ -94,16 +94,16 @@ export async function buildChosenMockSection(
   language: 'ja' | 'en',
 ): Promise<string> {
   const mock = await readChosenMock(taskId);
-  if (!mock) return '';
-  const section = formatChosenMockSection(mock, role, language);
+  const section = mock ? formatChosenMockSection(mock, role, language) : '';
   if (role !== 'implementer') return section;
   // #1919: the person's reason for 「直してほしい」 reaches the implementer through the one
   // section it always reads, not through the answer text it has no reason to open.
   const reason = await readLatestFixReason(taskId);
+  // NOTE: A result check without a mock (#2056) still sends its reason here.
   if (!reason) return section;
   const head =
     language === 'ja'
       ? '# 前回の出来上がりへの指摘（直すこと）'
       : '# Fix requested on the last result';
-  return `${section}\n\n${head}\n\n${reason}`;
+  return [section, head, reason].filter(Boolean).join('\n\n');
 }
