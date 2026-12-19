@@ -32,6 +32,7 @@ export const REVIEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Title tag the weekly-window lookup keys on. */
 export const REVIEW_TITLE_TAG = '[issue-review]';
 const GH_TIMEOUT_MS = 30_000;
+/** First `gh issue list` limit, and the number of issues per task-state query. */
 const GH_LIST_LIMIT = 200;
 
 /** gh result: a failure is distinguishable from "no issues". */
@@ -69,20 +70,30 @@ async function ghJson(args: string[]): Promise<string> {
   return stdout;
 }
 
-const productionDeps: IssueTaskDeps = {
-  async fetchIssues() {
-    try {
-      const raw = await ghJson([
+/** Parsed `gh issue list` output holding every open issue; non-array output is returned as is. */
+async function listOpenIssueRows(): Promise<unknown> {
+  // A full page means more may exist: gh takes no cursor here, so ask again with a larger limit.
+  for (let limit = GH_LIST_LIMIT; ; limit *= 2) {
+    const parsed: unknown = JSON.parse(
+      await ghJson([
         'issue',
         'list',
         '--state',
         'open',
         '--limit',
-        String(GH_LIST_LIMIT),
+        String(limit),
         '--json',
         'number,title,body,labels,updatedAt',
-      ]);
-      const parsed: unknown = JSON.parse(raw);
+      ]),
+    );
+    if (!Array.isArray(parsed) || parsed.length < limit) return parsed;
+  }
+}
+
+const productionDeps: IssueTaskDeps = {
+  async fetchIssues() {
+    try {
+      const parsed = await listOpenIssueRows();
       if (!Array.isArray(parsed)) return { ok: false, reason: 'gh output is not an array' };
       const issues = parsed.map((r: Record<string, unknown>) => ({
         number: Number(r.number),
@@ -96,13 +107,6 @@ const productionDeps: IssueTaskDeps = {
       if (issues.some((i) => !Number.isInteger(i.number))) {
         return { ok: false, reason: 'gh output has an issue without a number' };
       }
-      if (issues.length >= GH_LIST_LIMIT) {
-        // Issues beyond the limit are invisible to this cycle; surface it instead of dropping silently.
-        log.warn(
-          { limit: GH_LIST_LIMIT },
-          'gh issue list hit its limit; older issues may be missed',
-        );
-      }
       return { ok: true, issues };
     } catch (err) {
       return { ok: false, reason: err instanceof Error ? err.message : String(err) };
@@ -111,10 +115,17 @@ const productionDeps: IssueTaskDeps = {
   async findTaskStates(numbers) {
     const states = new Map<number, LinkedTaskState>();
     if (numbers.length === 0) return states;
-    const rows = await prisma.task.findMany({
-      where: { OR: numbers.map((n) => ({ description: { startsWith: issueMarker(n) } })) },
-      select: { status: true, description: true },
-    });
+    const rows: { status: string; description: string | null }[] = [];
+    // One OR term per issue: query in chunks so an unbounded issue count never builds one huge filter.
+    for (let i = 0; i < numbers.length; i += GH_LIST_LIMIT) {
+      const chunk = numbers.slice(i, i + GH_LIST_LIMIT);
+      rows.push(
+        ...(await prisma.task.findMany({
+          where: { OR: chunk.map((n) => ({ description: { startsWith: issueMarker(n) } })) },
+          select: { status: true, description: true },
+        })),
+      );
+    }
     for (const n of numbers) {
       // Exact first-line match: a marker quoted inside some other task's body never links.
       const linked = rows.filter((r) => descriptionHasMarker(r.description, n));

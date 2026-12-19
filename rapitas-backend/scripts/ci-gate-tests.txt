@@ -626,3 +626,5 @@ services/agents/verification/ci-only-checks/color-literal-check.test.ts
 services/memory/timeline.test.ts
 # Task 2080: updateTask tests split from task-service.test.ts (500-line limit)
 tests/services/task-service.update.test.ts
+# Task 2082: every open issue reaches the sync, not only the first 200.
+services/github-issues/issue-task-sync.fetch.test.ts
