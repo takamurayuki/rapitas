@@ -12,6 +12,12 @@ import { existsSync } from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import { appendExcludeBlock, resolveExcludeFile } from '../core/git-exclude';
+import {
+  collectWrapperDependencies,
+  createOwnCopyCheck,
+  placeWrapperDependencies,
+  withLintDisabled,
+} from './wrapper-dependencies';
 
 /** Path of the wrapper inside a worktree, and the exclude entry that hides it. */
 export const WRAPPER_RELATIVE_PATH = 'scripts/run-checked.cjs';
@@ -37,8 +43,8 @@ export const WORKFLOW_ARTIFACT_PATTERNS: readonly string[] = [
   '/verify.md',
 ];
 
-/** First line rapitas adds to its copy; also how the copy is recognised later. */
-export const LINT_DISABLE_LINE = '/* eslint-disable */';
+// NOTE: Defined beside the dependency placement to avoid a circular import.
+export { LINT_DISABLE_LINE } from './wrapper-dependencies';
 
 /** Everything a worktree's local exclude list must hide, wrapper aside. */
 const RUN_ARTIFACT_PATTERNS = [VERIFICATION_LOGS_PATTERN, ...WORKFLOW_ARTIFACT_PATTERNS];
@@ -92,38 +98,38 @@ export async function ensureRunCheckedWrapper(
   const content = await fsPromises.readFile(source, 'utf8').catch(() => null);
   if (content === null) return existsSync(destination) ? present() : 'source-missing';
 
+  const expected = withLintDisabled(content);
+  const dependencies = await collectWrapperDependencies(source);
+  const isOwn = await createOwnCopyCheck(worktreePath, [
+    WRAPPER_RELATIVE_PATH,
+    ...dependencies.map((d) => `scripts/${d}`),
+  ]);
+  const existing = await fsPromises.readFile(destination, 'utf8').catch(() => null);
+  // NOTE: A project's own wrapper gets nothing placed beside it.
+  if (existing !== null && !isOwn(WRAPPER_RELATIVE_PATH, existing, expected)) return present();
+
   await fsPromises.mkdir(dirname(destination), { recursive: true });
+  // NOTE: Dependencies go first, so an interrupted run never leaves a new
+  // wrapper that cannot start. A reused worktree with only the body is repaired.
+  const placed = await placeWrapperDependencies(worktreePath, source, dependencies, isOwn);
+  let action: WrapperAction = 'copied';
   try {
     // NOTE: 'wx' is the existence check: the file is created only if absent,
     // so a project's own wrapper is never overwritten and there is no
     // check-then-write window (CodeQL js/file-system-race).
-    await fsPromises.writeFile(destination, withLintDisabled(content), {
-      encoding: 'utf8',
-      flag: 'wx',
-    });
+    await fsPromises.writeFile(destination, expected, { encoding: 'utf8', flag: 'wx' });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-    return present();
+    action = 'present';
   }
-  await excludeQuietly(worktreePath, [WRAPPER_RELATIVE_PATH, ...RUN_ARTIFACT_PATTERNS]);
-  return 'copied';
-}
-
-/**
- * Put `/* eslint-disable *\/` at the top of the copy, after a shebang line.
- *
- * NOTE: The git exclude hides the copy from commits but not from the
- * project's `eslint .`. TempoRaid task 1347's `pnpm lint` failed with four
- * errors, all `require()` in this CommonJS wrapper inside an ESM project, and
- * the implementer stopped to ask (2026-11-23). The wrapper is rapitas's
- * tooling, so the project's lint has nothing to say about it.
- */
-function withLintDisabled(content: string): string {
-  const header = `${LINT_DISABLE_LINE}\n`;
-  if (!content.startsWith('#!')) return header + content;
-  const end = content.indexOf('\n');
-  if (end === -1) return `${content}\n${header}`;
-  return content.slice(0, end + 1) + header + content.slice(end + 1);
+  // An identical copy may have been left unlisted by an interrupted run.
+  const listBody = action === 'copied' || existing === expected;
+  await excludeQuietly(worktreePath, [
+    ...(listBody ? [WRAPPER_RELATIVE_PATH] : []),
+    ...placed,
+    ...RUN_ARTIFACT_PATTERNS,
+  ]);
+  return action;
 }
 
 /** Add patterns to the repository's local exclude list, ignoring failures. */

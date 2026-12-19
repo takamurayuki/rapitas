@@ -72,6 +72,14 @@ const addWorktree = () => {
 const excludeWrapper = () =>
   fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), `\n${WRAPPER}\n`);
 
+/** Exit code of the placed wrapper running a command that exits 3. */
+const runWrapper = (cwd: string) =>
+  spawnSync('node', [WRAPPER, '--', 'node -e "process.exit(3)"'], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, RAPITAS_KILL_AUDIT_DIR: path.join(base, 'audit') },
+  }).status;
+
 const check = (cwd: string) => {
   const result = spawnSync('node', [PRETTIER_BIN, '--check', '.'], { cwd, encoding: 'utf8' });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
@@ -224,6 +232,43 @@ describe('生成プロジェクトの全体の整形検査', () => {
     const result = check(worktree);
     expect(result.output).not.toContain('run-checked');
     expect(result.status).toBe(0);
+  });
+
+  test('依存の入口で置いたラッパーが起動して終了コードを返す', async () => {
+    await installDependencies();
+    const worktree = addWorktree();
+
+    await installWorktreeDependencies(worktree);
+
+    expect(runWrapper(worktree)).toBe(3);
+  });
+
+  test('再利用した作業場所の本体だけのコピーを補修する', async () => {
+    await installDependencies();
+    const worktree = addWorktree();
+    // A copy as an earlier rapitas left it: the body alone, marked.
+    const body = readIn(path.resolve(import.meta.dir, '../../../../../..'), WRAPPER);
+    put(worktree, WRAPPER, body.replace(/^(#!.*\n)/, '$1/* eslint-disable */\n'));
+    excludeWrapper();
+
+    await preflightWorktree(worktree);
+    await preflightWorktree(worktree);
+
+    expect(runWrapper(worktree)).toBe(3);
+    expect(check(worktree).status).toBe(0);
+    expect(warnCalls).toEqual([]);
+  });
+
+  test('依存と同じパスの利用者ファイルは残して警告する', async () => {
+    await installDependencies();
+    const worktree = addWorktree();
+    const rel = 'scripts/run-checked/args.cjs';
+    put(worktree, rel, "const own = 'x';\n");
+
+    await installWorktreeDependencies(worktree);
+
+    expect(readIn(worktree, rel)).toBe("const own = 'x';\n");
+    expect(warnCalls.some((c) => JSON.stringify(c).includes(rel))).toBe(true);
   });
 
   test('rapitas の作業場所では整形も移行もしない', async () => {
