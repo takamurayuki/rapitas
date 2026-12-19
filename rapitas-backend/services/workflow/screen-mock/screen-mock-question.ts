@@ -212,7 +212,8 @@ export interface MockPromptInput {
   /** The screen as it is today, from formatCurrentScreenSection. */
   currentScreenSection: string;
   researchExcerpt: string;
-  designDoc: string;
+  /** The design rules; null when the project has none. */
+  designDoc: string | null;
   variant: 1 | 2 | 3;
   previous: ScreenMock[];
   rejections: { round: number; reason: string }[];
@@ -239,6 +240,13 @@ export function buildMockPrompt(input: MockPromptInput): string {
   const rej = input.rejections.length
     ? `\n## 却下された理由（全回）\n${input.rejections.map((r) => `- ${r.round} 回目: ${r.reason}`).join('\n')}`
     : '';
+  const [ruleLine, ruleSection] =
+    input.designDoc === null
+      ? [
+          '末尾の『見た目の合わせ方』に従う',
+          '## 見た目の合わせ方\nこのプロジェクトの既存の画面のスタイル（CSS）に合わせる。渡された情報から読み取れないときは、独自の配色や装飾を作り込まず控えめにする。',
+        ]
+      : ['次のデザインの決まりに従う', `## デザインの決まり\n${input.designDoc}`];
   return `画面の変更の「モック」を1つ作ってください。この案の狙い: ${AIMS[input.variant]}。
 
 ## 守ること
@@ -251,7 +259,7 @@ export function buildMockPrompt(input: MockPromptInput): string {
 - 文字参照は &amp; &lt; &gt; &quot; &apos; &nbsp; &times; &copy; &hellip; &middot; &bull; &mdash; &ndash; &larr; &rarr; &uarr; &darr; &check; だけ。数値の文字参照（&#…）は使えない。ほかの記号は文字そのものを書く。
 - コメントは <!-- と --> で囲み、中に < > と -- を書かない。
 - CSS は style 要素か style 属性に書く。url() と @import、バックスラッシュ（content の \\2715 など）は使わない。
-- ${MOCK_HTML_MAX_BYTES} バイト以下。次のデザインの決まりに従う。
+- ${MOCK_HTML_MAX_BYTES} バイト以下。${ruleLine}。
 - 出力は、次の形のフェンス1つだけ（JSON は1つ、html は文字列として書く）:
 \`\`\`json screen-mock
 {"summary":"案の狙いを1行（${MOCK_SUMMARY_MAX}字以内）","html":"<!doctype html>..."}
@@ -270,8 +278,7 @@ ${input.currentScreenSection}
 ## 調査の抜粋
 ${input.researchExcerpt}
 
-## デザインの決まり
-${input.designDoc}
+${ruleSection}
 ${prev}${rej}`;
 }
 

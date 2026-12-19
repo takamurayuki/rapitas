@@ -6,8 +6,6 @@
  * locked generate-and-save step. Not responsible for deciding which answer leads
  * here (screen-mock-answer.ts) or for the answers of the check (screen-mock-single-answer.ts).
  */
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { createLogger } from '../../../config/logger';
 import { ValidationError } from '../../../middleware/error-handler';
 import { writeWorkflowFile } from '../workflow-file-utils';
@@ -26,13 +24,12 @@ import {
 } from './screen-mock-question';
 import { explainGeneratedMock } from './screen-mock-validate';
 import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
+import { readMockDesignRules } from './screen-mock-design-rules';
 import { MockTimeoutError, generateOne, type MockTask } from './screen-mock-settle';
 import { isCurrentRound, recordRound, withRoundLock } from './screen-mock-store';
 
 const log = createLogger('screen-mock-single');
 
-const DESIGN_DOC = path.join(import.meta.dir, '../../../../docs/design/ui-design-language.md');
-const DESIGN_DOC_CHARS = 12_000;
 const RESEARCH_CHARS = 6_000;
 
 /** Inputs of {@link askSingleMock}. */
@@ -118,12 +115,8 @@ function buildSingleFailure(round: number, reason: string, title: string): strin
 }
 
 async function buildPrompt(task: MockTask, input: AskSingleInput): Promise<string | null> {
-  let designDoc: string;
-  try {
-    designDoc = (await readFile(DESIGN_DOC, 'utf-8')).slice(0, DESIGN_DOC_CHARS);
-  } catch {
-    return null;
-  }
+  const rules = await readMockDesignRules(task.id);
+  if (!rules.ok) return null;
   const planned = extractTaskFit(input.researchMd)?.plannedFiles ?? [];
   const common = buildMockPrompt({
     title: task.title,
@@ -132,7 +125,7 @@ async function buildPrompt(task: MockTask, input: AskSingleInput): Promise<strin
     constraints: parseSpecArray(task.constraints),
     currentScreenSection: formatCurrentScreenSection(await readCurrentScreen(planned)),
     researchExcerpt: input.researchMd.slice(0, RESEARCH_CHARS),
-    designDoc,
+    designDoc: rules.designDoc,
     variant: 1,
     previous: [],
     rejections: [],
