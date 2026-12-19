@@ -8,6 +8,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { partitionKillTargets } from './safe-kill-targets';
+import { AUX_JOB_LAUNCHER_NAME } from '../../utils/ai-client/windows-aux-job-binary';
 
 const snapshot = [
   { pid: 100, ppid: 1, cmd: 'C:\\Windows\\explorer.exe', name: 'explorer.exe' },
@@ -37,6 +38,11 @@ describe('partitionKillTargets', () => {
 
   test('processes the agents start stay killable', () => {
     expect(partitionKillTargets(snapshot, [300, 400, 700]).safe).toEqual([300, 400, 700]);
+  });
+
+  test('the auxiliary job launcher stays killable', () => {
+    const rows = [{ pid: 800, ppid: 1, cmd: '', name: AUX_JOB_LAUNCHER_NAME }];
+    expect(partitionKillTargets(rows, [800]).safe).toEqual([800]);
   });
 
   test('a PID missing from the snapshot is refused, not killed blind', () => {

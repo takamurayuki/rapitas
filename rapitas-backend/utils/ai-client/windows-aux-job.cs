@@ -101,6 +101,31 @@ public static class RapitasAuxJob
         return handle;
     }
 
+    // Entry point of the compiled launcher; unused when Add-Type loads this file as a library.
+    // No arguments: launch from the environment. "stop <token>": request a stop.
+    public static int Main(string[] args) {
+        try {
+            if (args.Length == 2 && args[0] == "stop") { RequestStop(args[1]); return 0; }
+            if (args.Length != 0) throw new ArgumentException("Unknown launcher arguments");
+            string token = Environment.GetEnvironmentVariable("RAPITAS_AUX_JOB_TOKEN");
+            string command = Environment.GetEnvironmentVariable("RAPITAS_AUX_JOB_COMMAND");
+            string directory = Environment.GetEnvironmentVariable("RAPITAS_AUX_JOB_DIRECTORY");
+            // CreateProcess would silently use our own directory for a missing one.
+            if (String.IsNullOrEmpty(directory)) throw new ArgumentException("Invalid auxiliary job launch");
+            string deadline = Environment.GetEnvironmentVariable("RAPITAS_AUX_AI_CLI_TIMEOUT_MS");
+            uint timeoutMs = String.IsNullOrEmpty(deadline) ? 120000u : UInt32.Parse(deadline);
+            // Do not propagate launch metadata into the CLI or its children.
+            Environment.SetEnvironmentVariable("RAPITAS_AUX_JOB_TOKEN", null);
+            Environment.SetEnvironmentVariable("RAPITAS_AUX_JOB_COMMAND", null);
+            Environment.SetEnvironmentVariable("RAPITAS_AUX_JOB_DIRECTORY", null);
+            Run(token, command, directory, timeoutMs);
+            return 0;
+        } catch (Exception error) {
+            Console.Error.WriteLine("Auxiliary job launcher failed: " + error.Message);
+            return 1;
+        }
+    }
+
     public static void Run(string token, string command, string directory, uint timeoutMs) {
         Guid id;
         if (!Guid.TryParseExact(token, "D", out id) || String.IsNullOrWhiteSpace(command) || timeoutMs == 0 || timeoutMs == UInt32.MaxValue)
