@@ -27,6 +27,8 @@ const AGENT_PROCESS_NAMES = new Set([
   'esbuild.exe',
   'cargo.exe',
   'rustc.exe',
+  // Auxiliary CLI job launcher (utils/ai-client/windows-aux-job-binary.ts).
+  'aux-job-launcher.exe',
 ]);
 
 /**

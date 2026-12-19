@@ -12,12 +12,12 @@ let linuxManager: ReturnType<typeof createLinuxAuxExecutionManager> | undefined;
 /**
  * The deadline both launchers already read from their own environment.
  *
- * Windows: `windows-aux-job.ps1` parses it as `[uint32]`.
+ * Windows: `windows-aux-job.cs` (`Main`) parses it as `uint`.
  * Linux: `linux-aux-launcher.ts` reads it for its `setTimeout`.
  */
 export const LAUNCHER_TIMEOUT_ENV = 'RAPITAS_AUX_AI_CLI_TIMEOUT_MS';
 
-/** Highest value `[uint32]::Parse` accepts; above it the ps1 throws and exits 1. */
+/** Highest value `UInt32.Parse` accepts; above it the launcher exits 1. */
 const MAX_LAUNCHER_TIMEOUT_MS = 4_294_967_295;
 
 /**
@@ -33,7 +33,7 @@ const MAX_LAUNCHER_TIMEOUT_MS = 4_294_967_295;
  * @returns A copy carrying the deadline, or `env` unchanged / 期限付きのコピー
  */
 export function launcherEnv(env: NodeJS.ProcessEnv, timeoutMs?: number): NodeJS.ProcessEnv {
-  // A non-integer or out-of-range value would make the ps1's uint32 parse throw,
+  // A non-integer or out-of-range value would make the launcher's uint parse throw,
   // turning a bad hint into a hard launch failure — fall back to the default.
   if (
     typeof timeoutMs !== 'number' ||
