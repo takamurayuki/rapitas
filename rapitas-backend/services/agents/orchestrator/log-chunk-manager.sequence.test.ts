@@ -30,3 +30,30 @@ describe('lastQueuedSequence', () => {
     await manager.cleanup();
   });
 });
+
+describe('sequence numbers across a failed write', () => {
+  test('書き込み失敗後の再送で sequenceNumber が変わらない', async () => {
+    const saved: Array<{ logChunk: string; sequenceNumber: number }> = [];
+    let calls = 0;
+    const ctx = makeCtx(10);
+    ctx.prisma.agentExecutionLog.createMany = mock(async ({ data }: { data: typeof saved }) => {
+      if (++calls === 1) throw new Error('Socket timeout');
+      saved.push(...data);
+      return { count: data.length };
+    }) as unknown as typeof ctx.prisma.agentExecutionLog.createMany;
+    const manager = createLogChunkManager(ctx);
+
+    manager.addChunk('a', false);
+    const failing = manager.flushLogChunks();
+    manager.addChunk('b', false);
+    const announced = manager.lastQueuedSequence();
+    await failing;
+    expect(manager.lastQueuedSequence()).toBe(announced);
+    await manager.cleanup();
+
+    expect(saved.map((row) => [row.logChunk, row.sequenceNumber])).toEqual([
+      ['a', 10],
+      ['b', 11],
+    ]);
+  });
+});
