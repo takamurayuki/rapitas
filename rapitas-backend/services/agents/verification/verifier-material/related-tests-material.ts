@@ -10,9 +10,13 @@
  * NOTE: Import extraction and resolution are scripts/import-graph/scan-imports.cjs
  * (decision of 2026-12-16), so the verifier seat and the CI import graph agree on what
  * an import is; the seat inherits that script's rules, quirks included.
+ * NOTE: It is a static import, so a missing scan-imports.cjs fails the module load.
  */
-import { createRequire } from 'node:module';
 import { posix } from 'node:path';
+import {
+  extractImports,
+  resolveSpecifier,
+} from '../../../../../scripts/import-graph/scan-imports.cjs';
 
 /** Result of reading one file: its lines, or why it was refused. */
 export type RelatedTestRead = { lines: string[] } | { refused: string };
@@ -28,37 +32,31 @@ export interface ImportScanner {
   ) => string | null;
 }
 
-const SCANNER_RELATIVE_PATH = '../../../../../scripts/import-graph/scan-imports.cjs';
-let scannerPath = SCANNER_RELATIVE_PATH;
+const STATIC_SCANNER: ImportScanner = { extractImports, resolveSpecifier };
+let scannerSource: unknown = STATIC_SCANNER;
 
 /**
- * Point the loader at another file, or back at the default with null. Tests only.
+ * Replace the scanner value the loader checks. Tests only.
  *
- * @param path - Path relative to this module, or null / 読込先。null で既定に戻す
+ * @param source - Value to check instead; undefined restores the static import / 差し替える値。undefined で既定に戻す
  */
-export function setScannerPathForTest(path: string | null): void {
-  // NOTE: mock.module('node:module') hangs bun, so a real missing file is the only way to
-  // reproduce the load failure through the production entry.
-  scannerPath = path ?? SCANNER_RELATIVE_PATH;
+export function setImportScannerForTest(source: unknown): void {
+  scannerSource = source === undefined ? STATIC_SCANNER : source;
 }
 
 /**
- * Load scan-imports.cjs at run time.
+ * Return the import scanner after checking its shape.
  *
- * @returns The scanner, or null when the file is missing or has an unexpected shape / 読めなければ null
+ * @returns The scanner, or null when the shape is unexpected / 形が不正なら null
  */
 export function loadImportScanner(): ImportScanner | null {
-  // NOTE: Loaded lazily, not with a static import — a missing file must degrade to
-  // "0 related tests + one note line" instead of failing the whole module load.
-  try {
-    const mod = createRequire(import.meta.url)(scannerPath) as Partial<ImportScanner>;
-    if (typeof mod.extractImports !== 'function' || typeof mod.resolveSpecifier !== 'function') {
-      return null;
-    }
-    return { extractImports: mod.extractImports, resolveSpecifier: mod.resolveSpecifier };
-  } catch {
+  // NOTE: The lazy run-time load was dropped by a later decision (task 2087): the static
+  // import is required, and degrading on a missing file was given up with it.
+  const mod = scannerSource as Partial<ImportScanner> | null;
+  if (typeof mod?.extractImports !== 'function' || typeof mod.resolveSpecifier !== 'function') {
     return null;
   }
+  return { extractImports: mod.extractImports, resolveSpecifier: mod.resolveSpecifier };
 }
 
 /** Injectable I/O. */
