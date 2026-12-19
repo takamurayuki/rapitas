@@ -19,12 +19,16 @@ const TEXTS = {
       '# 差分の本文\n\nあなたはコマンドを実行できません。`git diff` の代わりに、この本文で判定してください。',
     failed:
       '# 差分の本文\n\n差分の本文を取得できませんでした。本文を見ていない変更は未確認として扱ってください。',
+    hidden:
+      '本文が載っていない変更があります（長さの上限で切れた、または本文の無いファイル）。次のファイルの見えていない変更は未確認として扱ってください。',
   },
   en: {
     header:
       '# Diff body\n\nYou cannot run commands. Judge from this body instead of running `git diff`.',
     failed:
       '# Diff body\n\nThe diff body could not be read. Treat every change you have not seen as unverified.',
+    hidden:
+      'Some changes are not shown in the body (cut by the length limit, or a file without a patch). Treat the unseen changes of these files as unverified.',
   },
 } as const;
 
@@ -58,15 +62,25 @@ export async function buildApiVerifierDiffSection(
     // strict: an unreadable diff must be reported, not read as "no changes".
     const records = await getDiff(session.worktreePath, undefined, baseBranch, { strict: true });
     if (records.length === 0) return '';
-    const patches = records
-      .map((r) => r.patch)
-      .filter((p): p is string => !!p && p.trim().length > 0)
-      .join('\n');
+    const withPatch = records.filter((r) => !!r.patch && r.patch.trim().length > 0);
+    const patches = withPatch.map((r) => r.patch).join('\n');
     const fallbackList = records
       .map((r) => `${r.status}\t${r.filename} (+${r.additions}/-${r.deletions})`)
       .join('\n');
     const diffText = (patches || fallbackList).substring(0, MAX_DIFF_CHARS);
-    return `\n\n${texts.header}\n\n\`\`\`diff\n${diffText}\n\`\`\``;
+    // NOTE: The header asks for a judgement from this body alone, so a change the body
+    // does not show in full is named: cut by the limit, or a file git gave no patch for.
+    const hidden: string[] = [];
+    if (patches) {
+      let end = 0;
+      for (const r of withPatch) {
+        end += (r.patch as string).length + 1;
+        if (end - 1 > MAX_DIFF_CHARS) hidden.push(r.filename);
+      }
+      for (const r of records) if (!withPatch.includes(r)) hidden.push(r.filename);
+    }
+    const note = hidden.length > 0 ? `\n\n${texts.hidden}\n${hidden.join('\n')}` : '';
+    return `\n\n${texts.header}\n\n\`\`\`diff\n${diffText}\n\`\`\`${note}`;
   } catch (err) {
     log.warn({ err, taskId }, 'Could not read the diff body for the API verifier');
     return `\n\n${texts.failed}`;

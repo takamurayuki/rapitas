@@ -279,6 +279,35 @@ describe('executeAPIAgent — verifier diff body', () => {
     expect(sentContext()).toBe('context');
   });
 
+  // The header asks the verifier to judge from the body, so a body that stops early or
+  // leaves a file out must say so (review of #2202).
+  test('a cut body names the files whose changes are not fully shown', async () => {
+    const big = {
+      ...record,
+      filename: 'services/big.ts',
+      patch: `diff --git big\n${'+x\n'.repeat(20000)}`,
+    };
+    const late = { ...record, filename: 'services/late.ts', patch: 'diff --git late\n+late' };
+    const binary = { ...record, filename: 'assets/logo.png', patch: undefined };
+    mockGetDiff.mockResolvedValue([record, big, late, binary]);
+    await runRole('verifier');
+    const sent = sentContext();
+    // Boolean, so a failure does not print the 60k-character body.
+    expect(sent.includes('本文が載っていない変更')).toBe(true);
+    const note = sent.slice(sent.indexOf('本文が載っていない変更'));
+    expect(note.length).toBeLessThan(600);
+    expect(note).toContain('services/big.ts');
+    expect(note).toContain('services/late.ts');
+    expect(note).toContain('assets/logo.png');
+    expect(note).not.toContain('services/a.ts');
+    expect(note).toContain('未確認');
+  });
+
+  test('a body that shows every change carries no such note', async () => {
+    await runRole('verifier');
+    expect(sentContext()).not.toContain('本文が載っていない変更');
+  });
+
   test('task 2071: an unreadable diff is reported to the API verifier', async () => {
     mockGetDiff.mockRejectedValue(new Error('git failed'));
     const result = await runRole('verifier');

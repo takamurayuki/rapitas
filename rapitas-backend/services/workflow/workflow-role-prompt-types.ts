@@ -49,7 +49,6 @@ export interface ImplementerTexts {
 export interface VerifierTexts {
   /** Heading placed above the plan.md content. */
   planHeader: string;
-  /** Heading placed above the git diff block. */
   /** Full verifier instruction block. */
   instruction: string;
 }
