@@ -263,3 +263,18 @@ describe('classifyStaleQuestion — protected paths anywhere in the question (F1
     expect(classify(md([OK_Q], prose)).action).toBe('adopt');
   });
 });
+
+describe('classifyStaleQuestion — Markdown bold is not a glob (task 2057)', () => {
+  test('太字の見出しだけの質問は protected_path にならず採用する', () => {
+    const prose = '# 質問\n\n- **plan.md の該当箇所**: 既存機能チェック\n\n';
+    expect(classify(md([OK_Q], prose)).action).toBe('adopt');
+  });
+
+  test('選択肢の consequence の保護パスは通知する', () => {
+    const q = {
+      ...OK_Q,
+      options: [{ key: 'A', label: '直す', consequence: 'services/agents/verification/x.ts' }],
+    };
+    expect(classify(md([q]))).toMatchObject({ action: 'notify', reason: 'protected_path' });
+  });
+});
