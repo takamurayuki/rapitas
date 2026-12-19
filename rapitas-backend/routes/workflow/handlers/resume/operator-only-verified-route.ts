@@ -43,6 +43,7 @@ const DEDICATED_CAUSES = [
   PLAN_DECISION_QUESTION_CAUSE,
   'criteria_review_question',
   'screen_mock_question',
+  'visual_direction_question',
 ];
 const PASS_CAUSES = ['verify_passed_awaiting_ci', 'verify_awaiting_required_merge'];
 const REPLAN_CAUSES = [

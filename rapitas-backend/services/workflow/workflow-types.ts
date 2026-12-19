@@ -109,7 +109,7 @@ export interface WorkflowAdvanceResult {
    * names who it waits on. The runner then parks the item and gives the theme slot back; without
    * it the item is re-queued as before. / 枠を手放して待つ保留の種類
    */
-  holdKind?: 'recheck' | 'overlap' | 'dependency';
+  holdKind?: 'recheck' | 'overlap' | 'dependency' | 'visual_direction';
   /** Tasks waited on (recheck opponent, prerequisites). / 待つ相手のタスク */
   holdPeerTaskIds?: number[];
   /** Open auto-PRs waited on (overlap). / 待つ相手のPR */

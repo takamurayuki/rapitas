@@ -110,9 +110,9 @@ describe('buildImplementerContext', () => {
   mock.module('../../config/database', () => ({
     prisma: {
       workflowTransition: {
-        // A chosen screen mock is a different row: this suite has none.
+        // A chosen mock or visual direction is a different row: this suite has none.
         findFirst: async (a: { where: { cause?: string } }) =>
-          a.where.cause === 'screen_mock_chosen' ? null : stopRow,
+          /_chosen$/.test(a.where.cause ?? '') ? null : stopRow,
         findMany: async () => [],
       },
     },
