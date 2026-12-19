@@ -611,3 +611,9 @@ services/spec-generator/candidates.test.ts
 services/spec-generator/context-rendering.test.ts
 services/spec-generator/fallback-package.test.ts
 services/spec-generator/generate-document-package.test.ts
+# Task 2064: visual rules of a generated project (criterion, instructions, color literals).
+services/workflow/visual-direction/visual-rules-project.test.ts
+services/workflow/visual-direction/visual-rules-task.test.ts
+services/workflow/workflow-orchestrator-preflight-intake.visual-rules.test.ts
+services/agents/verification/ci-only-checks/color-literal-scan.test.ts
+services/agents/verification/ci-only-checks/color-literal-check.test.ts

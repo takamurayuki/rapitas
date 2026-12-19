@@ -39,6 +39,7 @@ import { implementerEntryPointSection } from './entry-point-guidance';
 import { buildChosenMockSection } from './screen-mock/screen-mock-context';
 import { buildReportBodySection } from './report-deliverable/report-body';
 import { buildVisualDirectionSection } from './visual-direction/visual-direction-document';
+import { buildVisualRulesSection } from './visual-direction/visual-rules-task';
 import { buildCodeqlGuidanceSection } from './workflow-implementer-codeql-guidance';
 
 export {
@@ -168,6 +169,8 @@ export async function buildImplementerContext(
   if (chosenMock) ctx += sections.add('chosenMock', `\n\n${chosenMock}`);
   const visual = await buildVisualDirectionSection(taskId, 'implementer', language); // 2061
   if (visual) ctx += sections.add('visualDirection', `\n\n${visual}`);
+  const rules = await buildVisualRulesSection(taskId, task.title, 'implementer', language); // 2064
+  if (rules) ctx += sections.add('visualRules', `\n\n${rules}`);
   const codeql = await buildCodeqlGuidanceSection(taskId, language);
   if (codeql) ctx += sections.add('codeqlGuidance', `\n\n${codeql}`);
   if (plan) {

@@ -6,12 +6,15 @@
  */
 
 import type { RequirementTaskSpec } from './requirements-task-plan';
+import { VISUAL_RULES_CRITERION } from '../workflow/visual-direction/visual-rules-project';
 
 /** Context a spec needs to become a task. */
 export interface PayloadContext {
   themeId: number;
   /** The document's explicit non-goals. */
   outOfScope: readonly string[];
+  /** The project has docs/design/visual.md, so the screens must follow it. */
+  visualRules?: boolean;
 }
 
 /** The task fields this planner sets. */
@@ -70,11 +73,13 @@ export function toTaskPayload(
       'テストを伴わない実装は完了としない（生成直後のプロジェクトには既存テストがほとんど無いため）。',
       ...ctx.outOfScope.map((s) => `スコープ外: ${s}`),
     ],
-    acceptanceCriteria:
-      spec.acceptanceCriteria.length > 0
-        ? [...spec.acceptanceCriteria]
+    acceptanceCriteria: [
+      ...(spec.acceptanceCriteria.length > 0
+        ? spec.acceptanceCriteria
         : [
             `${spec.id} の「出力」に相当する実装が差分に含まれ、その振る舞いを確認するテストが差分内に存在する`,
-          ],
+          ]),
+      ...(ctx.visualRules ? [VISUAL_RULES_CRITERION] : []),
+    ],
   };
 }

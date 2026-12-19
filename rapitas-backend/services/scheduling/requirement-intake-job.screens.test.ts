@@ -8,13 +8,18 @@
  * 画面一覧に7画面が宣言されていたが1件もタスクにならず、各機能の設計が画面を
  * 自分のスコープ外に出したため、12機能が完了しても画面は2ファイルしか無かった。
  */
-import { describe, it, expect } from 'bun:test';
+import { describe, it, expect, afterAll } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   runRequirementIntakeJob,
   MAX_UNSTARTED_PER_THEME,
   type RequirementIntakeDeps,
   type IntakeTheme,
 } from './requirement-intake-job';
+import { defaultRequirementIntakeDeps } from './requirement-intake-defaults';
+import { VISUAL_RULES_CRITERION } from '../workflow/visual-direction/visual-rules-project';
 import { SCREEN_TASK_PREFIX, screenTaskTitle } from '../organization/screen-task-payload';
 
 /** Everything the spec gate needs, plus a two-screen 画面一覧. */
@@ -133,5 +138,69 @@ describe('requirement intake — screen tasks', () => {
     const { deps, created } = makeDeps({ doc: DOC, unstarted: MAX_UNSTARTED_PER_THEME });
     await runRequirementIntakeJob(deps);
     expect(created).toHaveLength(0);
+  });
+});
+
+describe('requirement intake — visual rules', () => {
+  const root = mkdtempSync(join(tmpdir(), 'intake-visual-'));
+  mkdirSync(join(root, 'docs', 'design'), { recursive: true });
+  writeFileSync(join(root, 'docs', 'design', 'visual.md'), '# 見た目の決まり\n');
+  const bare = mkdtempSync(join(tmpdir(), 'intake-plain-'));
+  afterAll(() => [root, bare].forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+  /** How often each filed task carries the visual criterion. */
+  async function filedCounts(dir: string, existing: string[] = []) {
+    const { deps } = makeDeps({ doc: DOC, existing });
+    const counts: number[] = [];
+    await runRequirementIntakeJob({
+      ...deps,
+      listThemes: async () => [{ id: 1, workingDirectory: dir }],
+      hasVisualRules: defaultRequirementIntakeDeps().hasVisualRules,
+      createTask: async (payload) => {
+        const lines = payload.acceptanceCriteria ?? [];
+        counts.push(lines.filter((line) => line === VISUAL_RULES_CRITERION).length);
+        return true;
+      },
+    });
+    return counts;
+  }
+  const screens = [screenTaskTitle('ログイン画面'), screenTaskTitle('一覧画面')];
+
+  it('default deps detect visual.md', async () => {
+    const detect = defaultRequirementIntakeDeps().hasVisualRules!;
+    expect(await detect(root)).toBe(true);
+    expect(await detect(bare)).toBe(false);
+  });
+
+  it('files screen and feature tasks with the visual criterion', async () => {
+    expect(await filedCounts(root)).toEqual([1, 1]);
+    expect(await filedCounts(root, screens)).toEqual([1, 1]);
+  });
+
+  it('adds no criterion for a project without visual.md', async () => {
+    expect(await filedCounts(bare)).toEqual([0, 0]);
+    expect(await filedCounts(bare, screens)).toEqual([0, 0]);
+  });
+
+  it('still files, without the criterion, when the lookup fails', async () => {
+    const { deps, created } = makeDeps({ doc: DOC });
+    await runRequirementIntakeJob({
+      ...deps,
+      hasVisualRules: async () => {
+        throw new Error('git down');
+      },
+    });
+    expect(created).toHaveLength(2);
+  });
+
+  it('still files when the lookup throws before returning a promise', async () => {
+    const { deps, created } = makeDeps({ doc: DOC });
+    await runRequirementIntakeJob({
+      ...deps,
+      hasVisualRules: () => {
+        throw new Error('sync failure');
+      },
+    });
+    expect(created).toHaveLength(2);
   });
 });
