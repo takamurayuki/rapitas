@@ -518,14 +518,14 @@ tests/services/verify-rounds-question.test.ts
 tests/services/verify-rounds-answer.test.ts
 routes/workflow/handlers/workflow-handlers-resume-dispatch.verify-rounds.test.ts
 tests/services/verify-rounds-auto-adopt.test.ts
-services/claude-md-generator/spec-score.test.ts
+services/spec-generator/spec-score.test.ts
 tests/services/blocked-task-causes.test.ts
 services/memory/concern-backlog-spec-seed.test.ts
 services/memory/concern-backlog-split.test.ts
 routes/workflow/handlers/file-save/status-transition.verify-fail-round-review.test.ts
-services/claude-md-generator/generate-document-package-stages.test.ts
-services/claude-md-generator/document-package-stage-prompts.test.ts
-services/claude-md-generator/generate-document-package-fixed-sections.test.ts
+services/spec-generator/generate-document-package-stages.test.ts
+services/spec-generator/document-package-stage-prompts.test.ts
+services/spec-generator/generate-document-package-fixed-sections.test.ts
 services/supervision/shadow/shadow-deviation.test.ts
 scripts/supervisor-shadow-deviation-scoring.test.ts
 services/task/cancelled-question-close.test.ts
@@ -604,6 +604,13 @@ services/workflow/visual-direction/visual-direction-document.test.ts
 services/workflow/visual-direction/visual-direction-gate.test.ts
 services/workflow/visual-direction/visual-direction-generate.test.ts
 services/workflow/visual-direction/visual-direction-preflight.test.ts
+routes/ai/spec-generator/generate-claude-md.routes.test.ts
+routes/ai/claude-md/spec-generator.routes.test.ts
+services/spec-generator/ai-call.test.ts
+services/spec-generator/candidates.test.ts
+services/spec-generator/context-rendering.test.ts
+services/spec-generator/fallback-package.test.ts
+services/spec-generator/generate-document-package.test.ts
 # Task 2064: visual rules of a generated project (criterion, instructions, color literals).
 services/workflow/visual-direction/visual-rules-project.test.ts
 services/workflow/visual-direction/visual-rules-task.test.ts

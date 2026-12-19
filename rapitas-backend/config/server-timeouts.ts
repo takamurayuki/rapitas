@@ -20,7 +20,7 @@ export const SERVER_IDLE_TIMEOUT_S = 30;
 export const SSE_PING_INTERVAL_MS = 15_000;
 
 /** The document-package window, whose answer takes minutes (see the service). */
-export const GENERATE_CLAUDE_MD_PATH = '/claude-md-generator/generate-claude-md';
+export const GENERATE_CLAUDE_MD_PATH = '/spec-generator/generate-claude-md';
 
 /** The specification review window; its model call can outlast the timeout. */
 export const REVIEW_SPEC_PATH = '/claude-md/review-spec';

@@ -6,4 +6,4 @@
 export {
   createClaudeMdGeneratorRoutes,
   default as claudeMdGeneratorRoutes,
-} from './claude-md-generator.routes';
+} from './spec-generator.routes';

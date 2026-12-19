@@ -5,7 +5,7 @@
  * the generate-claude-md window, including the fallback and its reason. Moved
  * from the Next.js route of the same name, which asked through POST /ai/chat;
  * the limits and reason texts of that hop are reproduced here.
- * NOT responsible for HTTP wiring (routes/ai/claude-md-generator).
+ * NOT responsible for HTTP wiring (routes/ai/spec-generator).
  */
 import { createLogger } from '../../config/logger';
 import { applyFixedSections } from './claude-md-fixed-sections';
@@ -26,7 +26,7 @@ import { rejected, runStage } from './document-package-stages';
 import { buildFallbackResponse } from './fallback-package';
 import { scoreDocumentPackage } from './spec-score';
 
-const log = createLogger('claude-md-generator:document-package');
+const log = createLogger('spec-generator:document-package');
 
 /** Same bound /ai/chat's body schema puts on `message`. */
 const MAX_MESSAGE_CHARS = 100_000;

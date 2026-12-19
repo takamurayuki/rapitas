@@ -9,10 +9,10 @@ import { Elysia } from 'elysia';
 import { createLogger } from '../../../config/logger';
 import { GENERATE_CLAUDE_MD_PATH } from '../../../config/server-timeouts';
 import { aiRateLimiter } from '../../../middleware/rate-limiter';
-import { generateDocumentPackage } from '../../../services/claude-md-generator';
-import type { ClaudeMdRequest } from '../../../services/claude-md-generator';
+import { generateDocumentPackage } from '../../../services/spec-generator';
+import type { ClaudeMdRequest } from '../../../services/spec-generator';
 
-const log = createLogger('claude-md-generator:generate-claude-md');
+const log = createLogger('spec-generator:generate-claude-md');
 
 export default new Elysia().post(
   GENERATE_CLAUDE_MD_PATH,

@@ -8,7 +8,7 @@
 import { createLogger } from '../../config/logger';
 import { askAi, type Ask } from './ai-call';
 
-const log = createLogger('claude-md-generator:proposals');
+const log = createLogger('spec-generator:proposals');
 
 const AI_TIMEOUT_MS = 60_000;
 

@@ -3996,7 +3996,7 @@
       "loadFailed": "Failed to load prompt evolution history"
     }
   },
-  "claudeMd": {
+  "specGenerator": {
     "wizardLabel": "PROJECT SPEC GENERATOR",
     "heroTitle": "What kind of app\ndo you want to build?",
     "heroDescription": "Just select options and AI will\npropose app concepts,",

@@ -27,7 +27,7 @@ export type { SetupPhase, WizardPhase };
  * @returns wizard state and action handlers / ウィザードの状態とアクションハンドラ
  */
 export function useWizard() {
-  const t = useTranslations('claudeMd');
+  const t = useTranslations('specGenerator');
 
   const [phase, setPhase] = useState<WizardPhase>('intro');
   const [answers, setAnswers] = useState<AppAnswers>({

@@ -1,17 +1,13 @@
 /**
- * claude-md-generator.routes.test
+ * spec-generator.routes.test
  *
  * Pins the request/response contract carried over from the two Next.js routes
  * (generate-proposals, generate-option-candidates): prompt assembly, what is
  * handed to the model, and every fallback answer. The model is injected.
  */
 import { describe, expect, it, mock } from 'bun:test';
-import { createClaudeMdGeneratorRoutes } from './claude-md-generator.routes';
-import {
-  buildCandidatePrompt,
-  type Ask,
-  type AskResult,
-} from '../../../services/claude-md-generator';
+import { createClaudeMdGeneratorRoutes } from './spec-generator.routes';
+import { buildCandidatePrompt, type Ask, type AskResult } from '../../../services/spec-generator';
 import { aiDomainRoutes } from '..';
 import { wrapAppWithWorkspaceScope } from '../../../services/tenancy/workspace-request-wrapper';
 

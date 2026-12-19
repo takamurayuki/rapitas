@@ -10,7 +10,7 @@ import { createLogger } from '../../config/logger';
 import { sendAIMessage } from '../../utils/ai-client';
 import { STAGE_PROMPTS, type StageKey } from './document-package-stage-prompts';
 
-const log = createLogger('claude-md-generator:document-package-stages');
+const log = createLogger('spec-generator:document-package-stages');
 
 // NOTE: Measured on 2026-10-08: the four documents took 155s on Sonnet
 // uncontended, but 449s when another CLI call was running against the same

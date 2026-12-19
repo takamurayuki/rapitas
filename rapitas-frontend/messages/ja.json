@@ -3996,7 +3996,7 @@
       "loadFailed": "プロンプト進化履歴の取得に失敗しました"
     }
   },
-  "claudeMd": {
+  "specGenerator": {
     "wizardLabel": "PROJECT SPEC GENERATOR",
     "heroTitle": "どんなアプリを\n作りたいですか？",
     "heroDescription": "選択肢を選ぶだけで、AIがアプリの\nコンセプトを提案し、",

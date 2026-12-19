@@ -7,7 +7,7 @@
  * spec-consistency service, which review-spec-service merges in.
  *
  * NOTE: Moved here from the frontend's former route handlers. The screen-only
- * helpers live in rapitas-frontend/src/app/claude-md-generator/_utils/
+ * helpers live in rapitas-frontend/src/app/spec-generator/_utils/
  * review-rounds.ts.
  */
 
