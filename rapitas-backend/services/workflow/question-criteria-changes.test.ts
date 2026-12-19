@@ -2,7 +2,7 @@
  * question-criteria-changes.test
  *
  * Reading `criteriaChanges`, matching `from` against the current criteria and
- * deciding whether an unattended answer may adopt (task 2059).
+ * deciding whether an unattended answer may adopt (tasks 2059, 2065).
  */
 import { describe, expect, test } from 'bun:test';
 import {
@@ -61,7 +61,7 @@ describe('criteriaChanges の解析', () => {
       kind: 'fail',
       reason: 'invalid_shape',
     });
-    expect(judgeCriteriaAutoAdopt([option], ['a'])).toBe(false);
+    expect(judgeCriteriaAutoAdopt([option])).toBe(false);
   });
 });
 
@@ -134,17 +134,17 @@ describe('planCriteriaChanges', () => {
 });
 
 describe('judgeCriteriaAutoAdopt', () => {
-  test('from が在れば採用でき、欠落なら採用しない', () => {
-    const option = changing(['a', 'b']);
-    expect(judgeCriteriaAutoAdopt([option], ['a'])).toBe(true);
-    expect(judgeCriteriaAutoAdopt([option], ['z'])).toBe(false);
+  test('from が在っても criteriaChanges の推奨は採用しない', () => {
+    expect(judgeCriteriaAutoAdopt([changing(['a', 'b'])])).toBe(false);
+    expect(judgeCriteriaAutoAdopt([parse({}), changing(['a', 'b'])])).toBe(false);
   });
 
   test('planImpact が criteria で criteriaChanges が無ければ採用しない', () => {
-    expect(judgeCriteriaAutoAdopt([parse({ planImpact: 'criteria' })], ['a'])).toBe(false);
+    expect(judgeCriteriaAutoAdopt([parse({ planImpact: 'criteria' })])).toBe(false);
   });
 
-  test('planImpact が none で criteriaChanges が無ければ採用できる', () => {
-    expect(judgeCriteriaAutoAdopt([parse({ planImpact: 'none' })], [])).toBe(true);
+  test('印も criteriaChanges も無い推奨は採用できる', () => {
+    expect(judgeCriteriaAutoAdopt([parse({ planImpact: 'none' }), parse({})])).toBe(true);
+    expect(judgeCriteriaAutoAdopt([])).toBe(true);
   });
 });

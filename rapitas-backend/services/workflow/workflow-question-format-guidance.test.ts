@@ -88,4 +88,19 @@ describe('criteriaChanges guidance (task 2059)', () => {
     expect(text).toContain('`{"criteriaChanges": [{"from": "...", "to": "..."}]}`');
     expect(text).toContain(exact);
   });
+
+  test.each([
+    [
+      'ja',
+      QUESTION_FORMAT_GUIDANCE_JA,
+      '`criteriaChanges` を持つ選択肢は、推奨に指定しても自動採用されず、人の回答を待つ',
+    ],
+    [
+      'en',
+      QUESTION_FORMAT_GUIDANCE_EN,
+      'An option with `criteriaChanges` is never auto-adopted even when recommended',
+    ],
+  ])('%s guidance says a criteria rewrite waits for a person (task 2065)', (_, text, rule) => {
+    expect(text).toContain(rule);
+  });
 });

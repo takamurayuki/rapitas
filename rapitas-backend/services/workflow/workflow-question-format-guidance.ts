@@ -30,7 +30,7 @@ export const QUESTION_FORMAT_GUIDANCE_JA =
   '  - 承認済みの方針内でテストデータの作り方を選ぶ。`{"planImpact": "none"}`\n' +
   '  - 別のPRで修正済みと伝える。`{"planImpact": "none"}`\n' +
   '  - `none` では `planRevision` を省き、回答を引き継いで実装を再開する。\n' +
-  '- **完了条件の文や対象を変える選択肢には `criteriaChanges` を付ける。** 形は `{"criteriaChanges": [{"from": "...", "to": "..."}]}`。`from` は現在の完了条件の全文を一字一句、`to` は置き換え後の全文を書く。採用すると完了条件の該当の行が `to` に置き換わる。`planImpact: criteria` の選択肢に `criteriaChanges` が無い場合と、`from` が現在の完了条件に無い場合は、自動採用されない。\n' +
+  '- **完了条件の文や対象を変える選択肢には `criteriaChanges` を付ける。** 形は `{"criteriaChanges": [{"from": "...", "to": "..."}]}`。`from` は現在の完了条件の全文を一字一句、`to` は置き換え後の全文を書く。人がこの選択肢を選んで回答すると、完了条件の該当の行が `to` に置き換わる。`criteriaChanges` を持つ選択肢は、推奨に指定しても自動採用されず、人の回答を待つ。`planImpact: criteria` の選択肢は `criteriaChanges` が無くても自動採用されない。`from` が現在の完了条件に無ければ書き換わらない。\n' +
   '- 人の回答で `resumeImplementer: true` を指定できるのは、改訂フラグだけの旧形式の選択肢を計画を維持して処理する場合。明示された完了条件や方針の変更は改訂する。ゲート変更にも上書きは適用されない。\n' +
   '- ブロックは1個のみ保存する（複数あるとUIは最初の1個のみ使用する）。\n' +
   '- `questions` と同じ階層（トップレベル）に任意で `kind` を指定できる。plan フェーズから質問する場合は `"kind": "execution_continuation"`（実装続行のための確認）または `"kind": "completion_confirmation"`（完了直前の最終確認）のいずれかを指定すること。`"kind": "spec_change"` はresearch開始前のintake専用であり、それ以外のフェーズで指定しても無視される。';
@@ -53,7 +53,7 @@ export const QUESTION_FORMAT_GUIDANCE_EN =
   '  - Choose how to prepare test data within the approved approach. `{"planImpact": "none"}`\n' +
   '  - Report that an issue was fixed in another PR. `{"planImpact": "none"}`\n' +
   '  - For `none`, omit `planRevision`. The implementer resumes with the answer.\n' +
-  '- **Add `criteriaChanges` to any option that changes the wording or the subject of a completion criterion.** Shape: `{"criteriaChanges": [{"from": "...", "to": "..."}]}`. `from` is the full current criterion copied word for word, `to` is the full replacement. Adopting the option replaces that line. An option with `planImpact: criteria` but no `criteriaChanges`, or whose `from` is not among the current criteria, is never auto-adopted.\n' +
+  '- **Add `criteriaChanges` to any option that changes the wording or the subject of a completion criterion.** Shape: `{"criteriaChanges": [{"from": "...", "to": "..."}]}`. `from` is the full current criterion copied word for word, `to` is the full replacement. When a person picks the option, that line is replaced. An option with `criteriaChanges` is never auto-adopted even when recommended; it waits for a person. An option with `planImpact: criteria` is never auto-adopted either, with or without `criteriaChanges`. Nothing is rewritten if `from` is not among the current criteria.\n' +
   '- A human answer can use `resumeImplementer: true` to continue under the approved plan for legacy options marked only with the old revision flag. Explicit changes to completion criteria or the approved approach require revision. The override does not apply to gate changes.\n' +
   '- Include AT MOST ONE block (if multiple are present, the UI uses only the first).\n' +
   '- An optional `kind` may be set at the SAME level as `questions` (top level). When raising a question from the plan phase, set either `"kind": "execution_continuation"` (a check needed to continue implementation) or `"kind": "completion_confirmation"` (a final check right before completion). `"kind": "spec_change"` is reserved for intake (before research starts) and is ignored outside that phase.';

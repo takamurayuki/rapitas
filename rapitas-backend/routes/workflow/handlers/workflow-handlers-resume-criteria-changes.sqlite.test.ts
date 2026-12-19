@@ -1,8 +1,9 @@
 /**
  * workflow-handlers-resume-criteria-changes.sqlite.test
  *
- * Task 2059: adopting an option with `criteriaChanges` rewrites the completion
- * criteria — through the production entries, on a real SQLite database.
+ * Tasks 2059/2065: a person's answer with `criteriaChanges` rewrites the completion
+ * criteria and an unattended one never does — through the production entries, on
+ * a real SQLite database.
  */
 import { describe, expect, test } from 'bun:test';
 import {
@@ -200,13 +201,14 @@ describe('書き込み拒否の扱い', () => {
     expect(await criteriaOf(task.id)).not.toContain(TO);
   });
 
-  test('版の競合の自動回答は例外にし、質問待ちのまま残す', async () => {
+  test('system の回答は from が在っても条件を書き換えない', async () => {
     const { task } = await seed(changing);
-    interfere(task.id, { acceptanceCriteria: JSON.stringify([...BEFORE, '追加']) });
-    await expect(dispatch(task.id, 'system', true)).rejects.toMatchObject({
+    await expect(dispatch(task.id, 'system')).rejects.toMatchObject({
       code: 'criteria_change_unapplicable',
     });
+    expect(await criteriaOf(task.id)).toEqual(BEFORE);
     expect((await state(task.id)).workflowStatus).toBe('awaiting_question');
+    expect(await changeRecords(task.id)).toBe(0);
   });
 
   test('条件の読み取りに失敗したら何も書かず、次の回答で置き換わる', async () => {
@@ -255,16 +257,19 @@ describe('書き込み拒否の扱い', () => {
 });
 
 describe('時間切れの自動採用', () => {
-  test('時間切れで criteria と planRevision の推奨を採用して置き換える', async () => {
-    const { task } = await seed(changing);
-    expect(await scan()).toMatchObject({ autoAnswered: 1, notified: 0 });
-    expect(await criteriaOf(task.id)).toEqual(AFTER);
-    expect((await state(task.id)).workflowStatus).toBe('research_done');
-    // The revision transition is what takes the task out of the pending question.
-    expect(await rows(task.id, 'plan_revision_requested')).toHaveLength(1);
-    expect(await rows(task.id, adoptedCause)).toHaveLength(1);
-    // A second pass finds nothing to answer and rewrites nothing.
+  test('時間切れでは採用せず、人の回答で置き換える', async () => {
+    const { task, content } = await seed(changing);
+    expect(await scan()).toMatchObject({ autoAnswered: 0, notified: 1 });
     expect(await scan(18)).toMatchObject({ autoAnswered: 0, notified: 0 });
+    expect(await criteriaOf(task.id)).toEqual(BEFORE);
+    expect((await state(task.id)).workflowStatus).toBe('awaiting_question');
+    expect(await rows(task.id, notifiedCause)).toHaveLength(1);
+    expect(await rows(task.id, adoptedCause)).toHaveLength(0);
+    expect(await rows(task.id, 'plan_revision_requested')).toHaveLength(0);
+    const file = await db.workflowFile.findFirstOrThrow({ where: { taskId: task.id } });
+    expect(file.content).toBe(content);
+    await answer(task.id);
+    expect(await criteriaOf(task.id)).toEqual(AFTER);
     expect(await changeRecords(task.id)).toBe(1);
   });
 
@@ -325,9 +330,55 @@ describe('質問の上限の採用', () => {
     expect(await criteriaOf(task.id)).toEqual(BEFORE);
   });
 
-  test('from が在れば置き換える', async () => {
-    const { task } = await seed(changing);
-    expect(await adoptRecommendedAnswer(task.id)).toBe(true);
-    expect(await criteriaOf(task.id)).toEqual(AFTER);
+  test('質問上限の採用は from が在っても条件を変えない', async () => {
+    const { task, content } = await seed(changing);
+    expect(await adoptRecommendedAnswer(task.id)).toBe(false);
+    const file = await db.workflowFile.findFirstOrThrow({ where: { taskId: task.id } });
+    expect(file.content).toBe(content);
+    expect(await criteriaOf(task.id)).toEqual(BEFORE);
+    expect((await state(task.id)).workflowStatus).toBe('awaiting_question');
+    expect(await changeRecords(task.id)).toBe(0);
+  });
+
+  test('判定のあとに再保存された criteriaChanges は、上限の採用でも書き換えない', async () => {
+    const { task, content } = await seed({ planImpact: 'none' });
+    const resaved = content.replace(
+      '"planImpact":"none"',
+      `"planImpact":"none","criteriaChanges":${JSON.stringify(CHANGES)}`,
+    );
+    // Swap the question right after the judge passed and its note was written.
+    const real = db.workflowFile;
+    let swapped = false;
+    Object.defineProperty(db, 'workflowFile', {
+      configurable: true,
+      value: new Proxy(real, {
+        get(target, key) {
+          if (key !== 'findUnique') return Reflect.get(target, key);
+          return async (args: Parameters<typeof real.findUnique>[0]) => {
+            const row = await target.findFirst({
+              where: { taskId: task.id, fileType: 'question' },
+            });
+            if (!swapped && row?.content.includes('## 自動採用')) {
+              swapped = true;
+              await target.update({
+                where: { id: row.id },
+                data: { content: resaved, ...fileDigest(resaved) },
+              });
+            }
+            return target.findUnique(args);
+          };
+        },
+      }),
+    });
+    try {
+      await expect(adoptRecommendedAnswer(task.id)).rejects.toMatchObject({
+        code: 'criteria_change_unapplicable',
+      });
+    } finally {
+      Object.defineProperty(db, 'workflowFile', { configurable: true, value: real });
+    }
+    expect(swapped).toBe(true);
+    expect(await criteriaOf(task.id)).toEqual(BEFORE);
+    expect((await state(task.id)).workflowStatus).toBe('awaiting_question');
   });
 });

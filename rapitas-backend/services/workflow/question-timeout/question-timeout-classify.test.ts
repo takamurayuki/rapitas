@@ -279,7 +279,7 @@ describe('classifyStaleQuestion — Markdown bold is not a glob (task 2057)', ()
   });
 });
 
-// Task 2059: a recommendation that rewrites the completion criteria.
+// Task 2065: a recommendation that rewrites the completion criteria waits for a person.
 describe('criteriaChanges の時間切れ分類', () => {
   const changes = [{ from: '旧条件', to: '新条件' }];
   const rec = (option: Q) =>
@@ -294,41 +294,41 @@ describe('criteriaChanges の時間切れ分類', () => {
     ]);
   const rewriting = rec({ planImpact: 'criteria', planRevision: true, criteriaChanges: changes });
   const current = { acceptanceCriteria: ['旧条件'] };
+  const marked = { action: 'notify', reason: 'marked' } as const;
 
-  test('from が在れば planRevision と criteria の推奨を採用する', () => {
-    expect(classify(rewriting, current).action).toBe('adopt');
+  test('planImpact が none でも criteriaChanges の推奨は通知する', () => {
+    const content = rec({ planImpact: 'none', criteriaChanges: changes });
+    expect(classify(content, current)).toEqual(marked);
   });
 
-  test('from が無ければ通知する', () => {
-    expect(classify(rewriting, { acceptanceCriteria: ['別'] })).toMatchObject({
-      action: 'notify',
-      reason: 'marked',
-    });
-    expect(classify(rewriting)).toMatchObject({ action: 'notify', reason: 'marked' });
+  test('criteria と planRevision を持つ criteriaChanges の推奨は通知する', () => {
+    expect(classify(rewriting, current)).toEqual(marked);
+    expect(classify(rewriting)).toEqual(marked);
   });
 
   test('criteria で criteriaChanges が無ければ通知する', () => {
-    expect(classify(rec({ planImpact: 'criteria' }), current)).toMatchObject({
-      action: 'notify',
-    });
+    expect(classify(rec({ planImpact: 'criteria' }), current)).toEqual(marked);
+  });
+
+  test('planRevision のみの推奨は通知する', () => {
+    expect(classify(rec({ planRevision: true }), current)).toEqual(marked);
+  });
+
+  test('印も criteriaChanges も無い推奨は採用する', () => {
+    expect(classify(rec({}), current).action).toBe('adopt');
   });
 
   test.each(['mutatesGate', 'requiresOperatorAction'])(
     '%s は criteriaChanges があっても通知する',
     (flag) => {
       const content = rec({ criteriaChanges: changes, [flag]: true });
-      expect(classify(content, current)).toMatchObject({ action: 'notify', reason: 'marked' });
+      expect(classify(content, current)).toEqual(marked);
     },
   );
 
-  test('上限では採用しない', () => {
-    expect(
-      classify(rewriting, { ...current, adoptedCount: MAX_AUTO_ADOPTIONS_PER_TASK }),
-    ).toMatchObject({ action: 'hold', reason: 'auto_adopt_cap' });
-  });
-
-  test('to が重い推奨は通知する', () => {
-    const content = rec({ criteriaChanges: [{ from: '旧条件', to: 'テーブルに列を追加する' }] });
-    expect(classify(content, current)).toMatchObject({ action: 'notify', reason: 'marked' });
+  test('上限に達していても criteriaChanges は通知する', () => {
+    expect(classify(rewriting, { ...current, adoptedCount: MAX_AUTO_ADOPTIONS_PER_TASK })).toEqual(
+      marked,
+    );
   });
 });
