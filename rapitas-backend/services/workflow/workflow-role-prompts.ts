@@ -120,7 +120,6 @@ export function buildRoleTexts(
       },
       verifier: {
         planHeader: '# 実装計画 (plan.md)',
-        diffHeader: '# 変更差分 (git diff)',
         instruction:
           verificationEvidencePrompt(language) +
           shellExitCodeSafetyRule(language) +
@@ -239,7 +238,6 @@ export function buildRoleTexts(
       },
       verifier: {
         planHeader: '# Implementation Plan (plan.md)',
-        diffHeader: '# Changes (git diff)',
         instruction:
           verificationEvidencePrompt(language) +
           shellExitCodeSafetyRule(language) +

@@ -91,14 +91,18 @@ export function buildResumeBody(params: {
  * @param records - Per-file diff records of this run / 今回の差分
  * @param baseBranch - Branch the worktree was cut from, when known / 分岐元ブランチ
  * @param language - Output language / 出力言語
+ * @param options - `withLineCounts` appends `(+a/-d)` to each file / 各ファイルに行数を付けるか
  * @returns The replacement section / diff の代わりに送る節
  */
 export function buildDiffSubstitute(
   records: readonly FileDiffRecord[],
   baseBranch: string | null | undefined,
   language: 'ja' | 'en',
+  options?: { withLineCounts?: boolean },
 ): string {
-  const files = records.map((r) => `${r.status}\t${r.filename}`).join('\n');
+  const counts = (r: FileDiffRecord) =>
+    options?.withLineCounts ? ` (+${r.additions}/-${r.deletions})` : '';
+  const files = records.map((r) => `${r.status}\t${r.filename}${counts(r)}`).join('\n');
   const mergeBase = baseBranch ? `\`git merge-base HEAD origin/${baseBranch}\`` : null;
   if (language === 'ja') {
     const how = mergeBase

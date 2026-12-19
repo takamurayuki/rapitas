@@ -40,16 +40,23 @@ mock.module('./planner-interleaving-guidance', () => ({
 mock.module('./red-evidence-guidance', () => ({ verifierRedEvidenceGuidance: () => '' }));
 mock.module('./live-process-guidance', () => ({ liveProcessGuidance: () => '' }));
 let diffRecords: Array<Record<string, unknown>> = [];
+let diffFails = false;
 mock.module('../agents/orchestrator/git-operations/core/diff-structured', () => ({
-  getDiff: async () => diffRecords,
+  getDiff: async () => {
+    if (diffFails) throw new Error('git failed');
+    return diffRecords;
+  },
 }));
 mock.module('./verify-round', () => ({
   buildVerifyRoundContext: async () => '## 場面の表 SCENARIO_TABLE_ROUND',
 }));
 mock.module('../agents/verification/review-diff-fingerprint', () => ({
-  fingerprintDiff: () => 'fp-1',
+  fingerprintDiff: (records: unknown) => `fp:${JSON.stringify(records)}`,
 }));
+// The role texts use the module's other exports, so keep the real ones.
+const selfCheck = await import('../agents/verification/acceptance-self-check');
 mock.module('../agents/verification/acceptance-self-check', () => ({
+  ...selfCheck,
   resolveAcceptanceCriteria: () => [],
 }));
 const recordVerificationMeasurement = mock(async (..._a: unknown[]) => {});
@@ -121,24 +128,43 @@ mock.module('./verification-job-store', () => ({
   findReusablePassingJob: async () => null,
 }));
 
+// The dispatcher also loads the other roles' builders; the verifier path never calls them.
+mock.module('./workflow-researcher-context', () => ({ buildResearcherContext: async () => '' }));
+mock.module('./workflow-planner-context', () => ({ buildPlannerContext: async () => '' }));
+mock.module('./workflow-implementer-context', () => ({ buildImplementerContext: async () => '' }));
+
 const { buildVerifierContext } = await import('./workflow-verifier-context');
+const { buildRoleContext } = await import('./workflow-context-builder');
 const { PromptSections, splitIntoSections } = await import('./resume-prompt/prompt-sections');
 const { buildResumeBody, hashSections } = await import('./resume-prompt/resume-prompt-body');
 
 const texts = { planHeader: '', diffHeader: '', instruction: '' } as unknown as Parameters<
   typeof buildVerifierContext
 >[6];
-const build = (sections?: InstanceType<typeof PromptSections>) =>
+const build = (sections?: InstanceType<typeof PromptSections>, language: 'ja' | 'en' = 'ja') =>
   buildVerifierContext(
     1589,
     'verifier',
     { title: '検証の格の決まりを緩める', description: '本文' },
-    'ja',
+    language,
     'standard',
     '',
     texts,
     '',
     sections,
+  );
+
+// The production entry: the role dispatcher with the real Japanese / English role texts.
+const buildViaEntry = (
+  language: 'ja' | 'en' = 'ja',
+  role: 'verifier' | 'auto_verifier' = 'verifier',
+) =>
+  buildRoleContext(
+    2071,
+    role,
+    { title: '差分の本文を貼らない', description: '本文' },
+    language,
+    'standard',
   );
 
 beforeEach(() => {
@@ -147,6 +173,7 @@ beforeEach(() => {
   hasWorktree = true;
   jobAvailable = false;
   diffRecords = [];
+  diffFails = false;
   runAutomatedVerification.mockClear();
   requiresTestsForTask.mockClear();
 });
@@ -193,7 +220,7 @@ test('task 1779: the short verifier body carries this run measurement and scenar
   ];
   const sections = new PromptSections();
   const ctx = await build(sections);
-  expect(ctx).toContain('PATCH_BODY');
+  expect(ctx).not.toContain('PATCH_BODY');
   const parts = splitIntoSections(ctx, sections.list());
   expect(parts).not.toBeNull();
 
@@ -206,6 +233,7 @@ test('task 1779: the short verifier body carries this run measurement and scenar
   expect(body).toContain('MEASURED_RESULT');
   expect(body).toContain('SCENARIO_TABLE_ROUND');
   expect(body).not.toContain('PATCH_BODY');
+  expect(body).not.toContain('(+');
   expect(body).toMatch(/modified\s+services\/a\.ts/);
   expect(body).toContain('git merge-base HEAD origin/develop');
   expect(body).toContain('git status');
@@ -246,4 +274,72 @@ test('ひな形が文脈に入る', async () => {
   expect(ctx).toContain('\n```json:verify-claim\n');
   expect(ctx).toContain('"runId": "run-1"');
   expect(ctx).not.toContain('申告ひな形は作れませんでした');
+});
+
+const patchOf = (name: string) => `diff --git a/${name} b/${name}\n@@ -1 +1 @@\n-old\n+new`;
+const threeRecords = () =>
+  [
+    { filename: 'services/a.ts', status: 'modified', additions: 3, deletions: 2 },
+    { filename: 'services/b.ts', status: 'added', additions: 10, deletions: 0 },
+    { filename: 'services/c.ts', status: 'deleted', additions: 0, deletions: 7 },
+  ].map((r) => ({ ...r, patch: patchOf(r.filename) }));
+
+test('task 2071: the verifier instruction carries no diff body', async () => {
+  diffRecords = threeRecords();
+  for (const language of ['ja', 'en'] as const) {
+    for (const role of ['verifier', 'auto_verifier'] as const) {
+      const ctx = await buildViaEntry(language, role);
+      expect(ctx).not.toMatch(/^(diff --git|@@)/m);
+      // The removed `diffHeader` lines of the role texts.
+      expect(ctx).not.toContain('# 変更差分 (git diff)');
+      expect(ctx).not.toContain('# Changes (git diff)');
+    }
+  }
+});
+
+test('task 2071: every changed file with its line counts and the merge-base diff', async () => {
+  diffRecords = threeRecords();
+  const ctx = await buildViaEntry();
+  expect(ctx).toContain('## 今回の変更ファイル');
+  expect(ctx).toContain('modified\tservices/a.ts (+3/-2)');
+  expect(ctx).toContain('added\tservices/b.ts (+10/-0)');
+  expect(ctx).toContain('deleted\tservices/c.ts (+0/-7)');
+  expect(ctx).toContain('git merge-base HEAD origin/develop');
+  expect(ctx).toContain('git diff <SHA>');
+  expect(ctx).toContain('## チェックリスト消化状況');
+});
+
+test('task 2071: the English instruction lists counts and the merge-base diff', async () => {
+  diffRecords = threeRecords();
+  const ctx = await buildViaEntry('en');
+  expect(ctx).not.toMatch(/^(diff --git|@@)/m);
+  expect(ctx).toContain('## Files changed now');
+  expect(ctx).toContain('modified\tservices/a.ts (+3/-2)');
+  expect(ctx).toContain('git merge-base HEAD origin/develop');
+  expect(ctx).toContain('## Checklist status');
+});
+
+test('task 2071: no worktree or an empty diff adds no diff section', async () => {
+  expect(await build()).not.toContain('## 今回の変更ファイル');
+  hasWorktree = false;
+  diffRecords = threeRecords();
+  expect(await build()).not.toContain('## 今回の変更ファイル');
+});
+
+test('task 2071: the measured diff fingerprint is computed from the same records', async () => {
+  diffRecords = threeRecords();
+  recordVerificationMeasurement.mockClear();
+  await build();
+  const call = recordVerificationMeasurement.mock.calls.at(-1);
+  expect(JSON.stringify(call)).toContain(
+    JSON.stringify(`fp:${JSON.stringify(threeRecords())}`).slice(1, -1),
+  );
+});
+
+test('task 2071: an unreadable diff adds no diff section and the context is still built', async () => {
+  diffRecords = threeRecords();
+  diffFails = true;
+  const ctx = await build();
+  expect(ctx).not.toContain('## 今回の変更ファイル');
+  expect(ctx).toContain('MEASURED_RESULT');
 });
