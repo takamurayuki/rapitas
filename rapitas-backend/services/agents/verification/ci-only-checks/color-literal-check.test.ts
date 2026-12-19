@@ -92,8 +92,8 @@ describe('color literal check', () => {
   test('finds committed and untracked additions', async () => {
     repo = featureRepo(RULES);
     repo.write('src/done.css', 'a { color: #222222; }\n');
-    repo.git('add', '-A');
-    repo.git('commit', '-q', '-m', 'add');
+    // NOTE: The fixture passes a git identity; CI runners have none configured.
+    repo.commit('add');
     repo.write('src/new.css', 'a { color: #333333; }\n');
     const check = await colorCheck(repo.dir);
     expect(check?.failureFiles?.sort()).toEqual(['src/done.css', 'src/new.css']);

@@ -18,7 +18,8 @@ export interface ColorLiteral {
 const CSS_EXT = /\.(css|scss|sass|less)$/i;
 const JS_EXT = /\.[cm]?[jt]sx?$/i;
 const MARKUP_EXT = /\.(html?|vue|svelte|astro)$/i;
-const SKIPPED = /(^|\/)(docs|__tests__|tests|e2e)\/|\.(test|spec)\.[^/]*$/i;
+const SKIPPED_DIR = /(^|\/)(docs|__tests__|tests|e2e)\//i;
+const TEST_FILE = /\.(test|spec)\.[^/]*$/i;
 
 const HEX =
   /(?<![&A-Za-z0-9])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![0-9A-Za-z_-])/gi;
@@ -230,7 +231,8 @@ function lexMarkup(source: string, mask: Mask, ext: string): void {
  * @returns False for documents, tests and other file kinds / 対象外は false
  */
 export function isColorScanTarget(path: string): boolean {
-  return !SKIPPED.test(path) && [CSS_EXT, JS_EXT, MARKUP_EXT].some((ext) => ext.test(path));
+  if (SKIPPED_DIR.test(path) || TEST_FILE.test(path)) return false;
+  return [CSS_EXT, JS_EXT, MARKUP_EXT].some((ext) => ext.test(path));
 }
 
 /**

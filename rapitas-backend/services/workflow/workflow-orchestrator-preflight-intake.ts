@@ -102,7 +102,11 @@ export async function runIntakeStage(
       '[WorkflowOrchestrator] intake gate failed — proceeding to research (fail-open)',
     );
   }
-  const hold = await visualRulesStop(taskId, role);
+  // NOTE: Other tasks skip it entirely, so a failing read below still surfaces as before.
+  const { isVisualRulesTaskTitle } = await import('./visual-direction/visual-rules-project');
+  const hold = isVisualRulesTaskTitle(task.title ?? '')
+    ? await visualRulesStop(taskId, role)
+    : null;
   if (hold) return hold;
   // Intake can persist new criteria. Refresh the execution input too, including
   // when the user pinned the mode and provisional mode selection is skipped.
