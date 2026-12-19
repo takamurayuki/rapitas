@@ -82,8 +82,8 @@ async function persist(
 /**
  * Count the agent's tool results and store them when the log manager closes.
  *
- * NOTE: The row is written after the last log flush instead of being queued:
- * that flush is skipped while a periodic one is in flight.
+ * NOTE: The row is written directly after the last log flush instead of being
+ * queued, so that it is still stored when that flush gives up.
  *
  * @param agent - Agent about to run / これから実行するエージェント
  * @param ctx - Output context of the execution / 実行の出力コンテキスト

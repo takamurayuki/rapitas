@@ -39,13 +39,19 @@ interface Row {
 /** In-memory AgentExecutionLog with switchable failures. */
 function fakeDb() {
   const rows: Row[] = [];
-  const faults = { write: false, read: false, hold: null as Promise<void> | null };
+  const faults = {
+    write: false,
+    read: false,
+    batchFailures: 0,
+    hold: null as Promise<void> | null,
+  };
   const insert = (data: Omit<Row, 'id'>) => rows.push({ id: rows.length + 1, ...data });
   const prisma = {
     agentExecution: { updateMany: async () => ({ count: 1 }) },
     agentExecutionLog: {
       createMany: async ({ data }: { data: Omit<Row, 'id'>[] }) => {
         if (faults.hold) await faults.hold;
+        if (faults.batchFailures-- > 0) throw new Error('Socket timeout');
         data.forEach(insert);
       },
       create: async ({ data }: { data: Omit<Row, 'id'> }) => {
@@ -261,11 +267,25 @@ describe('tool usage recording', () => {
     db.faults.hold = new Promise<void>((resolve) => (release = resolve));
     call('Read', 'abc');
     const inFlight = logManager.flushLogChunks();
-    await logManager.cleanup();
-    expect(db.usage()).toHaveLength(1);
+    const closing = logManager.cleanup();
     release();
-    await inFlight;
+    await Promise.all([inFlight, closing]);
+    expect(db.usage()).toHaveLength(1);
     const numbers = db.rows.map((r) => r.sequenceNumber);
     expect(new Set(numbers).size).toBe(numbers.length);
+  });
+
+  test('a chunk keeps the number announced to the tool call after a failed flush', async () => {
+    const db = fakeDb();
+    const { logManager, call } = segment(db);
+    db.faults.batchFailures = 1;
+    call('Read', 'abc');
+    const announced = logManager.lastQueuedSequence();
+    await logManager.flushLogChunks();
+    await logManager.cleanup();
+
+    const chunks = db.rows.filter((r) => r.logType !== 'tool_usage');
+    expect(chunks.at(-1)?.sequenceNumber).toBe(announced);
+    expect(db.usage()[0].sequenceNumber).toBe(announced + 1);
   });
 });
