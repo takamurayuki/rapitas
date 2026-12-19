@@ -166,6 +166,8 @@ export async function handleAnswerWorkflowQuestion({
   message?: string;
   /** True when a paused theme found no free slot: the answer is saved and the task waits queued. / 枠待ち */
   waitingForSlot?: true;
+  /** Task 2059: whether the completion criteria were rewritten with the answer. / 条件の書き換え結果 */
+  criteriaRewrite?: Awaited<ReturnType<typeof applyQuestionAnswerByKind>>['criteriaRewrite'];
 }> {
   if (!isValidEntityId(params.taskId)) {
     set.status = 400;
@@ -209,6 +211,7 @@ export async function handleAnswerWorkflowQuestion({
       ok: true,
       toStatus: result.toStatus,
       resolvedKind: result.kind,
+      ...(result.criteriaRewrite ? { criteriaRewrite: result.criteriaRewrite } : {}),
       ...(resume === 'waiting_slot' || result.waitingForSlot
         ? {
             waitingForSlot: true as const,

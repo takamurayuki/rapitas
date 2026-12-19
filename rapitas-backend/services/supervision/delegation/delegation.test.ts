@@ -273,6 +273,16 @@ const CASES: [string, EligibilityInput, string][] = [
     ]),
     'revision_route',
   ],
+  ...[[{ from: '動く', to: '速く動く' }], []].map(
+    (criteriaChanges): [string, EligibilityInput, string] => [
+      `option rewrites the criteria (${criteriaChanges.length})`,
+      withShadow(
+        designMd('x', [opt('A', 'a', { planImpact: 'none', criteriaChanges }), opt('B', 'b')]),
+        [['q1', 'B']],
+      ),
+      'revision_route',
+    ],
+  ),
   // Excluded subjects, in plain and paraphrased wording.
   ['マイグレーションで列を追加する', saying('マイグレーションで列を追加するか'), 'schema'],
   ['schema を変える', saying('schema を変える'), 'schema'],

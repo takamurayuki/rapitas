@@ -12,6 +12,8 @@
  */
 import { questionNeedsHuman } from '../../supervision/decision-inbox-question';
 import { findProtectedPathMentions, findProtectedPlanPaths } from '../protected-plan-paths';
+import { findHeavyRecommendations } from '../plan-question-heavy-option';
+import { hasCriteriaChanges, judgeCriteriaAutoAdopt } from '../question-criteria-changes';
 import {
   parseQuestionOptionsBlock,
   type ParsedQuestionBlock,
@@ -68,6 +70,8 @@ export interface ClassifyStaleQuestionInput {
   adoptedCount: number;
   /** A failing gate only a human override can clear. / 人の上書きでしか解けないゲートが落ちているか */
   overrideHold: boolean;
+  /** The task's current acceptance criteria, normalised. / 現在の完了条件 */
+  acceptanceCriteria?: string[];
 }
 
 /** Recommended option of a question, when the key names one of its options. */
@@ -77,12 +81,16 @@ function recommendedOption(
   return q.recommended ? q.options.find((o) => o.key === q.recommended) : undefined;
 }
 
-/** A recommendation a human must take: operator work, a gate change, or a plan change. */
+/**
+ * A recommendation a human must take: operator work, a gate change, or a plan
+ * change. A plan change that states its criteria rewrite is judged on that
+ * rewrite instead (task 2059).
+ */
 function isMarked(option: ParsedQuestionOption): boolean {
   return (
     option.requiresOperatorAction === true ||
     option.mutatesGate === true ||
-    option.planRevision === true
+    (option.planRevision === true && !hasCriteriaChanges(option))
   );
 }
 
@@ -171,9 +179,15 @@ export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQ
   }
   // Task 1537: what the decision inbox leaves to a person (a marker on ANY option, a human
   // hold, a security intake question) is never closed by a timeout either.
+  const recommended = block.questions.map((q) => recommendedOption(q) as ParsedQuestionOption);
+  if (questionNeedsHuman(scanned) || recommended.some(isMarked)) {
+    return { action: 'notify', reason: 'marked' };
+  }
+  // Task 2059: never adopt an answer the criteria would then disagree with, nor a heavy rewrite.
+  const heavy = findHeavyRecommendations(block).map((h) => h.questionId);
   if (
-    questionNeedsHuman(scanned) ||
-    block.questions.some((q) => isMarked(recommendedOption(q) as ParsedQuestionOption))
+    !judgeCriteriaAutoAdopt(recommended, input.acceptanceCriteria ?? []) ||
+    block.questions.some((q, i) => heavy.includes(q.id) && hasCriteriaChanges(recommended[i]))
   ) {
     return { action: 'notify', reason: 'marked' };
   }
@@ -188,8 +202,9 @@ export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQ
     dedicated = { kind: 'plan_decision', choice };
   }
   if (
-    block.questions.some((q) => {
-      const impact = recommendedOption(q)?.planImpact;
+    recommended.some((option) => {
+      if (hasCriteriaChanges(option)) return false;
+      const impact = option.planImpact;
       return (
         impact === 'criteria' ||
         (impact === 'approach' && (!dedicated || dedicated.choice === 'keep'))

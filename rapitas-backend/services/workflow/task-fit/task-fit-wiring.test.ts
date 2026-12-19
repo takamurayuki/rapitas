@@ -187,6 +187,22 @@ describe('wiring', () => {
       expect(ctx).toContain('indivisibleReason');
       expect(ctx).toContain('mechanicalChange');
     });
+
+    // Task 2059: the instruction has to reach the role that writes the question.
+    it(`tells the researcher to attach criteriaChanges (${language})`, async () => {
+      const texts = buildRoleTexts(7, task, language);
+      const ctx = await buildResearcherContext(
+        7,
+        task,
+        language,
+        'lightweight',
+        'INFO',
+        texts.researcher,
+        texts.questionFormat,
+        'STYLE',
+      );
+      expect(ctx).toContain('"criteriaChanges"');
+    });
   }
 
   it('gives the planner the free-text answer', async () => {
