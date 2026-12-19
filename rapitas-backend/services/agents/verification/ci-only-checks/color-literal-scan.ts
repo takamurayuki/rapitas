@@ -26,6 +26,12 @@ const HEX =
 // NOTE: A number must follow, so `hsl(var(--x))` is a variable reference, not a literal.
 // The arguments may span lines; `;`, braces and the end of a string stop them.
 const FUNC = /(?<![A-Za-z0-9_-])(?:rgba?|hsla?)\(\s*[+-]?\.?\d[^);{}]*\)?/gi;
+// Tailwind writes a space as `_` inside an arbitrary value or property.
+// A bracket ending in `]:` is a variant (a selector), so it is left alone.
+const ARBITRARY_VALUE =
+  /(?:(?<=[A-Za-z0-9]-)\[|(?<=^|[\s"'`:!])\[(?=-{0,2}[a-z][\w-]*:))(?:\$\{[^{}\n]*\}|\[[^\s[\]`]*\]|\$(?!\{)|[^\s[\]`$])*\](?!(?:\/[\w-]+)?:)/g;
+// Tailwind keeps underscores inside `url(…)`, and `\_` is a literal underscore.
+const SEPARATOR = /url\([^)]*\)|(?<!\\)_/g;
 const REFERENCE_ATTRS = 'href|xlink:href|src|action|id|for|data-target|aria-controls';
 // The same text is also an assignment (`const src='…'`), so it counts only when
 // an open tag, holding nothing but attributes, precedes it (checked below).
@@ -34,6 +40,14 @@ const OPEN_TAG = /<[A-Za-z][\w.:-]*(?:\s+[A-Za-z_:@][\w.:-]*(?:\s*=\s*"")?|\s+""
 const REFERENCE_NAME = new RegExp(`^(?:v-bind:|:)?(?:${REFERENCE_ATTRS})$`, 'i');
 // A quote after a word is an apostrophe in JSX text, except after these keywords.
 const BEFORE_STRING = /(?:^|[^\w$])(?:return|case|typeof|in|of|from|import|else|yield|throw)$/;
+
+/** Same length as `text`, so match positions stay valid for it. */
+function spaceArbitraryValues(source: string, text: string): string {
+  const out = text.split('');
+  for (const m of source.matchAll(ARBITRARY_VALUE))
+    for (const s of m[0].matchAll(SEPARATOR)) if (s[0] === '_') out[m.index + s.index] = ' ';
+  return out.join('');
+}
 
 /** Output buffer: blank except for the ranges the lexers keep. */
 type Mask = string[];
@@ -253,14 +267,17 @@ export function findColorLiterals(path: string, content: string): ColorLiteral[]
   else lexJs(source, mask, 0, source.length);
   const urls = css ? /url\([^)\n]*\)/gi : /url\(\s*["']?#[^)\n]*\)/gi;
   const text = mask.join('').replace(urls, (u) => ' '.repeat(u.length));
+  // Matching reads `spaced`; the reported value is still cut from what was written.
+  const spaced = css ? text : spaceArbitraryValues(source, text);
   let line = 1;
   let counted = 0;
-  return [...text.matchAll(HEX), ...text.matchAll(FUNC)]
+  return [...spaced.matchAll(HEX), ...spaced.matchAll(FUNC)]
     .sort((a, b) => a.index - b.index)
     .map((m) => {
       line += text.slice(counted, m.index).split('\n').length - 1;
       counted = m.index;
-      const value = m[0].replace(/\s+/g, ' ').trim();
+      const written = text.slice(m.index, m.index + m[0].length);
+      const value = written.replace(/\s+/g, ' ').trim();
       const spanned = m[0].trimEnd().split('\n').length - 1;
       return spanned > 0 ? { line, endLine: line + spanned, value } : { line, value };
     });
