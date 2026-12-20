@@ -88,6 +88,14 @@ const FILE_SAVED_VERIFY_CAUSE = 'file_saved:verify';
 const VERIFY_REVIEW_ADMITTED_CAUSE = 'verify_review_admitted';
 
 /**
+ * Written once after a verify.md save while the verifier's model is still unreported. Mirrors
+ * verifier-eligibility-deferral.ts's cause; duplicated because this module stays DB-independent.
+ * One is excused per `file_saved:verify` (task 2149: 3 rounds on #2146 read as a loop). A real
+ * save loop is still reported through `file_saved:verify` itself.
+ */
+const VERIFIER_DEFERRED_CAUSE = 'verifier_eligibility_deferred';
+
+/**
  * Causes that indicate a self-repair bounce (verify/CI sent a phase back for
  * another attempt). Their presence in the window is what tells
  * {@link detectRepeatLoop} that repeated `phase_completed:*` causes are a
@@ -197,8 +205,10 @@ export function detectRepeatLoop(input: {
   let forgivenessBudget = bounceTotal > 0 || replanTotal > 0 ? 1 : 0;
   let verifyForgivenessBudget = bounceTotal > 0 ? 1 : 0;
   let reviewAdmittedForgivenessBudget = bounceTotal > 0 ? 1 : 0;
+  let deferredForgivenessBudget = 0;
   const counts = new Map<string, number>();
   for (const t of windowed) {
+    if (t.cause === FILE_SAVED_VERIFY_CAUSE) deferredForgivenessBudget += 1;
     if (REPLAN_CAUSES.has(t.cause)) {
       // Each replan re-authorizes exactly one following phase_completed:* firing. Counted as a
       // plain cause only when system-initiated, so a user request never itself reads as a loop.
@@ -223,6 +233,10 @@ export function detectRepeatLoop(input: {
     }
     if (t.cause === VERIFY_REVIEW_ADMITTED_CAUSE && reviewAdmittedForgivenessBudget > 0) {
       reviewAdmittedForgivenessBudget -= 1;
+      continue;
+    }
+    if (t.cause === VERIFIER_DEFERRED_CAUSE && deferredForgivenessBudget > 0) {
+      deferredForgivenessBudget -= 1;
       continue;
     }
     counts.set(t.cause, (counts.get(t.cause) ?? 0) + 1);
