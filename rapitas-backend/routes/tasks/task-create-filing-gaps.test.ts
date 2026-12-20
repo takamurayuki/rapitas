@@ -52,6 +52,8 @@ const DEPENDENCY_NOTE =
   'ほかのタスクの後に始めるものは PUT /tasks/7/dependencies に {"dependsOn":[先に終えるタスクのID]} で登録してください。';
 const DECISION_NOTE =
   '人の判断・契約・費用が要るものは PATCH /tasks/7 の autoRunExcluded を true にしてください。';
+const ORIGIN_NOTE =
+  '元のタスクの番号は POST /tasks の本文の originTaskId で指定し、この起票の分は PATCH /tasks/7 に {"originTaskId":元の番号} を送って記録してください。';
 
 async function post(body: Record<string, unknown>, source?: string) {
   const res = await tasksRoutes.handle(
@@ -79,7 +81,7 @@ describe('POST /tasks filing gaps', () => {
     for (const gap of json.filingGaps) {
       expect(gap.howToFix).toContain(`PATCH /tasks/7 の ${gap.field}`);
     }
-    expect(json.filingNotes).toEqual([DEPENDENCY_NOTE, DECISION_NOTE]);
+    expect(json.filingNotes).toEqual([DEPENDENCY_NOTE, DECISION_NOTE, ORIGIN_NOTE]);
 
     // The production entry itself: taskMutationRoutes' POST /, without the /tasks mount.
     const direct = await taskMutationRoutes.handle(
@@ -92,11 +94,23 @@ describe('POST /tasks filing gaps', () => {
     expect(await direct.json()).toEqual(json);
   });
 
+  it('taskMutationRoutes POST / returns the originTaskId note from buildFilingReport', async () => {
+    const res = await taskMutationRoutes.handle(
+      new Request('http://localhost/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'ログに理由を残す' }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect((await res.json()).filingNotes).toContain(ORIGIN_NOTE);
+  });
+
   it('scene 2: returns an empty list when all three are written', async () => {
     const { status, json } = await post(FULL);
     expect(status).toBe(200);
     expect(json.filingGaps).toEqual([]);
-    expect(json.filingNotes).toEqual([DEPENDENCY_NOTE, DECISION_NOTE]);
+    expect(json.filingNotes).toEqual([DEPENDENCY_NOTE, DECISION_NOTE, ORIGIN_NOTE]);
   });
 
   it('reports only goals when only goals are missing', async () => {

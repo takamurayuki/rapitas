@@ -105,3 +105,5 @@ routes/workflow/handlers/workflow-handlers-resume-question-version.test.ts
 routes/workflow/screen-result-image.routes.test.ts
 # Task 2119: POST /tasks tells an agent which spec items its task is missing.
 routes/tasks/task-create-filing-gaps.test.ts
+# Task 2120: originTaskId records which task filed a task.
+routes/tasks/task-create-origin.test.ts

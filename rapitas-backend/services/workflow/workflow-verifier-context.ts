@@ -27,6 +27,7 @@ import { loadCiRepairJudgeSection } from './ci-repair-round/judge-section';
 import { buildGroundTruthBlock } from './verifier-ground-truth';
 import { buildChosenMockSection } from './screen-mock/screen-mock-context';
 import { buildReportBodySection } from './report-deliverable/report-body';
+import { buildFiledTasksSection } from './filed-tasks-verifier-section';
 import { buildVisualDirectionSection } from './visual-direction/visual-direction-document';
 import { buildVisualRulesSection } from './visual-direction/visual-rules-task';
 import { claimTemplateGapSection } from './verifier-claim-template-section';
@@ -139,6 +140,8 @@ Preserve command exit codes before formatting output: piping a command into tail
   if (rules) ctx += sections.add('visualRules', `\n\n${rules}`);
   const report = await buildReportBodySection(taskId, language);
   if (report) ctx += sections.add('reportBody', `\n\n${report}`);
+  const filed = await buildFiledTasksSection(taskId, language); // 2120
+  if (filed) ctx += sections.add('filedTasks', `\n\n${filed}`);
   // Name the branch's changed files and how to diff them, so the verifier reviews
   // ACTUAL changes, using the agent's worktree and getDiff's merge-base. (The old `git diff HEAD~1` at
   // process.cwd() was wrong: it diffed the main checkout, not the worktree,
