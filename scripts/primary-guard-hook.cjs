@@ -271,25 +271,84 @@ function killTargetsOnlyUnprotectedPids(code, ctx) {
   return pids.every((pid) => !protectedPids.includes(pid));
 }
 
-/**
- * Classify a command. Returns the incident kind or null when allowed.
- *
- * @param command - Shell command text / シェルコマンド
- * @param ctx - `{ primaryRoot, cwd }` resolved primary checkout / 解決済み primary ルート
- * @returns 'primary_mutation' | 'primary_readonly' | 'prisma' | 'process_kill' | 'package_install' | null
- */
-function classify(command, ctx) {
-  // Prose (quoted-delimiter heredoc bodies, commit messages) is not executed, so
-  // words like "prisma generate" inside it must not trigger a denial.
-  const code = stripProse(command);
-  // Evaluated once: both dependency-tree rules share the same hazard test.
-  const sharedTree = sharesDependencyTree(code, ctx);
-  if (PRISMA.test(code) && sharedTree) return 'prisma';
-  if (hasProcessKill(code) && !killTargetsOnlyUnprotectedPids(code, ctx)) return 'process_kill';
-  // Quoted occurrences (`grep "pnpm install"`, commit text) are data, not commands.
-  if (PACKAGE_INSTALL.test(code.replace(QUOTED_SPAN, '""')) && sharedTree)
-    return 'package_install';
-  if (!ctx.primaryRoot) return null; // cannot resolve primary → fail open for the path rule
+/** A `..` that is a whole path segment (not `a..b` or `{1..5}`). */
+const DOTDOT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
+/** A segment and the separator ending it; quotes and `#` comments hide separators. */
+const SEGMENT = /((?:"[^"]*"|'[^']*'|(?<![^\s;&|(])#[^\n]*|[^;&|(){}\n])*)([;&|(){}\n]?)/g;
+const PATH_WORD = /[^\s"'=:@,;&|<>(){}`]+/g;
+const MOVE =
+  /^\s*(cd|chdir|set-location|sl|pushd|push-location|popd|pop-location)(?!\S)(?:\s+-(?:erroraction|ea|stackname)\s+\S+|\s+-(?!(?:erroraction|ea|stackname)\s)[a-z]+|\s+--(?!\S))*(?:\s+["']?([^\s"'<>]*))?/;
+/** One-letter options taking a write target (`tar -C../..`, `curl -o../../f`). */
+const GLUED_WRITE = /^-[cdot]/;
+const GIT_COMMIT = /\bgit\s+(?:-c\s+\S+\s+)?commit\b/;
+/** `-m` / `-am` / `--message` values; a double-quoted one with a substitution is executed. */
+const COMMIT_MESSAGE =
+  /(\s(?:-[a-z]*m|--message)(?:\s+|=)?)(?:"(?:\\.|(?!\$\()[^"\\`])*"|'[^']*')/g;
+
+/** Join a normalized absolute directory and a relative path without going above the root. */
+function resolveFrom(base, rel) {
+  const root = /^(?:[a-z]:)?\/?/.exec(base)[0];
+  const parts = base.slice(root.length).split('/').filter(Boolean);
+  for (const segment of rel.split('/')) {
+    if (segment === '..') parts.pop();
+    else if (segment && segment !== '.') parts.push(segment);
+  }
+  return root + parts.join('/');
+}
+
+/** True when `target` is in the primary checkout but not inside one of its worktrees. */
+function reachesPrimary(target, primary) {
+  return isWithin(target, primary) && !target.startsWith(`${primary}/.worktrees/`);
+}
+
+/** Directory after a `cd` that succeeds; null (unknown) when it cannot be read literally. */
+function moveTo(cwd, target) {
+  if (!target || /^[-~]|[$%`]/.test(target)) return null;
+  const root = /^(?:[a-z]:\/?|\/)/.exec(target)?.[0];
+  if (root) return resolveFrom(root, target.slice(root.length));
+  return cwd && resolveFrom(cwd, target);
+}
+
+/** Rewrites relative paths reaching primary; `writes`: one is glued to a write option. */
+function resolveRelativePaths(code, cwd, primaryRoot) {
+  if (!cwd || !primaryRoot || !code.includes('..')) return null;
+  let here = normalizePaths(cwd);
+  if (!/^(?:[a-z]:)?\//.test(here)) return null;
+  const primary = normalizePaths(primaryRoot).replace(/\/+$/, '');
+  const subshells = [];
+  const pushed = [];
+  const found = { changed: false, writes: false };
+  const toAbsolute = (word) => {
+    const option = /^-[a-z](?=\.\.(?:\/|$))/.exec(word)?.[0] ?? '';
+    const rel = word.slice(option.length);
+    if (!here || !DOTDOT_SEGMENT.test(rel) || /^[/~]|[$%]/.test(rel)) return word;
+    const target = resolveFrom(here, rel);
+    if (!reachesPrimary(target, primary)) return word;
+    found.changed = true;
+    found.writes ||= GLUED_WRITE.test(option);
+    return option + target;
+  };
+  const text = normalizePaths(code.replace(/\\["']|\\(?=\r?\n)/g, ' '));
+  const rewritten = text.replace(SEGMENT, (_, segment, separator) => {
+    // Every message is data, not only the first one stripProse blanks (resolved form only).
+    const scanned = GIT_COMMIT.test(segment) ? segment.replace(COMMIT_MESSAGE, '$1""') : segment;
+    const resolved = scanned.replace(PATH_WORD, toAbsolute);
+    const [, verb, target] = MOVE.exec(segment) || [];
+    if (verb === 'popd' || verb === 'pop-location') {
+      if (pushed.length) here = pushed.pop();
+    } else if (verb) {
+      if (verb === 'pushd' || verb === 'push-location') pushed.push(here);
+      here = moveTo(here, target);
+    }
+    if (separator === '(') subshells.push(here);
+    else if (separator === ')' && subshells.length) here = subshells.pop();
+    return resolved + separator;
+  });
+  return found.changed ? { text: rewritten, writes: found.writes } : null;
+}
+
+/** The primary-path rule for one form of the command (as written, or resolved). */
+function pathKind(code, ctx) {
   const primary = normalizePaths(ctx.primaryRoot).replace(/\/+$/, '');
   const norm = normalizePaths(code).split(`${primary}/.worktrees/`).join('WT/');
   const escaped = primary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -312,6 +371,40 @@ function classify(command, ctx) {
     (cwd === primary || cwd.startsWith(`${primary}/`)) &&
     !cwd.startsWith(`${primary}/.worktrees/`);
   return cwdInPrimary && MUTATION.test(norm) ? 'primary_mutation' : null;
+}
+
+/**
+ * Classify a command. Returns the incident kind or null when allowed.
+ *
+ * @param command - Shell command text / シェルコマンド
+ * @param ctx - `{ primaryRoot, cwd }` resolved primary checkout / 解決済み primary ルート
+ * @returns 'primary_mutation' | 'primary_readonly' | 'prisma' | 'process_kill' | 'package_install' | null
+ */
+function classify(command, ctx) {
+  return classifyDetailed(command, ctx).kind;
+}
+
+/** Verdict `{ kind, viaRelative }`: `viaRelative` when only relative paths gave it away. */
+function classifyDetailed(command, ctx) {
+  const verdict = (kind, viaRelative = false) => ({ kind, viaRelative });
+  // Prose (quoted-delimiter heredoc bodies, commit messages) is not executed, so
+  // words like "prisma generate" inside it must not trigger a denial.
+  const code = stripProse(command);
+  const resolved = resolveRelativePaths(code, ctx.cwd, ctx.primaryRoot);
+  // Evaluated once: both dependency-tree rules share the same hazard test.
+  const sharedTree = sharesDependencyTree(resolved ? `${code}\n${resolved.text}` : code, ctx);
+  if (PRISMA.test(code) && sharedTree) return verdict('prisma');
+  if (hasProcessKill(code) && !killTargetsOnlyUnprotectedPids(code, ctx))
+    return verdict('process_kill');
+  // Quoted occurrences (`grep "pnpm install"`, commit text) are data, not commands.
+  if (PACKAGE_INSTALL.test(code.replace(QUOTED_SPAN, '""')) && sharedTree)
+    return verdict('package_install');
+  if (!ctx.primaryRoot) return verdict(null); // cannot resolve primary → fail open for the path rule
+  const written = pathKind(code, ctx);
+  const relative = resolved?.writes ? 'primary_mutation' : resolved && pathKind(resolved.text, ctx);
+  // Both forms are judged and the stricter wins: resolving alone could loosen a denial.
+  const stricter = relative && (relative === 'primary_mutation' ? written !== relative : !written);
+  return stricter ? verdict(relative, true) : verdict(written);
 }
 
 // `<<<` (here-string) and `1<<2` (shift) are excluded by the lookarounds; anything that still
@@ -350,7 +443,8 @@ function extractExpansions(body) {
 
 const EXEC_OPTION_RE = /\s--(?:pre|hostname-bin)(?![\w-])/i;
 // Captures the argument of --pre/--hostname-bin: quoted (may hold a whole command line) or a bare word.
-const EXEC_OPTION_ARG_RE = /\s--(?:pre|hostname-bin)(?![\w-])(?:=|\s+)?("(?:\\.|[^"\\])*"|'[^']*'|\S+)/gi;
+const EXEC_OPTION_ARG_RE =
+  /\s--(?:pre|hostname-bin)(?![\w-])(?:=|\s+)?("(?:\\.|[^"\\])*"|'[^']*'|\S+)/gi;
 const SEARCH_VERB_RE = /^(?:grep|egrep|fgrep|rg|select-string|findstr)(?=\s)/i;
 
 /**
@@ -372,7 +466,8 @@ function blankSearchArgs(line) {
     if (atCommandStart && !/\s/.test(ch)) {
       atCommandStart = false;
       // rg --pre/--hostname-bin run their argument as a command, so it is code, not a search term.
-      if (SEARCH_VERB_RE.test(line.slice(i)) && !EXEC_OPTION_RE.test(line.slice(i))) inSearch = true;
+      if (SEARCH_VERB_RE.test(line.slice(i)) && !EXEC_OPTION_RE.test(line.slice(i)))
+        inSearch = true;
     }
     if (/[;&|(`]/.test(ch)) {
       inSearch = false;
@@ -477,6 +572,10 @@ function worktreeHint(cwd, primaryRoot) {
   return ` Your working directory is already the task worktree: "${cwd}". Do not cd to an absolute path; run commands from there using relative paths (e.g. grep -rn pattern . or git status) instead.`;
 }
 
+/** Appended when only the resolved form was denied. Must not name the primary path. */
+const RELATIVE_PATH_HINT =
+  ' A relative path (`..`) in this command resolves into the primary checkout from your current directory. Keep every path inside your task worktree: from the worktree root use paths without `..`, and run subfolder commands in a subshell `(cd rapitas-backend && <command>)` so the directory does not carry over.';
+
 /**
  * Pure decision: a deny payload for forbidden commands, otherwise undefined.
  *
@@ -493,7 +592,7 @@ function decision(input, ctx) {
   // NOTE: guardRepoRoot is threaded through so tests can pin it; unset, classify
   // falls back to this file's own checkout, which on a CI runner (/home/runner,
   // D:\a\…) is not the C:\Projects\rapitas the fixtures describe (#1367).
-  const kind = classify(command, {
+  const { kind, viaRelative } = classifyDetailed(command, {
     primaryRoot,
     cwd: ctx?.cwd ?? input.cwd,
     guardRepoRoot: ctx?.guardRepoRoot,
@@ -520,7 +619,7 @@ function decision(input, ctx) {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
-      permissionDecisionReason: reasons[kind],
+      permissionDecisionReason: reasons[kind] + (viaRelative ? RELATIVE_PATH_HINT : ''),
     },
     _kind: kind,
   };
