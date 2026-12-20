@@ -44,6 +44,8 @@ mock.module('../../../../../observability', () => ({
 // Environment-dependent holds (host CPU, calendar, gh, self-restart) are not under test.
 mock.module('../../../auto-run-lifecycle', () => ({ broadcastAutoRunUpdateImpl: () => {} }));
 mock.module('../../../auto-run-advance-gates', () => ({
+  peekCalendarHold: async () => false,
+  peekMergeBarrierHold: () => false,
   checkResourceContentionGate: async () => false,
   checkCalendarSlotGate: async () => false,
   checkMergeBarrierGate: () => false,

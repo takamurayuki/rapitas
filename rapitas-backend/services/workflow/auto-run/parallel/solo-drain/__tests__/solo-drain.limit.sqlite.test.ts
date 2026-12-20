@@ -31,6 +31,8 @@ const config = await import('../../../../../../config');
 mock.module('../../../../../../config', () => ({ ...config, prisma: db }));
 // Host-dependent holds of the scheduler: a busy CPU or a moved HEAD must not decide this test.
 mock.module('../../../auto-run-advance-gates', () => ({
+  peekCalendarHold: async () => false,
+  peekMergeBarrierHold: () => false,
   checkResourceContentionGate: async () => false,
   checkCalendarSlotGate: async () => false,
   checkMergeBarrierGate: () => false,
