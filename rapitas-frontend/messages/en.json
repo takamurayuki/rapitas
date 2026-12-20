@@ -4550,6 +4550,9 @@
       "label": "Awaiting CI",
       "more": "{count} more"
     },
+    "mergeHeld": {
+      "label": "Waiting to merge"
+    },
     "approvalWait": {
       "label": "Awaiting approval",
       "more": "{count} more",

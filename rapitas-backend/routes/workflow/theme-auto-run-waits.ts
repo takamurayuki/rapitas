@@ -5,7 +5,7 @@
  * (task 1570) or for a plan approval (task 1738). Not a route module of its own.
  */
 import { listAwaitingApproval } from '../../services/workflow/awaiting-approval-lookup';
-import { listAwaitingCi } from '../../services/workflow/awaiting-ci-lookup';
+import { listDisplayAwaitingCi } from '../../services/workflow/awaiting-ci-display';
 
 /**
  * Load both lists, without the tasks that still hold a slot.
@@ -22,10 +22,12 @@ export async function loadThemeWaits(
 ) {
   // An idle theme holds no slot, so a currentTaskId left over from before must not hide its task.
   const heldIds = new Set(state.status === 'idle' ? [] : [state.currentTaskId, ...companionIds]);
-  const free = <T extends { taskId: number }>(entries: T[]) =>
-    entries.filter((e) => !heldIds.has(e.taskId));
+  // Paused or stopping is exactly when a held head task must show why it waits (task 2074).
+  const ciHeldIds = state.status === 'running' ? heldIds : new Set<number | null>();
+  const free = <T extends { taskId: number }>(entries: T[], held: Set<number | null>) =>
+    entries.filter((e) => !held.has(e.taskId));
   return {
-    awaitingCi: free(await listAwaitingCi(themeId)),
-    awaitingApproval: free(await listAwaitingApproval(themeId)),
+    awaitingCi: free(await listDisplayAwaitingCi(themeId), ciHeldIds),
+    awaitingApproval: free(await listAwaitingApproval(themeId), heldIds),
   };
 }

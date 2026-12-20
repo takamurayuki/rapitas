@@ -561,8 +561,10 @@ services/memory/recall/recall-config.test.ts
 services/memory/recall/recall-eval-runner.test.ts
 services/memory/recall/recall-eval-scoring.test.ts
 services/memory/recall/recall-metrics.test.ts
+services/memory/sleep/nightly-merge-cursor.test.ts
 services/memory/sleep/outcome-reconsolidation.edge.test.ts
 services/memory/sleep/outcome-reconsolidation.test.ts
+services/memory/sleep/similar-merge-cursor.test.ts
 services/memory/sleep/similar-merge.test.ts
 services/memory/sleep/sleep-recovery.test.ts
 services/memory/sleep/stale-reference.test.ts
@@ -641,3 +643,6 @@ services/workflow/completion-outcome.test.ts
 # Task 2098: the last global slot is left to a headless theme, judged without writes.
 services/workflow/auto-run/parallel/__tests__/companion-selection.headless-yield.test.ts
 services/workflow/auto-run/auto-run-selection.read-only.test.ts
+services/workflow/awaiting-ci-display.test.ts
+routes/workflow/theme-auto-run.merge-wait.test.ts
+services/task/merge-wait-reason-status.test.ts

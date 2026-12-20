@@ -6,11 +6,13 @@
  * originals are archived + rejected with a `merged_into:<newId>` pointer so
  * recall drops them and reinforcement cannot revive them. Also puts back
  * originals revived by another path and re-queues merged entries still
- * without a vector. Never deletes an entry.
+ * without a vector. Each run continues from the previous run's position.
+ * Never deletes an entry.
  */
 import { createLogger } from '../../../config/logger';
 import { createContentHash } from '../utils';
-import { findMergeClusters } from './similar-merge-cluster';
+import { scanMergeSeeds } from './similar-merge-cluster';
+import type { MergeCursor } from './similar-merge-cursor';
 import {
   MERGEABLE_STATUSES,
   MERGED_INTO_PREFIX,
@@ -36,6 +38,10 @@ export interface SimilarMergeResult {
   restored: number;
   reembedded: number;
   timedOut: boolean;
+  /** Clusters whose write threw; retried on the next pass. */
+  errored: number;
+  /** Where the next run continues (null = head). */
+  nextCursor: MergeCursor | null;
 }
 
 class MergeAborted extends Error {}
@@ -92,6 +98,7 @@ async function patrol(
  * @param p.maxClusters - Clusters per night. / 1晩の束の上限
  * @param p.minSimilarity - Cosine floor. / 類似度の下限
  * @param p.deps - Side effects (defaults to the real services). / 依存
+ * @param p.cursor - Position the previous run returned. / 前回の位置
  * @returns Counts. / 件数
  */
 export async function runSimilarMerge(p: {
@@ -102,6 +109,7 @@ export async function runSimilarMerge(p: {
   maxClusters: number;
   minSimilarity: number;
   deps?: MergeDeps;
+  cursor?: MergeCursor | null;
 }): Promise<SimilarMergeResult> {
   const deps = p.deps ?? (await defaultMergeDeps());
   const { restored, reembedded } = await patrol(p.db, p.now, deps);
@@ -113,34 +121,75 @@ export async function runSimilarMerge(p: {
     restored,
     reembedded,
     timedOut: false,
+    errored: 0,
+    nextCursor: null,
   };
 
   // NOTE: the candidate query moved to sleep-config (task 1653) so the daily
   // report counts clusters under the same conditions.
   const eligible = await loadMergeCandidates(p.db, p.now);
   const vectors = deps.loadEmbeddings(eligible.map((c) => c.id));
-  const clusters = await findMergeClusters(
-    eligible,
-    vectors,
-    p.minSimilarity,
-    p.maxClusters,
-    p.deadline,
-  );
-  if (Date.now() >= p.deadline) res.timedOut = true;
-  res.clusters = clusters.length;
   const byId = new Map(eligible.map((c) => [c.id, c]));
+  let position = p.cursor ?? null;
+  const maxId = position?.maxId ?? eligible[eligible.length - 1]?.id ?? 0;
+  let group = position?.group;
+  let held = position?.heldIds ?? [];
+  let seedId = 0;
+  let advanced = false;
+  /** Count the current seed as seen, remembering a cluster that stayed unmerged. */
+  const advance = (unmerged: number[] = []) => {
+    advanced = true;
+    held = [...held, ...unmerged];
+    position = { group: group!, seedId, maxId, heldIds: held };
+  };
+  let passDone = true;
 
-  for (const ids of clusters) {
-    if (Date.now() >= p.deadline) {
+  const seeds = scanMergeSeeds(eligible, vectors, p.minSimilarity, position, p.deadline);
+  for await (const step of seeds) {
+    if (step.group !== group) {
+      group = step.group;
+      held = [];
+    }
+    if (step.expired) {
+      // NOTE: preparation alone can use up the night. Pass this one seed unexamined
+      // so the position still moves; the next pass examines it.
+      if (!advanced) {
+        seedId = step.seedId;
+        advance();
+      }
       res.timedOut = true;
+      passDone = false;
       break;
     }
+    seedId = step.seedId;
+    const { ids } = step;
+    if (!ids) {
+      advance();
+      continue;
+    }
+    // Stop only once a further cluster exists, so an exhausted pass is told apart.
+    if (res.clusters >= p.maxClusters) {
+      passDone = false;
+      break;
+    }
+    if (Date.now() >= p.deadline) {
+      res.timedOut = true;
+      passDone = false;
+      // NOTE: finding this cluster used up the night. Left unseen only when the
+      // position moved, else the same work would repeat every night.
+      if (!advanced) advance(ids);
+      break;
+    }
+    res.clusters++;
     const members = ids.map((id) => byId.get(id)).filter((m) => m !== undefined);
     let summary: { title: string; content: string } | null = null;
     try {
       const raced = await beforeDeadline(deps.summarize(members), p.deadline);
       if (raced === TIMED_OUT) {
         res.timedOut = true;
+        passDone = false;
+        // NOTE: a first cluster that never answers would otherwise stall every night.
+        if (res.clusters === 1) advance(ids);
         break;
       }
       summary = raced;
@@ -149,6 +198,7 @@ export async function runSimilarMerge(p: {
     }
     if (!summary?.title.trim() || !summary.content.trim()) {
       res.skippedLlm++;
+      advance(ids);
       continue;
     }
     const sorted = [...ids].sort((a, b) => a - b);
@@ -192,6 +242,7 @@ export async function runSimilarMerge(p: {
         return created.id;
       });
       res.merged++;
+      advance();
       try {
         for (const id of ids) deps.deleteEmbedding(id);
         await deps.enqueueEmbed({ id: createdId, ...text });
@@ -201,11 +252,18 @@ export async function runSimilarMerge(p: {
         log.warn({ err, createdId }, 'Post-merge vector upkeep failed — left to the patrol');
       }
     } catch (err) {
-      if (!(err instanceof MergeAborted)) throw err;
-      res.aborted++;
-      log.warn({ ids, reason: err.message }, 'Merge aborted — originals changed meanwhile');
+      // NOTE: not rethrown — the same cluster failing every night would pin the position.
+      if (err instanceof MergeAborted) {
+        res.aborted++;
+        log.warn({ ids, reason: err.message }, 'Merge aborted — originals changed meanwhile');
+      } else {
+        res.errored++;
+        log.warn({ err, ids }, 'Merge write failed — cluster left for the next pass');
+      }
+      advance(ids);
     }
   }
+  res.nextCursor = passDone ? null : position;
   log.info(res, 'Similar-entry merge finished');
   return res;
 }
