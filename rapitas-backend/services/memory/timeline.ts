@@ -14,17 +14,25 @@ const MAX_P1008_RETRIES = 1;
 
 /**
  * タイムラインイベントを追加
+ *
+ * @param event - Event to append. / 追加するイベント
+ * @param client - Client to write with (defaults to the shared one). / 書き込み先
+ * @returns Id of the new row. / 追加した行の ID
+ * @throws When the write fails. / 書き込みに失敗した場合
  */
-export async function appendEvent(event: {
-  eventType: TimelineEventType;
-  actorType?: ActorType;
-  actorId?: string;
-  payload?: Record<string, unknown>;
-  correlationId?: string;
-}): Promise<{ id: number }> {
+export async function appendEvent(
+  event: {
+    eventType: TimelineEventType;
+    actorType?: ActorType;
+    actorId?: string;
+    payload?: Record<string, unknown>;
+    correlationId?: string;
+  },
+  client: Pick<typeof prisma, 'timelineEvent'> = prisma,
+): Promise<{ id: number }> {
   for (let retry = 0; ; retry++) {
     try {
-      const created = await prisma.timelineEvent.create({
+      const created = await client.timelineEvent.create({
         data: {
           eventType: event.eventType,
           actorType: event.actorType ?? 'system',
