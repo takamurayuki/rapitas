@@ -152,7 +152,7 @@ beforeEach(async () => {
 });
 
 describe('F1: a decision that appears after the collection keeps the exclusion', () => {
-  test('answered, then titled [Security] before the release: still excluded', async () => {
+  test('answered, then halted on cost before the release: still excluded', async () => {
     const id = await askedTask('x');
     await sync();
     expect(await flag(id)).toBe(true);
@@ -161,7 +161,7 @@ describe('F1: a decision that appears after the collection keeps the exclusion',
     const racing = {
       ...exclusions,
       listOwnedTaskIds: async () => {
-        await db.task.update({ where: { id }, data: { title: '[Security] token leak' } });
+        await db.task.update({ where: { id }, data: { haltReason: 'budget_cost_exceeded' } });
         return exclusions.listOwnedTaskIds();
       },
     };
@@ -253,7 +253,7 @@ describe('F4/F5: counts are DB counts of the classified records', () => {
     expect(list.counts).toEqual({
       protectedPathPr: 2,
       specDecision: 3,
-      securitySpec: 2,
+      securitySpec: 1,
       budgetHalt: 0,
     });
     const countQueries = queries.filter((query) => /COUNT\(/i.test(query));
@@ -272,15 +272,14 @@ describe('F4/F5: counts are DB counts of the classified records', () => {
     expect(await inbox.countOpenPrs([{ integrationId: integrationId + 1, prNumber: 80 }])).toBe(0);
   });
 
-  test('a lower-case [security] title is neither listed nor counted (SQLite LIKE ignores case)', async () => {
-    await db.task.create({ data: { title: '[security] lower case', themeId } });
+  test('a [Security] title alone is neither listed nor counted', async () => {
+    await db.task.create({ data: { title: '[Security] fix the alert', themeId } });
     const list = await listDecisions(inbox, fetchState);
     expect(list.items).toEqual([]);
     expect(list.counts.securitySpec).toBe(0);
   });
 
   test('every kind counts what it lists', async () => {
-    await db.task.create({ data: { title: '[Security] real', themeId } });
     await db.task.create({
       data: { title: 'cost', themeId, haltReason: 'budget_cost_exceeded', status: 'blocked' },
     });

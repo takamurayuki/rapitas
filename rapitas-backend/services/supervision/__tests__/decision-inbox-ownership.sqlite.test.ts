@@ -262,8 +262,9 @@ describe('questions and ownership', () => {
   });
 
   test('another pending decision keeps the exclusion after the question is answered', async () => {
-    const id = await askedTask('[Security] token');
+    const id = await askedTask();
     await sync();
+    await db.task.update({ where: { id }, data: { haltReason: 'budget_cost_exceeded' } });
     await answer(id);
     expect((await sync()).released).toEqual([]);
     expect(await flag(id)).toBe(true);
@@ -371,7 +372,7 @@ describe('findPendingDecisionKinds (the claim-time check)', () => {
     expect(await check(asked)).toEqual(['specDecision']);
     expect(await check(halted)).toEqual(['budgetHalt']);
     expect(await check(otherHalt)).toEqual([]);
-    expect(await check(security)).toEqual(['securitySpec']);
+    expect(await check(security)).toEqual([]); // the title alone is no decision
     expect(await check(withPr)).toEqual(['protectedPathPr']);
     expect(await flag(asked)).toBe(false); // the check itself never writes
   });
@@ -388,54 +389,35 @@ describe('findPendingDecisionKinds (the claim-time check)', () => {
   });
 });
 
-// A `[Security]` task stays in the inbox until it is done, so "decided" can only be said by the
-// person clearing the flag. The next pass used to put the exclusion straight back (1946-1948).
-describe('a person releasing a [Security] task', () => {
-  const securityTask = async () =>
-    (await db.task.create({ data: { title: '[Security] fix the alert', themeId } })).id;
-
+// A security fix must not wait for a person just because of its title (2026-12-20).
+describe('a [Security] task', () => {
   const pending = (id: number) => findPendingDecisionKinds(id, { db: asDb, fetchState });
 
-  test('the release stands over later passes', async () => {
-    const id = await securityTask();
-    await sync();
-    expect(await flag(id)).toBe(true);
-    expect(await pending(id)).toEqual(['securitySpec']);
-    await updateTask(asDb, id, { autoRunExcluded: false }, { humanSource: 'operator' });
-    // The claim gate reads this: a released task no longer waits on a person.
-    expect(await pending(id)).toEqual([]);
+  test('is never excluded for its title alone', async () => {
+    const id = (await db.task.create({ data: { title: '[Security] fix the alert', themeId } })).id;
     expect((await sync()).excluded).toEqual([]);
-    await sync();
     expect(await flag(id)).toBe(false);
-    expect(await marks(id)).toEqual(['exclude', 'invalidate']);
+    expect(await pending(id)).toEqual([]);
   });
 
-  test('clearing the flag without a human source decides nothing', async () => {
-    const id = await securityTask();
-    await sync();
-    await updateTask(asDb, id, { autoRunExcluded: false });
-    expect(await pending(id)).toEqual(['securitySpec']);
-    await sync();
-    expect(await flag(id)).toBe(true);
-  });
-
-  test('a person excluding it again takes the release back', async () => {
-    const id = await securityTask();
-    await sync();
-    await updateTask(asDb, id, { autoRunExcluded: false }, { humanSource: 'operator' });
-    await updateTask(asDb, id, { autoRunExcluded: true }, { humanSource: 'operator' });
-    expect(await pending(id)).toEqual(['securitySpec']);
-  });
-
-  test('a [Security] task nobody released is excluded again after an inbox release', async () => {
-    const id = await securityTask();
-    await sync();
+  test('one the old rule excluded is put back by the next pass', async () => {
+    const id = (
+      await db.task.create({
+        data: { title: '[Security] old', themeId, autoRunExcluded: true },
+      })
+    ).id;
     await db.assistantAction.create({
-      data: { taskId: id, capabilityId: 'decision-inbox.release', status: 'executed' },
+      data: { taskId: id, capabilityId: 'decision-inbox.exclude', status: 'executed' },
     });
-    await db.task.update({ where: { id }, data: { autoRunExcluded: false } });
+    expect((await sync()).released).toEqual([id]);
+    expect(await flag(id)).toBe(false);
+  });
+
+  test('its question about authentication still waits for a person', async () => {
+    const id = await askedTask('[Security] token');
     await sync();
     expect(await flag(id)).toBe(true);
+    expect(await pending(id)).toEqual(['specDecision']);
   });
 
   test('a question that needs a person is still excluded after the person cleared the flag', async () => {
