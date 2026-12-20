@@ -63,14 +63,14 @@
   },
   "lint-staged": {
     "rapitas-frontend/src/**/*.{ts,tsx}": [
-      "prettier --write",
+      "node rapitas-frontend/node_modules/prettier/bin/prettier.cjs --write",
       "eslint --fix --no-warn-ignored --max-warnings=9999 --config rapitas-frontend/eslint.config.mjs"
     ],
     "rapitas-backend/prisma/**/*.prisma": [
       "node scripts/prisma-generate-hook.cjs"
     ],
     "rapitas-backend/**/*.ts": [
-      "prettier --write"
+      "node rapitas-backend/node_modules/prettier/bin/prettier.cjs --write"
     ]
   }
 }
