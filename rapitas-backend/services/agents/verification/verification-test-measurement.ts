@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { isNodeTestCommand, parseNodeTapReport, withNodeReporter } from './node-test-runner';
+import { parseNodeSuiteSummary } from './node-suite-summary';
 import { isCount, readReport } from './test-report-parsers';
 
 export { parsePassedCount } from './test-report-parsers';
@@ -92,7 +93,12 @@ export async function runMeasuredTest(
   run: RunCmd,
 ): Promise<MeasuredRun> {
   const runner = detectMeasuredRunner(command);
-  if (!runner) return { res: await run(command, cwd, timeoutMs) };
+  if (!runner) {
+    // A project's own script takes no reporter; its console summary may still prove a count.
+    const res = await run(command, cwd, timeoutMs);
+    const passedCount = res.code === 0 ? parseNodeSuiteSummary(res.stdout) : undefined;
+    return passedCount === undefined ? { res } : { res, passedCount, failedCount: 0 };
+  }
   // Only node runs fail on a missing count, so only they carry the reason.
   const unread = (res: MeasuredCmdResult, reason: string): MeasuredRun =>
     runner === 'node' ? { res, unreadableReason: reason } : { res };
