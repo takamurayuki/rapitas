@@ -1,14 +1,14 @@
 /**
  * verifier-project-lint
  *
- * ESLint and prettier checks for one project root of the agent's changed
+ * ESLint check for one project root of the agent's changed
  * files, plus the binary resolution and fail-closed helpers they share with
  * the typecheck/test checks, and the per-kind merge of project parts. Split
  * out of automated-verifier.ts (file-size limit, task 1602); does not decide
- * the overall verdict.
+ * the overall verdict or run prettier (verifier-project-format.ts).
  */
 import { existsSync } from 'fs';
-import { dirname, extname, join, relative, resolve } from 'path';
+import { dirname, join, relative, resolve } from 'path';
 import { buildFileCommands } from './command-batches';
 import { runCmd } from './verify-command-runner';
 import { sumPassedCounts } from './verification-test-measurement';
@@ -147,46 +147,6 @@ export async function lintProject(
       parsed.errorCount === 0
         ? 'eslint: 0 errors'
         : (res.stderr.trim() || res.stdout).slice(0, MAX_DETAIL_CHARS),
-  };
-}
-
-/** Extensions the CI prettier steps check (backend *.ts / frontend src globs). */
-const FORMAT_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.css', '.md']);
-
-/**
- * Prettier-checks a project's changed files — CI's "Check formatting" steps
- * run `prettier --check`, so an unformatted file passes the local eslint gate
- * yet still bounces the PR at CI (a whole ci_repair round for whitespace).
- * Skips silently when the project has no prettier binary (not every repo
- * formats with prettier); prettier itself respects .prettierignore.
- */
-export async function formatProject(
-  projectRoot: string,
-  workdir: string,
-  relFiles: string[],
-): Promise<VerificationCheck | null> {
-  const files = relFiles.filter((f) => FORMAT_EXTENSIONS.has(extname(f).toLowerCase()));
-  if (files.length === 0) return null;
-  const bin = resolveBin(projectRoot, workdir, 'prettier');
-  if (!bin) return null;
-  const args = files.map((f) => `"${relative(projectRoot, join(workdir, f)).replace(/\\/g, '/')}"`);
-  const results = [];
-  for (const command of buildFileCommands(`"${bin}" --check --ignore-unknown`, args)) {
-    results.push(await runCmd(command, projectRoot, { heavy: true }));
-  }
-  const ok = results.every((result) => result.code === 0);
-  const res = {
-    stdout: results.map((result) => result.stdout).join('\n'),
-    stderr: results.map((result) => result.stderr).join('\n'),
-  };
-  return {
-    name: 'format',
-    ran: true,
-    ok,
-    errorCount: ok ? 0 : Math.max(1, (res.stderr.match(/^\[warn\]/gm) ?? []).length),
-    details: ok
-      ? 'prettier: all changed files formatted'
-      : `prettier --check に失敗（CI の formatting チェックで落ちます）。\`prettier --write\` で整形してください:\n${(res.stderr || res.stdout).slice(0, MAX_DETAIL_CHARS)}`,
   };
 }
 
