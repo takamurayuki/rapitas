@@ -98,6 +98,7 @@ describe('runSecurityAlertTaskJob', () => {
     expect((task.constraints ?? []).join('\n')).toContain('dismiss');
     // No install instruction belongs to code-scanning tasks.
     expect((task.constraints ?? []).join('\n')).not.toContain('install');
+    expect((task.constraints ?? []).join('\n')).not.toContain('ロックファイル');
     expect(task.description?.split('\n')[2]).toBe(
       '開いているセキュリティの警告を直す。深刻度: critical。',
     );
@@ -111,6 +112,10 @@ describe('runSecurityAlertTaskJob', () => {
     expect(created[0].description).toContain('4.17.21');
     expect((created[0].constraints ?? []).join('\n')).toContain('install');
     expect((created[0].constraints ?? []).join('\n')).toContain('質問');
+    expect((created[0].constraints ?? []).join('\n')).toContain(
+      'https://registry.npmjs.org/<パッケージ>/<版>',
+    );
+    expect((created[0].constraints ?? []).join('\n')).toContain('何も書き換えず質問で止まる');
   });
 
   it('empty alerts files nothing', async () => {

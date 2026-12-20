@@ -131,6 +131,36 @@ describe('specForConcernSource', () => {
   });
 });
 
+describe('specForConcernSource — osv advisory', () => {
+  test('osv advisory constraints give the lockfile edit procedure', () => {
+    const spec = specForConcernSource('ci_watch', 'osv-scanner:advisories');
+    const constraints = (spec?.constraints ?? []).join('\n');
+    expect(constraints).toContain('https://registry.npmjs.org/<パッケージ>/<版>');
+    expect(constraints).toContain('ファイルを直接編集して版を上げる');
+    expect(constraints).toContain('何も書き換えず質問で止まる');
+    for (const field of ['bundleDependencies', 'license', 'funding', 'deprecated', 'postinstall']) {
+      expect(constraints).toContain(field);
+    }
+    expect(constraints).toContain('版・URL・integrity 以外の記述を変える必要がある');
+    expect(constraints).toContain('取得に失敗するか応答の version が要求した版と違う');
+    expect(constraints).toContain('これ以外の形式のロックファイル');
+  });
+});
+
+describe('specForConcernSource — osv advisory overrides', () => {
+  test.each([
+    ['root override', 'package-lock.json は overrides を記録しないので'],
+    ['root override target', 'packages[""] を含むどこにも追記せず'],
+    ['nested override', '入れ子や親パッケージ限定の overrides'],
+    ['bun and pnpm', 'bun.lock と pnpm-lock.yaml は最上位の overrides'],
+  ])('%s', (_scene, words) => {
+    const spec = specForConcernSource('ci_watch', 'osv-scanner:advisories');
+    const constraints = (spec?.constraints ?? []).join('\n');
+    expect(constraints).toContain(words);
+    expect(constraints).not.toContain('overrides を設定ファイルとロックファイルの両方に書く');
+  });
+});
+
 describe('specForConcernSource — guard-incident', () => {
   test('ガード違反由来の懸念にも仕様を与える', () => {
     const spec = specForConcernSource('guard-incident');
