@@ -3,7 +3,8 @@
  *
  * The execution count the restart checks use: a registration with no running
  * execution, no live CLI child and no publication for 30 minutes stops counting —
- * at once when the phase timeout abandoned its run. Only the count is corrected — nothing is released or deleted, and `/health` keeps reporting
+ * at once when the phase timeout abandoned its run. A publication with no registration
+ * (the one a confirmed screen starts) counts too. Only the count is corrected — nothing is released or deleted, and `/health` keeps reporting
  * the raw number.
  */
 import { createLogger } from '../../../config/logger';
@@ -12,6 +13,7 @@ import type {
   ActiveExecutionEntry,
   ActiveExecutionSnapshot,
 } from '../../agents/resumable-execution/current-active-task-ids';
+import { getPublishingTaskIds } from '../../workflow/publish/publication-activity';
 import { runAcrossAllWorkspaces } from '../../tenancy/workspace-context';
 import { isAbandonedEntry, isPublicationRunning } from './abandoned/abandoned-run';
 import { readLiveCliChildTaskIds } from './abandoned/live-cli-children';
@@ -54,6 +56,8 @@ export interface RestartSnapshotDeps {
   abandonedAt: (taskId: number) => number | null;
   /** Whether review / commit / push / PR work of the task is running. */
   isPublishing: (taskId: number) => boolean;
+  /** Every task with a publication running, registered or not. */
+  publishingTaskIds: () => number[];
   now: () => number;
   warn: (fields: Record<string, unknown>, message: string) => void;
 }
@@ -138,6 +142,7 @@ export function createRestartSnapshotReader(overrides: Partial<RestartSnapshotDe
     listCliChildTaskIds: () => readLiveCliChildTaskIds(),
     abandonedAt: (taskId) => getAbandonedAt(taskId),
     isPublishing: isPublicationRunning,
+    publishingTaskIds: getPublishingTaskIds,
     now: () => Date.now(),
     warn: (fields, message) => createLogger('restart-snapshot').warn(fields, message),
     ...overrides,
@@ -198,7 +203,9 @@ export function createRestartSnapshotReader(overrides: Partial<RestartSnapshotDe
     return excluded;
   };
 
-  return async <T extends { activeExecutions: number; activeExecutionsDegraded: boolean }>(
+  const readRegistered = async <
+    T extends { activeExecutions: number; activeExecutionsDegraded: boolean },
+  >(
     readBase: () => Promise<T>,
   ): Promise<T> => {
     const base = await readBase();
@@ -245,6 +252,18 @@ export function createRestartSnapshotReader(overrides: Partial<RestartSnapshotDe
       // The later diagnosis is the base, so a registration added between the reads still counts.
       return excluded === 0 ? base : { ...base, activeExecutions: entries.length - excluded };
     });
+  };
+
+  return async <T extends { activeExecutions: number; activeExecutionsDegraded: boolean }>(
+    readBase: () => Promise<T>,
+  ): Promise<T> => {
+    const counted = await readRegistered(readBase);
+    // NOTE: Read last, so a publication started during the queries is seen. The larger
+    // number, not the sum: a registered task usually publishes under its registration.
+    const publishing = deps.publishingTaskIds().length;
+    return publishing > counted.activeExecutions
+      ? { ...counted, activeExecutions: publishing }
+      : counted;
   };
 }
 
