@@ -57,9 +57,22 @@ async function changedPaths(run: Runner, workdir: string, base: string): Promise
   return [...all];
 }
 
-/** The object without the named keys, serialized for comparison. */
-const rest = (value: Record<string, unknown>, keys: readonly string[]) =>
-  JSON.stringify(Object.entries(value).filter(([k]) => !keys.includes(k)));
+/** Keys whose order Node and TypeScript resolve by, so reordering them is a change. */
+const ORDERED_KEYS = ['exports', 'imports', 'typesVersions'];
+
+/** Whether two objects agree outside the named keys; key order alone is not a change. */
+function sameRest(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  keys: readonly string[],
+): boolean {
+  const rest = (value: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(value).filter(([k]) => !keys.includes(k)));
+  return (
+    Bun.deepEquals(rest(before), rest(after), true) &&
+    ORDERED_KEYS.every((k) => JSON.stringify(before[k]) === JSON.stringify(after[k]))
+  );
+}
 
 /** Only dependency sections and overrides differ, and no direct dependency was removed. */
 function dependencyEditOnly(
@@ -68,8 +81,8 @@ function dependencyEditOnly(
 ): boolean {
   const allowed = [...DEPENDENCY_SECTIONS, 'overrides', 'pnpm'];
   const pnpm = (m: Record<string, unknown>) => (isRecord(m.pnpm) ? m.pnpm : {});
-  if (rest(before, allowed) !== rest(after, allowed)) return false;
-  if (rest(pnpm(before), ['overrides']) !== rest(pnpm(after), ['overrides'])) return false;
+  if (!sameRest(before, after, allowed)) return false;
+  if (!sameRest(pnpm(before), pnpm(after), ['overrides'])) return false;
   const names = (m: Record<string, unknown>) =>
     DEPENDENCY_SECTIONS.flatMap((s) => Object.keys(isRecord(m[s]) ? m[s] : {}));
   const kept = new Set(names(after));
@@ -108,7 +121,7 @@ async function readStates(
     if (!text) return null;
     const [old, now] = text.map((t) => (Bun.YAML.parse(t) ?? {}) as unknown);
     if (!isRecord(old) || !isRecord(now)) return null;
-    if (rest(old, ['overrides']) !== rest(now, ['overrides'])) return null;
+    if (!sameRest(old, now, ['overrides'])) return null;
     overrides = [old, now].map((y) => (isRecord(y.overrides) ? y.overrides : {}));
   }
   const states: Array<[Target['locks'][number], DirState, DirState]> = [];

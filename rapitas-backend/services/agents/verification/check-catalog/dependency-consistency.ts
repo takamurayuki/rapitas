@@ -133,7 +133,7 @@ function checkAfter(kind: LockKind, side: Side, result: VersionResult): void {
 /** Changed overrides must be checkable, and reflected in the resolved versions. */
 function checkAppliedOverrides(before: Side, after: Side, result: VersionResult): void {
   for (const key of new Set([...Object.keys(before.source), ...Object.keys(after.source)])) {
-    if (JSON.stringify(before.source[key]) === JSON.stringify(after.source[key])) continue;
+    if (Bun.deepEquals(before.source[key], after.source[key], true)) continue;
     const { name, selector, nested } = parseKey(key);
     const sides = [before, after].filter((s) => key in s.source);
     if (nested || sides.some((s) => floorsOf(s.overrides.get(key) ?? '') === null)) {
@@ -261,8 +261,8 @@ export function checkVersions(kind: LockKind, before: DirState, after: DirState)
   const now = readSide(kind, after, sections);
   if (!old || !now) return { problems: [`${kind}: 解析できない`], counted: 0 };
   const result: VersionResult = { problems: [], counted: 0 };
-  const peers = (s: DirState) => JSON.stringify(s.manifest.peerDependencies ?? {});
-  if (pnpm && peers(before) !== peers(after)) {
+  const peers = (s: DirState) => s.manifest.peerDependencies ?? {};
+  if (pnpm && !Bun.deepEquals(peers(before), peers(after), true)) {
     result.problems.push('pnpm の peerDependencies の変更は確かめられない');
   }
   checkAfter(kind, now, result);

@@ -196,6 +196,22 @@ describe('checkVersions', () => {
     expect(run('pnpm-lock.yaml', before, after).problems).toEqual([]);
   });
 
+  test('npm の入れ子の override は順序だけなら変更と扱わない', () => {
+    const before = state('package-lock.json', OLD);
+    before.manifest.overrides = { p: { b: '^2.0.0', c: '^1.0.0' } };
+    const after = state('package-lock.json', NEW);
+    after.manifest.overrides = { p: { c: '^1.0.0', b: '^2.0.0' } };
+    expect(checkVersions('package-lock.json', before, after).problems).toEqual([]);
+  });
+
+  test('pnpm の peerDependencies は順序だけなら変更と扱わない', () => {
+    const before = state('pnpm-lock.yaml', OLD);
+    before.manifest.peerDependencies = { x: '^1.0.0', y: '^1.0.0' };
+    const after = state('pnpm-lock.yaml', NEW);
+    after.manifest.peerDependencies = { y: '^1.0.0', x: '^1.0.0' };
+    expect(checkVersions('pnpm-lock.yaml', before, after).problems).toEqual([]);
+  });
+
   test.each(KINDS)('解析できないロックファイルは通らない (%s)', (kind) => {
     for (const lock of ['{', 'lockfileVersion: 1', '[]', '']) {
       const broken = { ...state(kind, NEW), lock };
@@ -379,6 +395,84 @@ describe('dependencyEvidence', () => {
     const repo = bumped({ '.gitignore': 'bun.lock\n' });
     repo.write('bun.lock', '{ broken');
     const checks = await dependencyEvidence(repo.dir, CHANGED, [], null);
+    expect(checks.find((c) => c.name === 'dependency-versions')?.ok).toBe(true);
+  }, 60000);
+});
+
+describe('dependencyEvidence: キーの順序', () => {
+  type Manifest = Record<string, unknown>;
+  const scripts = { build: 'b', test: 't' };
+  const conditions = { import: './a.mjs', default: './a.js' };
+  const base: Manifest = {
+    name: 'f',
+    private: true,
+    scripts,
+    exports: { '.': conditions },
+    files: ['a', 'b'],
+  };
+
+  /** The verdict after bumping `a` while the rest of package.json becomes `edited`. */
+  const bumpWith = async (edited: Manifest) => {
+    const text = (m: Manifest, v: string) => JSON.stringify({ ...m, dependencies: { a: `^${v}` } });
+    const repo = bumped({ 'package.json': text(base, '1.0.0') });
+    repo.write('package.json', text(edited, '1.2.0'));
+    return names(repo);
+  };
+
+  test.each<[string, Manifest]>([
+    [
+      'トップレベルの name と private',
+      { files: base.files, exports: base.exports, scripts, private: true, name: 'f' },
+    ],
+    ['scripts の中', { ...base, scripts: { test: 't', build: 'b' } }],
+  ])(
+    '%s の順序だけの違いは依存だけと扱う',
+    async (_label, edited) => {
+      expect(await bumpWith(edited)).toEqual(ALL);
+    },
+    60000,
+  );
+
+  test.each<[string, Manifest]>([
+    ['scripts の値', { ...base, scripts: { test: 't', build: 'x' } }],
+    ['配列の順序', { ...base, files: ['b', 'a'] }],
+    [
+      'exports の条件の順序',
+      { ...base, exports: { '.': { default: './a.js', import: './a.mjs' } } },
+    ],
+  ])(
+    '%s が変われば依存だけと扱わない',
+    async (_label, edited) => {
+      expect(await bumpWith(edited)).toEqual([]);
+    },
+    60000,
+  );
+
+  test('pnpm と workspace の他の設定の順序だけの違いは依存だけと扱う', async () => {
+    const manifest = (pnpm: Manifest, a: string) =>
+      JSON.stringify({ name: 'f', dependencies: { a: `^${a}` }, pnpm });
+    const lock = (a: string, b: string) =>
+      state('pnpm-lock.yaml', {
+        deps: { a: `^${a}` },
+        resolved: { a },
+        nested: [['a', 'b', b]],
+        overrides: { b: `^${b}` },
+      }).lock;
+    const repo = makeCatalogRepo(
+      {
+        'package.json': manifest({ x: 1, y: 2, overrides: { b: '^2.0.0' } }, '1.0.0'),
+        'pnpm-lock.yaml': lock('1.0.0', '2.0.0'),
+        'pnpm-workspace.yaml': "packages:\n  - '.'\nallowBuilds:\n  a: true\n  c: true\n",
+      },
+      { withScripts: false },
+    );
+    repos.push(repo);
+    repo.write('package.json', manifest({ overrides: { b: '^2.4.0' }, y: 2, x: 1 }, '1.2.0'));
+    repo.write('pnpm-lock.yaml', lock('1.2.0', '2.4.0'));
+    repo.write('pnpm-workspace.yaml', "allowBuilds:\n  c: true\n  a: true\npackages:\n  - '.'\n");
+    const changed = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'];
+    const checks = await dependencyEvidence(repo.dir, changed, [], null);
+    expect(checks.map((c) => c.name as string)).toEqual(ALL);
     expect(checks.find((c) => c.name === 'dependency-versions')?.ok).toBe(true);
   }, 60000);
 });
