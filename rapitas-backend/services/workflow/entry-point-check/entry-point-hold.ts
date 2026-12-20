@@ -6,9 +6,7 @@
  * test mentions (once per row per task), and word that reason for the next
  * implementer. The matching itself is pure (entry-point-match.ts).
  */
-import { join } from 'node:path';
 import { createLogger } from '../../../config/logger';
-import { isCoverageTestFile } from '../../agents/verification/coverage-test-files';
 import { parseEntryPoints, type EntryPointRow } from '../entry-point-table';
 import {
   ENTRY_POINT_HOLD_CAUSE,
@@ -18,7 +16,8 @@ import {
   type EntryPointSkipReason,
   type HoldOutcome,
 } from './entry-point-deps';
-import { evaluateEntryRows, rowKey } from './entry-point-match';
+import { rowKey } from './entry-point-match';
+import { matchChangedTests } from './entry-point-read';
 
 const log = createLogger('workflow:entry-point-check');
 
@@ -57,17 +56,10 @@ export async function runEntryPointCheck(
       await skip(reason, rows);
       return PROCEED;
     }
-    reason = 'diff_unreadable';
-    const tests = (await deps.changedFiles(taskId, worktreePath)).filter(
-      (file) => file.status !== 'deleted' && isCoverageTestFile(file.filename),
-    );
-    // No test at all is the coverage gate's finding, not this check's.
-    if (tests.length === 0) return PROCEED;
-    reason = 'test_unreadable';
-    const contents = await Promise.all(
-      tests.map((file) => deps.readTestFile(join(worktreePath, file.filename))),
-    );
-    const evaluated = evaluateEntryRows(rows, contents);
+    const evaluated = await matchChangedTests(taskId, rows, worktreePath, deps, (stage) => {
+      reason = stage;
+    });
+    if (!evaluated) return PROCEED;
     if (evaluated.unchecked.length > 0) await skip('no_checkable_name', evaluated.unchecked);
     missing = evaluated.missing;
   } catch (err) {
