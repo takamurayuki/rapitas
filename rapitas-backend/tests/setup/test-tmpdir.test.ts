@@ -167,7 +167,7 @@ describe('pruneStaleEntries', () => {
   });
 
   test('returns false for a missing root', () => {
-    expect(pruneStaleEntries(join(tmpdir(), 'no-such-root-xyz'), Date.now(), DAY)).toBe(false);
+    expect(pruneStaleEntries(join(makeRoot(), 'no-such-root-xyz'), Date.now(), DAY)).toBe(false);
   });
 });
 
@@ -180,7 +180,7 @@ describe('the preload', () => {
       const past = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
       utimesSync(old, past, past);
       const env: Record<string, string | undefined> = { RAPITAS_TEST_TMPDIR: root };
-      expect(setupTestTmpdir(env, process.platform, tmpdir())).toBe(root);
+      expect(setupTestTmpdir(env, process.platform, join(root, 'unused-home'))).toBe(root);
       expect(env.TEMP).toBe(root);
       expect(existsSync(old)).toBe(false);
       expect(readFileSync(join(root, '.last-prune'), 'utf8')).toMatch(/^\d+$/);
