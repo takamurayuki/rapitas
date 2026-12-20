@@ -40,7 +40,11 @@ describe('Working Directory primary note (task 1200)', () => {
       expect(prompt).toContain('primary checkout');
       expect(prompt).toContain('never `cd` to it');
       expect(prompt).toContain('cd <primary>/rapitas-backend');
-      expect(prompt).toContain('relative `cd rapitas-backend`');
+      expect(prompt).toContain('subshell `(cd rapitas-backend && <command>)`');
+      expect(prompt).toContain(
+        'Push-Location rapitas-backend -ErrorAction Stop; try { <command> } finally { Pop-Location }',
+      );
+      expect(prompt).not.toContain('relative `cd rapitas-backend`');
     }
   });
 

@@ -6,6 +6,7 @@
 import { describe, test, expect } from 'bun:test';
 import { PRIMARY_CHECKOUT_GUIDANCE } from './primary-checkout-guidance';
 import { buildRoleTexts } from './workflow-role-prompts';
+import { shellExitCodeSafetyRule } from './workflow-verification-evidence-prompt';
 
 describe('PRIMARY_CHECKOUT_GUIDANCE', () => {
   test.each(['ja', 'en'] as const)('%s names the forbidden form and the alternative', (lang) => {
@@ -126,16 +127,80 @@ describe('PRIMARY_CHECKOUT_GUIDANCE primary-subdirectory chain (task 1227)', () 
   );
 });
 
+const RUN = 'node ../scripts/run-checked.cjs -- "bun test --isolate <test-file>"';
+const BASH_FORM = `(cd rapitas-backend && ${RUN})`;
+const POWERSHELL_FORM = `Push-Location rapitas-backend -ErrorAction Stop; try { ${RUN} } finally { Pop-Location }`;
+
 describe('PRIMARY_CHECKOUT_GUIDANCE positive test-run form (task 1263)', () => {
   test.each(['ja', 'en'] as const)(
     '%s gives the cwd-relative cd + run-checked command without absolute paths',
     (lang) => {
       const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
-      expect(text).toContain(
-        'cd rapitas-backend` then `node ../scripts/run-checked.cjs -- "bun test --isolate <test-file>"',
-      );
+      expect(text).toContain(BASH_FORM);
       expect(text).not.toContain('C:/Projects');
       expect(text).not.toContain('/c/Projects');
+    },
+  );
+});
+
+// Task 2088: a `cd` that persists across calls left task 1919 in a subdirectory with no
+// documented way back, so it built `cd <primary> && ...`.
+describe('PRIMARY_CHECKOUT_GUIDANCE cwd-preserving run forms (task 2088)', () => {
+  test.each(['ja', 'en'] as const)(
+    '%s recommends run forms that leave the cwd unchanged',
+    (lang) => {
+      const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+      expect(text).toContain(BASH_FORM);
+      expect(text).toContain(POWERSHELL_FORM);
+      expect(text).toContain('finally');
+      expect(text).toContain('[RUN-CHECKED] exitCode=');
+      expect(text).not.toMatch(/(?<!\()cd rapitas-backend/);
+    },
+  );
+
+  test.each([
+    ['ja', '末尾まで省略せず指定して戻って'],
+    ['en', 'return by giving that absolute path in full'],
+  ] as const)('%s tells how to return without cutting the worktree path', (lang, phrase) => {
+    const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+    expect(text).toContain('`.worktrees/`');
+    expect(text).toContain(phrase);
+    expect(text).not.toContain('C:/Projects');
+  });
+
+  test('the recommended run forms pass the guard hook', () => {
+    const { classify } = require('../../../scripts/primary-guard-hook.cjs') as {
+      classify: (command: string, ctx: Record<string, string>) => string | null;
+    };
+    const ctx = {
+      primaryRoot: 'C:/Projects/rapitas',
+      cwd: 'C:/Projects/rapitas/.worktrees/task-1',
+      guardRepoRoot: 'c:/projects/rapitas',
+    };
+    // Read the commands out of the shipped text so the hook judges what agents are told to run.
+    for (const lang of ['ja', 'en'] as const) {
+      const forms = [...PRIMARY_CHECKOUT_GUIDANCE[lang].matchAll(/`([^`]*run-checked[^`]*)`/g)].map(
+        (m) => m[1] as string,
+      );
+      expect(forms).toEqual([BASH_FORM, POWERSHELL_FORM]);
+      for (const form of forms) expect(classify(form, ctx)).toBeNull();
+    }
+    expect(
+      classify(
+        'cd C:/Projects/rapitas && npx --no-install prettier --write rapitas-backend/a.ts',
+        ctx,
+      ),
+    ).toBe('primary_mutation');
+  });
+
+  test.each(['ja', 'en'] as const)(
+    '%s delivers the subshell form to implementer and verifier',
+    (lang) => {
+      const rule = shellExitCodeSafetyRule(lang);
+      const t = buildRoleTexts(1, { title: 't', description: null }, lang);
+      expect(rule).toContain(BASH_FORM);
+      expect(t.implementer.constraints).toContain(rule);
+      expect(t.verifier.instruction).toContain(rule);
     },
   );
 });
