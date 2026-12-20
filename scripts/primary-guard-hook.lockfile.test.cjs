@@ -40,6 +40,7 @@ test('package_install denial gives the lockfile edit procedure and its stop cond
     'every dependent range accepts the new version',
     'is not already in that lockfile',
     'change nothing and report it',
+    'if a read fails or its JSON `version` is not the one you asked for, change nothing',
     // adding a dependency stays forbidden
     'Adding a NEW dependency cannot be done',
   ]) {

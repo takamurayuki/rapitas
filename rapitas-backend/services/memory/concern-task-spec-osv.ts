@@ -22,7 +22,7 @@ const FIXED_OR_NEWER = '表の各行が修正版以上';
  * installs that the guard hook denies (task 2033).
  */
 export const LOCKFILE_UPDATE_WITHOUT_INSTALL =
-  'npm 系のロックファイル（bun.lock、package-lock.json、pnpm-lock.yaml）は、install 系コマンド（install / ci / update、--lockfile-only、--package-lock-only を含む）を使わず、ファイルを直接編集して版を上げる。https://registry.npmjs.org/<パッケージ>/<版> を curl で取得し、旧版の該当箇所の版・URL・integrity だけを新版の値に書き換える（版の下限を固定する場合は overrides を設定ファイルとロックファイルの両方に書く）。新旧で依存欄・bin・engines・os・cpu・libc が違う、新しいパッケージが要る、依存元の範囲が新版を受け付けない、新版がロックファイルに既にある、のいずれかなら何も書き換えず質問で止まる。これ以外の形式のロックファイルを install せずに更新できない場合も、質問で止まる。';
+  'npm 系のロックファイル（bun.lock、package-lock.json、pnpm-lock.yaml）は、install 系コマンド（install / ci / update、--lockfile-only、--package-lock-only を含む）を使わず、ファイルを直接編集して版を上げる。https://registry.npmjs.org/<パッケージ>/<版> を curl で取得し、旧版の該当箇所の版・URL・integrity だけを新版の値に書き換える（版の下限を固定する場合は overrides を設定ファイルとロックファイルの両方に書く）。新旧で依存欄・bin・engines・os・cpu・libc が違う、新しいパッケージが要る、依存元の範囲が新版を受け付けない、新版がロックファイルに既にある、レジストリの取得に失敗するか応答の version が要求した版と違う、のいずれかなら何も書き換えず質問で止まる。これ以外の形式のロックファイルを install せずに更新できない場合も、質問で止まる。';
 
 /**
  * Goals, constraints and criteria of a dependency-vulnerability fix.
