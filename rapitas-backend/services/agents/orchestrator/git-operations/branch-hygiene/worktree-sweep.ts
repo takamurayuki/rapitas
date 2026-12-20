@@ -12,7 +12,8 @@
  * - it is in a managed place (above) and is not the main checkout;
  * - it is not locked (Claude Code locks the worktree of a running agent), or the
  *   lock is the `initializing` one an interrupted `git worktree add` left on a
- *   detached HEAD (see stale-init-lock.ts; its index-only deletions are not work);
+ *   detached HEAD (see stale-init-lock.ts), whose files are then compared with the
+ *   commit itself (interrupted-content.ts), because it has no index to compare with;
  * - it has been idle for `idleMs` (HEAD commit, index and directory all older);
  * - `git status` shows nothing — no modified, staged or untracked file;
  * - its HEAD is preserved per work-preserved.ts (on origin/develop or main, or
@@ -42,6 +43,7 @@ import {
   parseWorktrees,
   type WorktreeEntry,
 } from './stale-init-lock';
+import { holdsOnlyCheckedOutFiles } from './interrupted-content';
 import { detachLinksSafely, unlinkRootEntries } from '../worktree/node-modules-root-entries';
 
 const execFileAsync = promisify(execFile);
@@ -214,6 +216,10 @@ export async function sweepIdleWorktrees(
     }
     const status = await git(['status', '--porcelain', '--untracked-files=normal'], entry.path);
     if (status.code !== 0 || hasUncommittedWork(status.stdout, interrupted)) {
+      keep('dirty');
+      continue;
+    }
+    if (interrupted && !(await holdsOnlyCheckedOutFiles(entry.path))) {
       keep('dirty');
       continue;
     }

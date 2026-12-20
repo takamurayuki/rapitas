@@ -79,6 +79,13 @@ export function hasTrackedPublication(taskId: number): boolean {
   return [...publications].some((node) => node.taskId === taskId);
 }
 
+/**
+ * @returns Tasks with any publication running right now / 公開処理中のタスクID
+ */
+export function getPublishingTaskIds(): number[] {
+  return [...new Set([...publications].map((node) => node.taskId))];
+}
+
 // A publication counts as abandoned when it or what it was started from is marked.
 function chainAbandoned(from: ActivityNode | null, taskId: number): boolean {
   for (let node = from; node; node = node.parent) {

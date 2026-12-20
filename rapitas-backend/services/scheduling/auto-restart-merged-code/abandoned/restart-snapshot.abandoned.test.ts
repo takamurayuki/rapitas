@@ -209,6 +209,37 @@ describe('a run cut off by the phase timeout', () => {
 });
 
 describe('a run that was not cut off', () => {
+  // Task 2074: confirming the screen starts the commit/PR pipeline with no run at all,
+  // and a restart 8 minutes later cut it off.
+  test('a publication started with no run counts until it ends', async () => {
+    const { trackPublication } = await import('../../../workflow/publish/publication-activity');
+    const { count } = makeWorld();
+    expect(await count()).toBe(0);
+    let finish!: () => void;
+    const publication = trackPublication(
+      TASK,
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    expect(await count()).toBe(1);
+    finish();
+    await publication;
+    expect(await count()).toBe(0);
+  });
+
+  test('a run publishing its own task is not counted twice', async () => {
+    const { trackPublication } = await import('../../../workflow/publish/publication-activity');
+    const { count } = makeWorld();
+    registerExecution(TASK);
+    let finish!: () => void;
+    const publication = trackPublication(
+      TASK,
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    expect(await count()).toBe(1);
+    finish();
+    await publication;
+  });
+
   test('a normally finished run leaves the count', async () => {
     const { count } = makeWorld();
     await runPhase(async () => {}, 1000);

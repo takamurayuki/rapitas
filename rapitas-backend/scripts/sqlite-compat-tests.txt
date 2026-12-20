@@ -238,3 +238,5 @@ services/workflow/completion-outcome.publication.test.ts
 services/workflow/completion-outcome.recorder.test.ts
 # Task 2074: GET /tasks serves the held-merge flag in every response form (real SQLite).
 routes/tasks/core/task-query-routes.merge-wait.test.ts
+# Task 2034: an osv-scanner red is filed with its advisory table.
+services/self-improvement/ci-green-keeper-osv.test.ts

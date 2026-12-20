@@ -13,6 +13,7 @@
  */
 
 import { fallbackSpecForConcernSource } from './concern-task-spec-fallback';
+import { OSV_ADVISORY_LOCATION, osvAdvisorySpec } from './concern-task-spec-osv';
 
 /** The spec fields a task can be seeded with. */
 export interface ConcernTaskSpec {
@@ -199,7 +200,7 @@ function loopReviewSpec(): ConcernTaskSpec {
  * The spec a concern-derived task should be seeded with, if any.
  *
  * @param source - The concern's origin label. / 懸念の出所ラベル
- * @param location - The concern's location, used by failing-test origins. / 懸念の場所
+ * @param location - The concern's location; selects the advisory spec or lists failing tests. / 懸念の場所
  * @returns The spec; null only for a missing origin or one a person files from. / 仕様、無ければ null
  */
 export function specForConcernSource(
@@ -210,6 +211,7 @@ export function specForConcernSource(
   if (source === 'guard-incident') return guardIncidentSpec();
   if (source === 'self_incident_watch') return selfIncidentSpec();
   if (source === 'loop_review') return loopReviewSpec();
+  if (source === 'ci_watch' && location === OSV_ADVISORY_LOCATION) return osvAdvisorySpec();
   return fallbackSpecForConcernSource(source, location);
 }
 

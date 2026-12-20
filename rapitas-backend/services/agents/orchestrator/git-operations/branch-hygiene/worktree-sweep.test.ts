@@ -467,11 +467,13 @@ describe('sweepIdleWorktrees on an interrupted `worktree add`', () => {
 });
 
 describe('stale-init-lock', () => {
-  test('counts every status line except index-only deletions', () => {
+  test('counts every status line except index-only deletions and unindexed files', () => {
     expect(hasUncommittedWork('', true)).toBe(false);
     expect(hasUncommittedWork('D  a\r\n\r\nD  b\n', true)).toBe(false);
     expect(hasUncommittedWork('D  a\n', false)).toBe(true);
-    for (const line of [' M a', ' D a', 'D x', 'M  a', 'A  a', 'R  a -> b', 'DU a', '?? a']) {
+    expect(hasUncommittedWork('D  a\n?? a\n', true)).toBe(false);
+    expect(hasUncommittedWork('?? a\n', false)).toBe(true);
+    for (const line of [' M a', ' D a', 'D x', 'M  a', 'A  a', 'R  a -> b', 'DU a']) {
       expect(hasUncommittedWork(`D  z\n${line}\n`, true)).toBe(true);
     }
   });
