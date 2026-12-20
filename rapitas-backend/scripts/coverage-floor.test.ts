@@ -7,10 +7,12 @@
  * (test-process cwd record, coverage dir listing) printed when lcov is missing.
  */
 
+import * as fs from 'fs';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import { recordTestCwd } from '../tests/setup/global-state-guard';
 import type { TestSuiteGate } from './ci-gates';
 import {
   TEST_CWD_RECORD_ENV,
@@ -277,10 +279,59 @@ describe('test cwd record helpers', () => {
   });
 
   it('writeTestCwdRecord swallows a missing target dir', () => {
-    const missing = join(tmpdir(), 'rapitas-no-such-dir-for-record', 'nested');
-    expect(() =>
-      writeTestCwdRecord(missing, { pid: 1, cwd: 'x', source: 'exit', recordedAt: 'now' }),
-    ).not.toThrow();
+    const parent = mkdtempSync(join(tmpdir(), 'cf-missing-'));
+    try {
+      const missing = join(parent, 'no-such-dir-for-record', 'nested');
+      expect(() =>
+        writeTestCwdRecord(missing, { pid: 1, cwd: 'x', source: 'exit', recordedAt: 'now' }),
+      ).not.toThrow();
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('writeTestCwdRecord writes the record owner-only (0600)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cf-mode-'));
+    // Windows ignores file modes, so assert the argument rather than the file's permissions.
+    const spy = spyOn(fs, 'writeFileSync');
+    try {
+      writeTestCwdRecord(dir, { pid: 21, cwd: '/a', source: 'exit', recordedAt: 't' });
+      expect(spy.mock.calls.map((call) => call[2])).toEqual([{ mode: 0o600 }]);
+    } finally {
+      spy.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('recordTestCwd (preload entry) writes its record owner-only (0600)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cf-entry-'));
+    const originalEnv = process.env[TEST_CWD_RECORD_ENV];
+    process.env[TEST_CWD_RECORD_ENV] = dir;
+    const spy = spyOn(fs, 'writeFileSync');
+    try {
+      expect(recordTestCwd('exit', null)).toBe(process.cwd());
+      expect(spy.mock.calls.map((call) => [call[0], call[2]])).toEqual([
+        [join(dir, `${process.pid}.json`), { mode: 0o600 }],
+      ]);
+    } finally {
+      spy.mockRestore();
+      if (originalEnv === undefined) delete process.env[TEST_CWD_RECORD_ENV];
+      else process.env[TEST_CWD_RECORD_ENV] = originalEnv;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('writeTestCwdRecord overwrites the record of the same pid', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cf-overwrite-'));
+    try {
+      const first = { pid: 33, cwd: '/a', source: 'afterEach' as const, recordedAt: 't1' };
+      const second = { pid: 33, cwd: '/b', source: 'exit' as const, recordedAt: 't2' };
+      writeTestCwdRecord(dir, first);
+      writeTestCwdRecord(dir, second);
+      expect(readTestCwdRecords(dir)).toEqual([{ file: '33.json', record: second }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('readTestCwdRecords round-trips a written record and ignores non-json files', () => {
