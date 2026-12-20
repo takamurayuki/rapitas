@@ -10,8 +10,8 @@
 
 /** Claim a verify.md makes about its own result. / 検証レポートの主張 */
 import { quoteEvidenceLine } from './verify-repeat-evidence';
-import { checkDocsOnlyClaim, existingTestsNote } from './verify-claim.docs-only';
-import { checkNoChangeClaim } from './verify-claim.no-change';
+import { existingTestsNote } from './verify-claim.docs-only';
+import { checkTestlessClaim } from './verify-claim.dependency-only';
 import * as claimCriteria from './verify-claim-criteria';
 
 export interface VerifyClaim extends claimCriteria.CriteriaClaimFields {
@@ -259,9 +259,9 @@ export function reconcileSuccessClaim(claim: VerifyClaim, job: MeasuredJob): Ver
       `report claims success but job ${claim.runId} measured ok=${String(job.ok)} unverifiable=${job.unverifiable === true}${existingTestsNote(job)}`,
     );
   }
-  // A documentation-only change, or no change at all, has no test to run (the job proves which).
+  // A docs-only, dependency-only or empty change has no test to run (the job proves which).
   const testless = test?.errorCount ? { ...job, checks: [] } : job; // a failure closes both
-  const exempt = checkDocsOnlyClaim(claim, testless) ?? checkNoChangeClaim(claim, testless);
+  const exempt = checkTestlessClaim(claim, testless);
   if (exempt?.kind === 'accepted') return exempt;
   if (exempt) return reject(exempt.code, exempt.message);
   // Success needs evidence that tests really ran and were counted — a job that is ok
