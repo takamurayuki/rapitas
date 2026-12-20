@@ -417,6 +417,8 @@ services/workflow/auto-merge/__tests__/pr-snapshot.test.ts
 services/workflow/auto-merge/__tests__/settle-closed-pr.test.ts
 services/workflow/auto-merge/__tests__/watcher-memo.test.ts
 services/workflow/auto-merge/__tests__/watcher-tick.test.ts
+services/workflow/auto-merge/__tests__/project-checks.test.ts
+services/workflow/auto-merge/__tests__/project-required-checks.test.ts
 services/workflow/auto-run/parallel/__tests__/park-release.wake.test.ts
 services/workflow/auto-run/parallel/__tests__/theme-active-set.wake.test.ts
 services/workflow/auto-run/theme-auto-run-scheduler.advance-counts.test.ts
