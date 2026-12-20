@@ -26,7 +26,7 @@
         },
         "security_alert_tasks": {
           "label": "セキュリティ警告からのタスク起票",
-          "desc": "期限（critical/high 7日、medium 30日、low 60日）を過ぎたコード検査と Dependabot の警告を GitHub から読み、規則・パッケージごとに直すタスクを自動起票します（未完了は最大3件、自動実行が有効なテーマにだけ起票します）。"
+          "desc": "開いているコード検査と Dependabot の警告を GitHub から読み、規則・パッケージごとに直すタスクを自動起票します（develop で直っている Dependabot の警告は除きます。未完了は最大3件、自動実行が有効なテーマにだけ起票します）。"
         },
         "dependency_pr_fix_tasks": {
           "label": "失敗した依存 PR を直すタスクの起票",
