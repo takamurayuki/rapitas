@@ -59,6 +59,10 @@ describe('pickAdvisoryFailures', () => {
     expect(out).toEqual([]);
   });
 
+  it('無視の一覧はzizmorとactionlintだけ', () => {
+    expect(EXCLUDED_JOBS.map((e) => e.match)).toEqual(['zizmor', 'actionlint']);
+  });
+
   it('keeps every exclusion reasoned', () => {
     expect(EXCLUDED_JOBS.length).toBeGreaterThan(0);
     for (const e of EXCLUDED_JOBS) expect(e.reason.length).toBeGreaterThan(10);
