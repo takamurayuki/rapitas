@@ -434,6 +434,7 @@ services/workflow/entry-point-check/entry-point-hold.test.ts
 services/workflow/entry-point-check/entry-point-check.wiring.test.ts
 services/workflow/entry-point-check/entry-point-check.api-wiring.test.ts
 services/workflow/entry-point-check/entry-point-past-tasks.test.ts
+routes/workflow/handlers/self-check/self-check-handler.entry-point.test.ts
 utils/common/branch-name-generator.test.ts
 utils/common/cli-path-resolver.test.ts
 utils/common/error-messages.test.ts

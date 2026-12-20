@@ -23,14 +23,16 @@ export type HandoffBlockerKind =
   | 'no_self_check_record'
   | 'stale_self_check_record'
   | 'missing_coverage'
-  | 'unprocessed_findings';
+  | 'unprocessed_findings'
+  | 'missing_entry_point_test';
 
 /** Note kinds — recorded and handed to the verifier, never blocking. */
 export type HandoffNoteKind =
   | 'self_review_unavailable'
   | 'environment_unverifiable'
   | 'fingerprint_unavailable'
-  | 'minor_findings';
+  | 'minor_findings'
+  | 'entry_point_returned';
 
 /** One reason the handoff is held. */
 export interface HandoffBlocker {
