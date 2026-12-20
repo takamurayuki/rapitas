@@ -3,8 +3,8 @@
  *
  * What a mid-run question to ラピ (task 1605) is judged against, read from the
  * DB: the task's status and exclusions, its theme's auto-run, whether it is
- * being stopped, its running execution, and the delegated kinds that are
- * active. Also the response the implementer receives for a stored ask. Split
+ * being stopped, its running execution and that execution's role, and the
+ * delegated kinds that are active. Also the response the implementer receives for a stored ask. Split
  * out of ask-rapi-service.ts (300-line limit); NOT responsible for writing.
  */
 import { createLogger } from '../../../config/logger';
@@ -37,7 +37,13 @@ export interface AskRapiDb extends AskRapiStoreDb {
     } | null>;
   };
   themeAutoRun: { findFirst(args: unknown): Promise<{ enabled: boolean; status: string } | null> };
-  agentExecution: { findFirst(args: unknown): Promise<{ id: number; status: string } | null> };
+  agentExecution: {
+    findFirst(args: unknown): Promise<{
+      id: number;
+      status: string;
+      session?: { mode: string | null } | null;
+    } | null>;
+  };
   workflowTransition: { findFirst(args: unknown): Promise<{ id: number } | null> };
 }
 
@@ -50,7 +56,10 @@ export interface AskStateDeps {
 }
 
 /** The task's state, in the shape the eligibility check takes. */
-export type TaskState = Pick<AskEligibilityInput, 'activeKinds' | 'task' | 'runningExecutionId'> & {
+export type TaskState = Pick<
+  AskEligibilityInput,
+  'activeKinds' | 'task' | 'runningExecutionId' | 'runningExecutionRole'
+> & {
   themeId: number | null;
 };
 
@@ -125,9 +134,10 @@ export async function readTaskState(
     ? await db.agentExecution.findFirst({
         where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { id: true, status: true },
+        select: { id: true, status: true, session: { select: { mode: true } } },
       })
     : null;
+  const running = latestRun?.status === 'running' ? latestRun : null;
   return {
     themeId: task.themeId,
     activeKinds,
@@ -137,7 +147,8 @@ export async function readTaskState(
       themePaused,
       stopping,
     },
-    runningExecutionId: latestRun?.status === 'running' ? latestRun.id : null,
+    runningExecutionId: running?.id ?? null,
+    runningExecutionRole: running?.session?.mode ?? null,
   };
 }
 
