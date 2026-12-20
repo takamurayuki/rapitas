@@ -19,6 +19,13 @@ const log = createLogger('memory:concern-no-change');
 const TASK_TAG = 'no-change-task:';
 /** Tag on the origin row only: keeps the task attributable once sourceId changes. */
 const ORIGIN_TAG = 'no-change-origin:';
+/**
+ * Rows filed by the CI watch. Their text is a template, so reds of different
+ * workflows look alike, and each one was filed from a run that is failing now:
+ * an earlier "no change needed" says nothing about it. Repeats are already
+ * stopped by the theme + workflow + job key at filing.
+ */
+const CI_RED_TAG = 'source:ci_watch';
 /** Rows per read; every page is read, so nothing is left outside the check. */
 const PAGE_SIZE = 600;
 
@@ -90,7 +97,7 @@ async function readAll(
   return rows;
 }
 
-/** Open concerns of a theme that a person has not reopened after an automatic close. */
+/** Open concerns of a theme that similarity may close: not reopened by a person, not a CI red. */
 async function openCandidates(db: Db, themeId: number) {
   const rows = await readAll(db, {
     sourceType: 'concern',
@@ -99,7 +106,7 @@ async function openCandidates(db: Db, themeId: number) {
     themeId,
   });
   // A reopened row keeps its tag: the person's decision outranks this check.
-  return rows.filter((row) => !taskTagOf(row));
+  return rows.filter((row) => !taskTagOf(row) && !tagsOf(row).includes(CI_RED_TAG));
 }
 
 /**

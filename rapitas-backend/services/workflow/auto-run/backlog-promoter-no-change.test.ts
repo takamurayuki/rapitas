@@ -103,6 +103,21 @@ describe('promotion against concerns closed as no change needed', () => {
     }
   });
 
+  // 2026-12-20: "Build Tauri App" needed no change, and the template text alone
+  // closed the live "security" red one minute after it was filed.
+  test('a CI red is promoted even when another workflow needed no change', async () => {
+    for (const promote of [promoteBacklogForTheme, attemptCriticalConcernBypass]) {
+      const themeId = await themeWithLimit();
+      await closed(themeId, '[CI赤] rapitas/develop: Build Tauri App が失敗しています');
+      const red = await seed(themeId, '[CI赤] rapitas/develop: security が失敗しています', {
+        severity: 'high',
+        tags: ['source:ci_watch'],
+      });
+      await promote(themeId);
+      expect((await rowOf(red)).sourceId).toStartWith('task_');
+    }
+  });
+
   test('short title is never a duplicate', async () => {
     const themeId = await themeWithLimit();
     await closed(themeId, '通知不具合');
