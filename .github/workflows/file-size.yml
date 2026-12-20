@@ -8,7 +8,10 @@ on:
       - develop
     paths:
       - 'rapitas-backend/**/*.ts'
-      - 'rapitas-frontend/src/**/*.{ts,tsx}'
+      # One line per extension: path filters have no {a,b} alternation, so '*.{ts,tsx}' matched
+      # nothing and frontend-only PRs ran this only when the auto-merge watcher dispatched it.
+      - 'rapitas-frontend/src/**/*.ts'
+      - 'rapitas-frontend/src/**/*.tsx'
       - 'rapitas-desktop/src-tauri/src/**/*.rs'
       - 'scripts/check-large-files.cjs'
       - '.github/workflows/file-size.yml'
@@ -22,7 +25,8 @@ on:
       - develop
     paths:
       - 'rapitas-backend/**/*.ts'
-      - 'rapitas-frontend/src/**/*.{ts,tsx}'
+      - 'rapitas-frontend/src/**/*.ts'
+      - 'rapitas-frontend/src/**/*.tsx'
       - 'rapitas-desktop/src-tauri/src/**/*.rs'
       - 'scripts/check-large-files.cjs'
       - '.github/workflows/file-size.yml'
