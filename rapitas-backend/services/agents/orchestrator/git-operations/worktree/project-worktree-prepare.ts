@@ -70,7 +70,11 @@ export async function excludeHarnessPaths(
 
 /** What {@link copyRootLockfile} did. */
 export type LockfileCopyResult =
-  'copied' | 'present' | 'no-root-lockfile' | 'not-a-worktree' | 'failed';
+  | 'copied'
+  | 'present'
+  | 'no-root-lockfile'
+  | 'not-a-worktree'
+  | 'failed';
 
 /**
  * Copy the project root's lockfile into a worktree that has none. The install
