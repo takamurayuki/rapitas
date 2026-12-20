@@ -230,6 +230,10 @@ export function installAcceptanceHarness(state: AcceptanceState): {
     ],
     resolveBaseRef: async () => 'origin/develop',
   }));
+  // NOTE: The seeded worktree does not exist, so the real read is 'unreadable' and holds the PR (#2056).
+  mock.module('../screen-mock/screen-diff-check', () => ({
+    checkScreenDiff: async () => ({ kind: 'none' }),
+  }));
   mock.module('../worktree-rebuild-recovery', () => ({
     WORKTREE_REBUILD_CAUSE: 'worktree_rebuilt',
     attemptWorktreeRebuildRecovery: async () => ({ recovered: false, reason: 'not_applicable' }),
