@@ -26,6 +26,7 @@ export interface CiJob {
  */
 export const ADVISORY_JOBS: Record<string, string[]> = {
   'Test and Lint': ['Full Suite (Advisory)'],
+  security: ['security / dependency-scan / osv-scanner'],
 };
 
 /** A job-name substring that is never filed, with the reason it is ignored. */
@@ -42,10 +43,6 @@ export interface ExcludedJob {
 export const EXCLUDED_JOBS: ExcludedJob[] = [
   {
     match: 'zizmor',
-    reason: 'Known always-red advisory scanner (quality-gates.json); ignored by operations.',
-  },
-  {
-    match: 'osv-scanner',
     reason: 'Known always-red advisory scanner (quality-gates.json); ignored by operations.',
   },
   {
@@ -99,12 +96,48 @@ export function jobDedupKey(themeId: number, workflow: string, jobName: string):
   return `ci-red:${themeId}:${workflow}:${jobName}`;
 }
 
-function redact(text: string): string {
+/**
+ * Hide credential-shaped strings that carry a known prefix.
+ *
+ * @param text - Log-derived text / ログ由来の文字列
+ * @returns Text with tokens replaced / トークンを伏せた文字列
+ */
+export function redactTokens(text: string): string {
   return text
     .replace(/github_pat_\w+/g, '[redacted]')
     .replace(/\bgh[pousr]_\w+/g, '[redacted]')
-    .replace(/Bearer\s+\S+/gi, '[redacted]')
-    .replace(/[A-Za-z0-9_-]{40,}/g, '[redacted]');
+    .replace(/Bearer\s+\S+/gi, '[redacted]');
+}
+
+/** Test names are free text, so any long opaque run is hidden as well. */
+function redact(text: string): string {
+  return redactTokens(text).replace(/[A-Za-z0-9_-]{40,}/g, '[redacted]');
+}
+
+/**
+ * Message part of each `gh run view --log-failed` line, without ANSI codes, BOM,
+ * job/step columns and timestamp.
+ *
+ * @param log - Raw log text / ログ全文
+ * @param jobName - Keep only this job's lines when set / 指定時はそのジョブの行のみ
+ * @returns Message lines / 本文の行
+ */
+export function jobLogLines(log: string, jobName?: string): string[] {
+  const ansi = /\u001b\[[0-9;]*[A-Za-z]/g;
+  const lines: string[] = [];
+  for (const raw of log.replace(ansi, '').split(/\r?\n/)) {
+    let line = raw.replace(/^\uFEFF/, '');
+    const parts = line.split('\t');
+    if (parts.length >= 3) {
+      if (jobName && parts[0] !== jobName) continue;
+      line = parts
+        .slice(2)
+        .join('\t')
+        .replace(/^\uFEFF/, '');
+    }
+    lines.push(line.replace(/^\S+Z\s+/, ''));
+  }
+  return lines;
 }
 
 /**
@@ -122,15 +155,7 @@ export function extractFailedTestNames(log: string, max = 10, jobName?: string):
   if (!(limit > 0)) return [];
   const names: string[] = [];
   const seen = new Set<string>();
-  const ansi = /\u001b\[[0-9;]*[A-Za-z]/g;
-  for (const raw of log.replace(ansi, '').split(/\r?\n/)) {
-    let line = raw.replace(/^﻿/, '');
-    const parts = line.split('\t');
-    if (parts.length >= 3) {
-      if (jobName && parts[0] !== jobName) continue;
-      line = parts.slice(2).join('\t');
-    }
-    line = line.replace(/^\S+Z\s+/, '');
+  for (const line of jobLogLines(log, jobName)) {
     const m = line.match(/^\(fail\)\s+(.+?)(?:\s+\[[\d.]+m?s\])?\s*$/);
     if (!m) continue;
     const name = redact(m[1]).slice(0, MAX_TEST_NAME_LEN);
