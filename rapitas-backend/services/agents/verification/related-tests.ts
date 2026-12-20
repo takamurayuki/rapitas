@@ -12,7 +12,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { basename, extname, join, relative } from 'path';
 import { buildRunnerCommand, buildScriptTestCommands } from './file-scoped-runner';
-import { buildNodeTestCommand, isNodeTestFile } from './node-test-runner';
+import {
+  buildJoinedNodeTestCommand,
+  buildNodeTestCommandPerFile,
+  isNodeTestFile,
+} from './node-test-runner';
 import { isShellSafePath } from './shell-safe-path';
 import { findMappedTests } from './related-tests-map';
 
@@ -150,7 +154,7 @@ export function buildFileScopedCommand(
   const nodeFiles = files.filter((f) => isNodeTestFile(projectRoot, f));
   if (nodeFiles.length === 0) return buildRunnerCommand(projectRoot, files, cores);
   const others = files.filter((f) => !nodeFiles.includes(f));
-  const node = buildNodeTestCommand(nodeFiles, cores);
+  const node = buildJoinedNodeTestCommand(projectRoot, nodeFiles, cores);
   return others.length === 0
     ? node
     : `${node} && ${buildRunnerCommand(projectRoot, others, cores)}`;
@@ -225,7 +229,7 @@ export function buildScopedTestCommands(
   if (!scope) return null;
   const { nodeFiles, others, hasNodeTests } = scope;
   const commands = [
-    ...nodeFiles.map((f) => buildNodeTestCommand([f])),
+    ...buildNodeTestCommandPerFile(projectRoot, nodeFiles),
     ...buildScriptTestCommands(
       projectRoot,
       others,
