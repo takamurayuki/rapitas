@@ -45,7 +45,7 @@ export interface SecurityAlert {
   fixVersion: string | null;
 }
 
-/** All overdue alerts that share one dedupe key. */
+/** All open alerts that share one dedupe key. */
 export interface AlertGroup {
   key: string;
   source: AlertSource;
@@ -72,6 +72,7 @@ export type SkipReason =
   | 'already_reissued'
   | 'open_cap_reached'
   | 'no_enabled_theme'
+  | 'fixed_on_develop'
   | 'create_failed';
 
 export type ParseResult = { ok: true; alerts: SecurityAlert[] } | { ok: false; reason: string };
@@ -91,7 +92,7 @@ export function isOverdue(alert: SecurityAlert, now: Date): boolean {
 /**
  * Groups alerts by dedupe key — one task per rule / per package and manifest.
  *
- * @param alerts - Overdue alerts / 期限超過のアラート
+ * @param alerts - Open alerts / 開いているアラート
  * @returns Groups in first-seen order / グループ
  */
 export function groupAlerts(alerts: SecurityAlert[]): AlertGroup[] {
@@ -165,7 +166,7 @@ export interface PlannedFiling {
  * Decides which groups to file now: drops duplicates, applies the single
  * 14-day reissue, then fills the open-task cap heaviest-first, oldest-first.
  *
- * @param input - Overdue groups, existing tasks and the clock / 入力
+ * @param input - Open groups, existing tasks and the clock / 入力
  * @returns What to file and why the rest was skipped / 起票対象と見送り理由
  */
 export function decideFilings(input: {

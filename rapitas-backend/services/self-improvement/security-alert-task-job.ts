@@ -2,7 +2,8 @@
  * security-alert-task-job
  *
  * Periodic `security_alert_tasks` backlog job: reads open code-scanning and
- * Dependabot alerts through gh and files a fix task for each overdue group.
+ * Dependabot alerts through gh and files a fix task for each open group that
+ * is not yet fixed on origin/develop.
  * Not responsible for the filing rules (security-alert-tasks.ts) or the task
  * body (security-alert-task-payload.ts).
  */
@@ -20,10 +21,14 @@ import {
 } from './repo-theme-selection';
 import { buildSecurityTaskPayload } from './security-alert-task-payload';
 import {
+  excludeFixedOnDevelop,
+  readDevelopFileFromGit,
+  type ReadDevelopFile,
+} from './security-alert-develop-fix';
+import {
   MARKER_PREFIX,
   decideFilings,
   groupAlerts,
-  isOverdue,
   isTerminalStatus,
   parseAlerts,
   parseGhPaginated,
@@ -60,6 +65,7 @@ export interface SecurityAlertJobDeps {
   fetchAlerts(repo: string, source: AlertSource): Promise<unknown>;
   listSecurityTasks(): Promise<StoredSecurityTask[]>;
   createTask(input: CreateTaskInput): Promise<unknown>;
+  readDevelopFile: ReadDevelopFile;
 }
 
 /** Outcome of one run; `failure` is set only when nothing could be decided. */
@@ -119,9 +125,9 @@ function toExisting(rows: StoredSecurityTask[]): ExistingSecurityTask[] {
 }
 
 /**
- * Files fix tasks for overdue security alerts.
+ * Files fix tasks for open security alerts, without waiting for their age limit.
  *
- * @param deps - gh, DB and clock (tests inject fakes) / 外部依存（テストで差し替え）
+ * @param deps - gh, git, DB and clock (tests inject fakes) / 外部依存（テストで差し替え）
  * @returns Filed count, skip reasons and the failure reason if any / 結果
  */
 export async function runSecurityAlertTaskJob(
@@ -138,8 +144,15 @@ export async function runSecurityAlertTaskJob(
 
   const loaded = await loadAlerts(deps, repo);
   if ('failure' in loaded) return fail(loaded.failure);
-  const groups = groupAlerts(loaded.alerts.filter((a) => isOverdue(a, now)));
-  if (groups.length === 0) return { filed: 0, skipped: [], failure: null };
+  const { pending, fixed } = await excludeFixedOnDevelop(loaded.alerts, deps.readDevelopFile);
+  const groups = groupAlerts(pending);
+  const fixedSkips = groupAlerts(fixed)
+    .filter((g) => !groups.some((open) => open.key === g.key))
+    .map((g) => {
+      log.info({ key: g.key, alertNumbers: g.alertNumbers }, 'Already fixed on origin/develop');
+      return { key: g.key, reason: 'fixed_on_develop' as const };
+    });
+  if (groups.length === 0) return { filed: 0, skipped: fixedSkips, failure: null };
 
   let existing: ExistingSecurityTask[];
   let selection: Awaited<ReturnType<typeof chooseTargetTheme>>;
@@ -159,11 +172,12 @@ export async function runSecurityAlertTaskJob(
     return fail(`theme repository could not be resolved: ${describeThemeFailures(themeFailures)}`);
   }
   if (themeId === null) {
-    log.info(
-      { repo, overdue: groups.length },
-      'No auto-run enabled theme for the repo; not filing',
-    );
-    return { filed: 0, skipped: [{ key: '*', reason: 'no_enabled_theme' }], failure: null };
+    log.info({ repo, open: groups.length }, 'No auto-run enabled theme for the repo; not filing');
+    return {
+      filed: 0,
+      skipped: [...fixedSkips, { key: '*', reason: 'no_enabled_theme' }],
+      failure: null,
+    };
   }
 
   const { toFile, skipped } = decideFilings({ groups, existing, now });
@@ -178,7 +192,7 @@ export async function runSecurityAlertTaskJob(
       skipped.push({ key: group.key, reason: 'create_failed' });
     }
   }
-  return { filed, skipped, failure: null, themeFailures };
+  return { filed, skipped: [...fixedSkips, ...skipped], failure: null, themeFailures };
 }
 
 /**
@@ -244,5 +258,6 @@ function defaultDeps(): SecurityAlertJobDeps {
         select: { description: true, status: true, completedAt: true, updatedAt: true },
       }),
     createTask: (input) => createTask(prisma, input),
+    readDevelopFile: readDevelopFileFromGit,
   };
 }

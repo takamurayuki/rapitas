@@ -26,7 +26,7 @@
         },
         "security_alert_tasks": {
           "label": "Security alert tasks",
-          "desc": "Reads code-scanning and Dependabot alerts past their age limit (critical/high 7d, medium 30d, low 60d) from GitHub and files one fix task per rule or package (at most 3 open at a time, only into a theme with auto-run enabled)."
+          "desc": "Reads open code-scanning and Dependabot alerts from GitHub and files one fix task per rule or package (Dependabot alerts already fixed on develop are skipped; at most 3 open at a time, only into a theme with auto-run enabled)."
         },
         "dependency_pr_fix_tasks": {
           "label": "Fix tasks for failed dependency PRs",

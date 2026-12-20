@@ -1,7 +1,7 @@
 /**
  * security-alert-task-payload
  *
- * Shapes one overdue-alert group into the task fields the workflow reads
+ * Shapes one open-alert group into the task fields the workflow reads
  * (title, marker line, goals, constraints, acceptance criteria).
  * Not responsible for deciding whether to file or for creating the task.
  */
@@ -28,7 +28,7 @@ export type SecurityTaskPayload = CreateTaskInput & {
  * follows this text. `Refs`, not `Closes`: #1948 closes itself once the list
  * is empty.
  *
- * @param group - Overdue alerts sharing one key / 同じ鍵の期限超過アラート
+ * @param group - Open alerts sharing one key / 同じ鍵の開いているアラート
  * @param generation - 1, or 2 for the single reissue / 世代
  * @param themeId - Theme that receives the task / 起票先テーマ
  * @returns Fields for createTask / createTask 用のフィールド
@@ -47,7 +47,7 @@ export function buildSecurityTaskPayload(
   const description = [
     formatMarker(group.key, generation),
     '',
-    `期限（critical/high 7日、medium 30日、low 60日）を過ぎたセキュリティの警告を直す。深刻度: ${group.severity}。`,
+    `開いているセキュリティの警告を直す。深刻度: ${group.severity}。`,
     isDep
       ? `直る版: ${group.fixVersions.length > 0 ? group.fixVersions.join(', ') : '不明（GitHub の警告で確認する）'}`
       : '',
