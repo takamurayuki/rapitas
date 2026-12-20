@@ -1,9 +1,9 @@
 /**
  * lockfile-security-floors
  *
- * Fails when one of the three npm lockfiles resolves semver, glob or terser below
- * the release that fixes its advisory (task 2033). It does not scan for new
- * advisories; osv-scanner does that.
+ * Fails when one of the three npm lockfiles resolves semver, glob, terser or
+ * minimatch below the release that fixes its advisory (tasks 2033 and 2030). It
+ * does not scan for new advisories; osv-scanner does that.
  */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -22,11 +22,13 @@ const FRONTEND_FLOORS: Floors = {
   semver: { '6': '6.3.2', '7': '7.8.6' },
   glob: { '14': '14.0.6' },
   terser: { '5': '5.51.3' },
+  // 3.x is outside both advisory ranges (they start at 7.0.0), so it has no floor.
+  minimatch: { '7': '11.0.8', '8': '11.0.8', '9': '11.0.8', '10': '11.0.8', '11': '11.0.8' },
 };
 const SEMVER_FLOORS: Floors = { semver: { '7': '7.8.6' } };
 
 // terser is absent here: it is only an optional peer of vite, so zero entries is legitimate.
-const FRONTEND_REQUIRED = ['semver', 'glob'];
+const FRONTEND_REQUIRED = ['semver', 'glob', 'minimatch'];
 
 const ROOT = join(import.meta.dir, '..', '..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
@@ -38,11 +40,32 @@ const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
  * @returns Resolved entries / 解決済みの項目
  */
 function fromPnpmLock(text: string): Resolved[] {
-  const key = /^ {2}['"]?(semver|glob|terser)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?['"]?:/;
+  const key =
+    /^ {2}['"]?(semver|glob|terser|minimatch)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?['"]?:/;
   return text.split(/\r?\n/).flatMap((line) => {
     const match = key.exec(line);
     return match ? [{ name: match[1], version: match[2] }] : [];
   });
+}
+
+/**
+ * Lists minimatch dependency references of a pnpm lockfile that point at no entry.
+ * A hand-edited lockfile can keep such a reference after its entry is deleted.
+ *
+ * @param text - Lockfile content / ロックファイルの内容
+ * @returns One message per violation / 違反ごとの説明
+ */
+function danglingMinimatchRefs(text: string): string[] {
+  const ref = /^ {6}minimatch: (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?$/;
+  const refs = text.split(/\r?\n/).flatMap((line) => ref.exec(line)?.[1] ?? []);
+  // Finding no reference at all means the pattern stopped matching, not that all is well.
+  if (refs.length === 0) return ['minimatch: no reference found'];
+  const entries = new Set(
+    fromPnpmLock(text)
+      .filter((e) => e.name === 'minimatch')
+      .map((e) => e.version),
+  );
+  return refs.filter((v) => !entries.has(v)).map((v) => `minimatch: ${v} has no entry`);
 }
 
 /**
@@ -126,6 +149,7 @@ describe('lockfile security floors', () => {
       ['7.8.6', '7.8.5'],
       ['14.0.6', '14.0.5'],
       ['5.51.3', '5.51.2'],
+      ['11.0.8', '11.0.7'],
     ]) {
       expect(isBelow(floor, floor)).toBe(false);
       expect(isBelow(lower, floor)).toBe(true);
@@ -138,6 +162,7 @@ describe('lockfile security floors', () => {
     const lock = [
       '  semver@7.8.6:',
       '  glob@14.0.6:',
+      '  minimatch@11.0.8:',
       '      terser: ^5.16.0',
       '  terser@>=5.0.0 <5.51.3: ^5.51.3',
     ].join('\n');
@@ -145,7 +170,11 @@ describe('lockfile security floors', () => {
   });
 
   it('抽出が0件のロックは不合格', () => {
-    expect(judgePnpm('')).toEqual(['semver: no entry found', 'glob: no entry found']);
+    expect(judgePnpm('')).toEqual([
+      'semver: no entry found',
+      'glob: no entry found',
+      'minimatch: no entry found',
+    ]);
     expect(violations(fromBunLock(''), SEMVER_FLOORS, ['semver'])).toHaveLength(1);
     expect(violations(fromPackageLock('{}'), SEMVER_FLOORS, ['semver'])).toHaveLength(1);
     expect(() => fromPackageLock('')).toThrow();
@@ -158,11 +187,13 @@ describe('lockfile security floors', () => {
       "  'semver@7.7.4':",
       '  "glob@14.0.4":',
       '  terser@5.46.2(acorn@8.16.0(x@1.0.0)):',
+      "  'minimatch@10.2.5':",
     ].join('\r\n');
     expect(judgePnpm(lock)).toEqual([
       'semver@7.7.4 < 7.8.6',
       'glob@14.0.4 < 14.0.6',
       'terser@5.46.2 < 5.51.3',
+      'minimatch@10.2.5 < 11.0.8',
     ]);
     expect(fromBunLock('["@types/semver@7.5.0", ""]\r\n')).toEqual([]);
     expect(
@@ -175,5 +206,27 @@ describe('lockfile security floors', () => {
         }),
       ),
     ).toEqual([{ name: 'semver', version: '7.7.4' }]);
+  });
+
+  it('minimatch は 11.0.8 未満の 7〜11 系を不合格にし 3 系は判定しない', () => {
+    const lock = ['3.1.5', '7.0.0', '8.0.4', '9.0.9', '10.2.5', '11.0.7', '11.0.8']
+      .map((v) => `  minimatch@${v}:`)
+      .join('\n');
+    expect(violations(fromPnpmLock(lock), FRONTEND_FLOORS, [])).toEqual([
+      'minimatch@7.0.0 < 11.0.8',
+      'minimatch@8.0.4 < 11.0.8',
+      'minimatch@9.0.9 < 11.0.8',
+      'minimatch@10.2.5 < 11.0.8',
+      'minimatch@11.0.7 < 11.0.8',
+    ]);
+  });
+
+  it('minimatch の参照がすべて解決済みの項目を指す', () => {
+    expect(danglingMinimatchRefs(read('rapitas-frontend/pnpm-lock.yaml'))).toEqual([]);
+    const lock = ['  minimatch@11.0.10:', '      minimatch: 11.0.10', '      minimatch: 10.2.5'];
+    expect(danglingMinimatchRefs(lock.join('\r\n'))).toEqual(['minimatch: 10.2.5 has no entry']);
+    expect(danglingMinimatchRefs(lock.slice(0, 1).join('\n'))).toEqual([
+      'minimatch: no reference found',
+    ]);
   });
 });
