@@ -2,7 +2,8 @@
  * check-catalog/dependency-lockfiles
  *
  * Reads bun.lock, pnpm-lock.yaml (v9) and package-lock.json (v2/v3) of a
- * single-package project into one shape. Not responsible for judging versions.
+ * single-package project into one shape, and version range strings into their
+ * floors. Not responsible for judging whether a change is acceptable.
  *
  * NOTE: Any unexpected shape returns null for the whole file: an entry skipped
  * unnoticed would let an old version count as verified.
@@ -34,6 +35,78 @@ export const DEPENDENCY_SECTIONS = [
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
+const COMPARATOR_RE =
+  /^(>=|<=|>|<|=|\^|~)?v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+export const isVersion = (value: string) => VERSION_RE.test(value);
+export const lowest = (versions: string[]) => [...versions].sort(Bun.semver.order)[0]!;
+export const highest = (versions: string[]) =>
+  [...versions].sort(Bun.semver.order)[versions.length - 1]!;
+
+/** 0.x releases break on the minor, so they form their own line. */
+export const majorOf = (version: string) => {
+  const [major, minor] = version.split('.');
+  return major === '0' ? `0.${minor}` : major!;
+};
+
+/** The smallest floor of each major line. */
+export function lineFloors(floors: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const floor of floors) {
+    const line = majorOf(floor);
+    out.set(line, out.has(line) ? lowest([out.get(line)!, floor]) : floor);
+  }
+  return out;
+}
+
+/** The smallest version one comparator admits, or null when it admits none. */
+function comparatorFloor(match: RegExpExecArray): string | null {
+  const [, operator, ...rest] = match;
+  const given = rest.slice(0, 3);
+  const end = given.findIndex((part) => !part || !/^\d+$/.test(part));
+  const count = end < 0 ? 3 : end;
+  const parts = [0, 1, 2].map((i) => (i < count ? Number(given[i]) : 0));
+  const prerelease = match[5] ?? '';
+  if (operator !== '>') return `${parts.join('.')}${prerelease}`;
+  // `>` excludes everything the written parts cover: `>1` starts at 2.0.0.
+  if (count === 0) return null;
+  if (count === 3 && prerelease) return `${parts.join('.')}${prerelease}.0`;
+  parts[count - 1]! += 1;
+  return `${parts.join('.')}${count === 3 ? '-0' : ''}`;
+}
+
+/**
+ * The floor of every `||` alternative of a range.
+ *
+ * @param range - Version specifier / 版の指定
+ * @returns One floor per alternative, or null when it is not a version range / 選択肢ごとの下限
+ */
+export function floorsOf(range: string): string[] | null {
+  if (['', '*', 'x', 'X'].includes(range.trim())) return null;
+  const floors: string[] = [];
+  for (const alternative of range.split('||')) {
+    const hyphen = /^\s*(\S+)\s+-\s+\S+\s*$/.exec(alternative);
+    const tokens = hyphen
+      ? [hyphen[1]!]
+      : alternative
+          .trim()
+          .replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1')
+          .split(/\s+/);
+    const lows: string[] = [];
+    for (const token of tokens) {
+      const match = COMPARATOR_RE.exec(token);
+      if (!match) return null;
+      if (match[1]?.startsWith('<')) continue;
+      const low = comparatorFloor(match);
+      if (low === null) return null;
+      lows.push(low);
+    }
+    floors.push(lows.length > 0 ? highest(lows) : '0.0.0');
+  }
+  return floors;
 }
 
 /** An object of strings as a map; absent is empty, anything else is null. */

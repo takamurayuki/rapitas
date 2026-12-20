@@ -8,7 +8,13 @@
  */
 import {
   DEPENDENCY_SECTIONS,
+  floorsOf,
+  highest,
   isRecord,
+  isVersion,
+  lineFloors,
+  lowest,
+  majorOf,
   parseLockfile,
   type LockKind,
   type LockModel,
@@ -25,43 +31,6 @@ export interface VersionResult {
   problems: string[];
   /** Number of things actually compared; 0 never passes. */
   counted: number;
-}
-
-const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
-const COMPARATOR_RE =
-  /^(>=|<=|>|<|=|\^|~)?v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-const isVersion = (value: string) => VERSION_RE.test(value);
-const lowest = (versions: string[]) => [...versions].sort(Bun.semver.order)[0]!;
-const highest = (versions: string[]) => [...versions].sort(Bun.semver.order)[versions.length - 1]!;
-/** 0.x releases break on the minor, so they form their own line. */
-const majorOf = (version: string) => {
-  const [major, minor] = version.split('.');
-  return major === '0' ? `0.${minor}` : major!;
-};
-
-/** The smallest version a range admits, or null when it is not a version range. */
-function floorOf(range: string): string | null {
-  if (['', '*', 'x', 'X'].includes(range.trim())) return null;
-  const floors: string[] = [];
-  for (const alternative of range.split('||')) {
-    const hyphen = /^\s*(\S+)\s+-\s+\S+\s*$/.exec(alternative);
-    const tokens = hyphen
-      ? [hyphen[1]!]
-      : alternative
-          .trim()
-          .replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1')
-          .split(/\s+/);
-    const lows: string[] = [];
-    for (const token of tokens) {
-      const m = COMPARATOR_RE.exec(token);
-      if (!m) return null;
-      if (m[1]?.startsWith('<')) continue;
-      const parts = [m[2], m[3], m[4]].map((p) => (p && /^\d+$/.test(p) ? p : '0'));
-      lows.push(`${parts.join('.')}${m[5] ?? ''}`);
-    }
-    floors.push(lows.length > 0 ? highest(lows) : '0.0.0');
-  }
-  return lowest(floors);
 }
 
 /** `name@<range>` override key; `nested` for the parent-scoped forms. */
@@ -142,7 +111,7 @@ function checkAfter(kind: LockKind, side: Side, result: VersionResult): void {
     }
     if (key.startsWith('peerDependencies:')) continue;
     const applied = pnpm ? recorded! : (overrides.get(name) ?? spec);
-    if (floorOf(applied) === null) continue;
+    if (floorsOf(applied) === null) continue;
     const version = lock.direct.get(name);
     result.counted += 1;
     if (!version || !isVersion(version) || !Bun.semver.satisfies(version, applied)) {
@@ -167,7 +136,7 @@ function checkAppliedOverrides(before: Side, after: Side, result: VersionResult)
     if (JSON.stringify(before.source[key]) === JSON.stringify(after.source[key])) continue;
     const { name, selector, nested } = parseKey(key);
     const sides = [before, after].filter((s) => key in s.source);
-    if (nested || sides.some((s) => floorOf(s.overrides.get(key) ?? '') === null)) {
+    if (nested || sides.some((s) => floorsOf(s.overrides.get(key) ?? '') === null)) {
       result.problems.push(`override ${key}: この形の変更は確かめられない`);
       continue;
     }
@@ -197,19 +166,28 @@ function checkSpecFloors(before: Side, after: Side, result: VersionResult): void
   const old = byName(before);
   for (const [name, specs] of byName(after)) {
     const previous = old.get(name);
-    const floors = specs.map(floorOf);
+    const floors = specs.map(floorsOf);
     if (floors.includes(null)) {
-      if (specs.some((s) => floorOf(s) === null && !previous?.includes(s))) {
+      if (specs.some((spec) => floorsOf(spec) === null && !previous?.includes(spec))) {
         result.problems.push(`${name}: 版でない指定に変わっていて確かめられない`);
       }
       continue;
     }
-    const oldFloors = previous?.map(floorOf);
+    const oldFloors = previous?.map(floorsOf);
     if (!oldFloors) continue;
     result.counted += 1;
     if (oldFloors.includes(null)) {
       result.problems.push(`${name}: 版でない指定からの変更は確かめられない`);
-    } else if (Bun.semver.order(lowest(floors as string[]), lowest(oldFloors as string[])) < 0) {
+      continue;
+    }
+    const [was, is] = [oldFloors, floors].map((list) => (list as string[][]).flat());
+    const lines = lineFloors(is!);
+    // The overall minimum alone would hide a drop in a higher major line.
+    const lineDropped = [...lineFloors(was!)].some(([major, floor]) => {
+      const next = lines.get(major);
+      return next !== undefined && Bun.semver.order(next, floor) < 0;
+    });
+    if (lineDropped || Bun.semver.order(lowest(is!), lowest(was!)) < 0) {
       result.problems.push(`${name}: 指定の下限が下がっている (${previous} -> ${specs})`);
     }
   }
@@ -220,10 +198,10 @@ function checkOverrideFloors(before: Side, after: Side, result: VersionResult): 
   const group = (side: Side) => {
     const out = new Map<string, string>();
     for (const [key, value] of side.overrides) {
-      const floor = floorOf(value);
-      if (floor === null) continue;
-      const id = `${parseKey(key).name} (major ${majorOf(floor)})`;
-      out.set(id, out.has(id) ? highest([out.get(id)!, floor]) : floor);
+      for (const [major, floor] of lineFloors(floorsOf(value) ?? [])) {
+        const id = `${parseKey(key).name} (major ${major})`;
+        out.set(id, out.has(id) ? highest([out.get(id)!, floor]) : floor);
+      }
     }
     return out;
   };

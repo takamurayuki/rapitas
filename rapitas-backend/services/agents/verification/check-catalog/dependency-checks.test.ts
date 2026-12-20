@@ -104,6 +104,52 @@ describe('checkVersions', () => {
     expect(run(kind, NEW, lower).problems).not.toEqual([]);
   });
 
+  test.each(KINDS)('排他的な下限を含む下限に変えると落ちる (%s)', (kind) => {
+    const resolved = { a: '2.5.0' };
+    const spec = (range: string): Spec => ({ deps: { a: range }, resolved });
+    for (const [before, after] of [
+      ['>1.0.0', '>=1.0.0'],
+      ['>1', '>=1.0.0'],
+      ['>1', '>=1.9.0'],
+      ['>1.0', '>=1.0.0'],
+      ['>1.x', '>=1.5.0'],
+      ['>1.0.0-beta', '>=1.0.0-beta'],
+    ]) {
+      const result = run(kind, spec(before!), spec(after!));
+      expect([before, result.problems.join()]).toEqual([before, expect.stringContaining('下限')]);
+    }
+    // Raising or keeping an exclusive floor is not a drop.
+    for (const [before, after] of [
+      ['>=1.0.0', '>1.0.0'],
+      ['>1.0.0', '>1.0.0'],
+      ['>1.0.0', '>=1.0.1'],
+      ['>1', '>=2.0.0'],
+      ['>1.0', '>=1.1.0'],
+    ]) {
+      expect(run(kind, spec(before!), spec(after!)).problems).toEqual([]);
+    }
+  });
+
+  test.each(KINDS)('OR の範囲は major ごとに下限を比べる: override (%s)', (kind) => {
+    const nested: Spec['nested'] = [['a', 'b', '3.5.0']];
+    const spec = (b: string): Spec => ({ ...OLD, nested, overrides: { b } });
+    const before = spec('^2.4.0 || ^3.4.0');
+    for (const lowered of ['^2.4.0 || ^3.0.0', '^2.0.0 || ^3.4.0', '^3.4.0', '^2.4.0']) {
+      expect(run(kind, before, spec(lowered)).problems.join()).toContain('override');
+    }
+    expect(run(kind, before, spec('^3.4.0 || ^2.4.0')).problems).toEqual([]);
+    expect(run(kind, before, spec('^2.5.0 || ^3.5.0')).problems).toEqual([]);
+  });
+
+  test.each(KINDS)('OR の範囲は major ごとに下限を比べる: 指定 (%s)', (kind) => {
+    const spec = (a: string): Spec => ({ deps: { a }, resolved: { a: '2.5.0' } });
+    const before = spec('^1.0.0 || ^2.4.0');
+    const lowered = run(kind, before, spec('^1.0.0 || ^2.0.0'));
+    expect(lowered.problems.join()).toContain('下限');
+    // Dropping the older line raises the floor.
+    expect(run(kind, before, spec('^2.4.0')).problems).toEqual([]);
+  });
+
   test.each(KINDS)('推移依存の版下げは落ちる (%s)', (kind) => {
     const before: Spec = { ...OLD, nested: [['a', 'b', '2.3.0']] };
     const after: Spec = { ...OLD, nested: [['a', 'b', '2.2.0']] };
@@ -261,6 +307,21 @@ describe('dependencyEvidence', () => {
     const repo = bumped();
     repo.write('package.json', '{"name":"f","private":true,"dependencies":{}}');
     expect(await names(repo)).toEqual([]);
+  }, 60000);
+
+  test('実ファイルの排他的な下限の低下で versions が落ちる', async () => {
+    const manifest = (a: string) => JSON.stringify({ name: 'f', dependencies: { a } });
+    const lock = (a: string) =>
+      state('package-lock.json', { deps: { a }, resolved: { a: '1.5.0' } }).lock;
+    const repo = makeCatalogRepo(
+      { 'package.json': manifest('>1'), 'package-lock.json': lock('>1') },
+      { withScripts: false },
+    );
+    repos.push(repo);
+    repo.write('package.json', manifest('>=1.0.0'));
+    repo.write('package-lock.json', lock('>=1.0.0'));
+    const checks = await dependencyEvidence(repo.dir, CHANGED, [], null);
+    expect(checks.find((c) => c.name === 'dependency-versions')?.ok).toBe(false);
   }, 60000);
 
   test('workspace の overrides 以外の変更は対象外', async () => {
