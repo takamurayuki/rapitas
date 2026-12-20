@@ -3,18 +3,20 @@
  *
  * Everything specific to `node --test` files in the verification gate: which
  * files they are (`.test.cjs` / `.test.mjs` by name, `.test.js` by a direct
- * `node:test` load), the command that runs them, the reporter flags and how the
+ * `node:test` load, TypeScript by that plus a project script), the command that runs them, the reporter flags and how the
  * TAP summary is read. Not responsible for running commands or judging a check.
  */
 import { readFileSync } from 'fs';
 import { join, resolve } from 'path';
+import { findScriptImports } from './node-script-tests';
 import { quoteTestPaths } from './shell-safe-path';
 import { resolveVerifyTestWorkers } from './test-parallelism';
 
 const NODE_TEST_NAME_RE = /\.test\.[cm]js$/;
 /** Importing one of these means the file is not a `node --test` test. */
 const OTHER_RUNNERS = new Set(['bun:test', 'vitest', '@jest/globals', 'jest']);
-const NODE_COMMAND_RE = /^node --test(?=\s|$)/;
+const TYPESCRIPT_TEST_RE = /\.test\.tsx?$/;
+const NODE_COMMAND_RE = /^node(?: --import [^\s"]+)* --test(?=\s|$)/;
 
 /** TAP ends with this block; earlier `# ...` lines can be test console output. */
 const TAP_SUMMARY_RE =
@@ -24,7 +26,8 @@ const TAP_SUMMARY_RE =
  * Whether a test file is to be run by `node --test`. A `.test.cjs` / `.test.mjs`
  * file is, unless it imports another runner, since tests may reach `node:test`
  * through a shared helper. A `.test.js` file is shared with other runners, so it
- * is only when it loads `node:test` directly and no other runner.
+ * is only when it loads `node:test` directly and no other runner. A TypeScript
+ * file needs that and a package.json script that says how node is to run it.
  *
  * @param projectRoot - Directory `file` is relative to / 基準ディレクトリ
  * @param file - Test file / テストファイル
@@ -34,13 +37,15 @@ const TAP_SUMMARY_RE =
  */
 export function isNodeTestFile(projectRoot: string, file: string): boolean {
   const nodeByDefault = NODE_TEST_NAME_RE.test(file);
-  if (!nodeByDefault && !file.endsWith('.test.js')) return false;
+  const typescript = TYPESCRIPT_TEST_RE.test(file);
+  if (!nodeByDefault && !typescript && !file.endsWith('.test.js')) return false;
+  if (typescript && findScriptImports(projectRoot, file) === null) return false;
   try {
     // NOTE: scanImports finds nothing past a `#!` line, so that line is dropped first
     // (`\s` also covers a leading byte-order mark).
     const source = readFileSync(join(projectRoot, file), 'utf8').replace(/^\s*#!.*/, '');
     // NOTE: Parsed, not regex-matched: a regex cannot tell code from comments and strings.
-    const imports = new Bun.Transpiler({ loader: 'js' }).scanImports(source);
+    const imports = new Bun.Transpiler({ loader: typescript ? 'tsx' : 'js' }).scanImports(source);
     if (imports.some(({ path }) => OTHER_RUNNERS.has(path))) return false;
     // NOTE: `require.resolve` only looks the path up; it does not load the runner.
     return (
@@ -59,13 +64,61 @@ export function isNodeTestFile(projectRoot: string, file: string): boolean {
  *
  * @param files - Test files relative to the cwd / 実行対象
  * @param cores - Logical cores (defaults to this host) / 論理コア数
+ * @param imports - `--import` preloads from findScriptImports / 先読みするモジュール
  * @returns Shell command / 実行コマンド
  */
-export function buildNodeTestCommand(files: string[], cores?: number): string {
+export function buildNodeTestCommand(
+  files: string[],
+  cores?: number,
+  imports: string[] = [],
+): string {
   const workers = resolveVerifyTestWorkers(cores);
   const cap = workers === null ? '' : ` --test-concurrency=${workers}`;
   // NOTE: `node`, not process.execPath — in the backend that is bun.
-  return `node --test${cap} ${quoteTestPaths(files)}`;
+  const preloads = imports.map((i) => ` --import ${i}`).join('');
+  return `node${preloads} --test${cap} ${quoteTestPaths(files)}`;
+}
+
+/** The preloads one node test file needs; JavaScript files need none. */
+function importsOf(projectRoot: string, file: string): string[] {
+  return TYPESCRIPT_TEST_RE.test(file) ? (findScriptImports(projectRoot, file) ?? []) : [];
+}
+
+/**
+ * Builds one command per file, as needed to read a TAP summary per file.
+ *
+ * @param projectRoot - Directory the files are relative to / 基準ディレクトリ
+ * @param files - Files for which isNodeTestFile is true / node のテスト
+ * @returns Shell commands in file order / 実行コマンド群
+ */
+export function buildNodeTestCommandPerFile(projectRoot: string, files: string[]): string[] {
+  return files.map((f) => buildNodeTestCommand([f], undefined, importsOf(projectRoot, f)));
+}
+
+/**
+ * Builds one command line for all files, joining runs that need different preloads.
+ *
+ * @param projectRoot - Directory the files are relative to / 基準ディレクトリ
+ * @param files - Files for which isNodeTestFile is true / node のテスト
+ * @param cores - Logical cores (defaults to this host) / 論理コア数
+ * @returns Shell command / 実行コマンド
+ */
+export function buildJoinedNodeTestCommand(
+  projectRoot: string,
+  files: string[],
+  cores?: number,
+): string {
+  const groups = new Map<string, { imports: string[]; files: string[] }>();
+  for (const file of files) {
+    const imports = importsOf(projectRoot, file);
+    const key = imports.join(' ');
+    const group = groups.get(key) ?? { imports, files: [] };
+    group.files.push(file);
+    groups.set(key, group);
+  }
+  return [...groups.values()]
+    .map((g) => buildNodeTestCommand(g.files, cores, g.imports))
+    .join(' && ');
 }
 
 /** True for commands built by buildNodeTestCommand. */
@@ -84,8 +137,9 @@ export function withNodeReporter(command: string, outFile: string): string {
   // NOTE: node ignores flags placed after the file arguments, so they go first.
   return command.replace(
     NODE_COMMAND_RE,
-    () =>
-      'node --test --test-reporter=spec --test-reporter-destination=stdout ' +
+    (start) =>
+      `${start}` +
+      ' --test-reporter=spec --test-reporter-destination=stdout ' +
       `--test-reporter=tap --test-reporter-destination="${outFile.replace(/\\/g, '/')}"`,
   );
 }

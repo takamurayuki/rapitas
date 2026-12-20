@@ -110,8 +110,9 @@ export async function runMeasuredTest(
     try {
       const raw = readFileSync(outFile, 'utf8');
       const args =
-        command.replace(/^.*?(?:bun test|vitest run|node --test)\b/, '').match(/"[^"]*"|[^\s]+/g) ??
-        [];
+        command
+          .replace(/^.*?(?:bun test|vitest run|node(?: --import \S+)* --test)\b/, '')
+          .match(/"[^"]*"|[^\s]+/g) ?? [];
       // NOTE: Every runner flag (e.g. `--max-concurrency=2`, which the scoped
       // command always carries) is skipped, not just `--isolate`. Counting a
       // flag as a selected file voided the count on every real job (2026-11-28).
