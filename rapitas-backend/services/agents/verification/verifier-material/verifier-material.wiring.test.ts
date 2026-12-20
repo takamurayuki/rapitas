@@ -74,7 +74,7 @@ mock.module('../../../../config/logger', () => ({
 
 const { reviewDiffAdversarially, resetJurorHealth } = await import('../adversarial-diff-review');
 const { collectVerifierMaterial } = await import('./collect-verifier-material');
-const { setScannerPathForTest } = await import('./related-tests-material');
+const { setImportScannerForTest } = await import('./related-tests-material');
 
 const repo = mkdtempSync(join(tmpdir(), 'verifier-wiring-'));
 const put = (rel: string, body: string) => {
@@ -112,7 +112,7 @@ afterAll(() => rmSync(repo, { recursive: true, force: true }));
 beforeEach(() => {
   reviewerCalls = 0;
   verifierPrompt = '';
-  setScannerPathForTest(null);
+  setImportScannerForTest(undefined);
   resetJurorHealth();
 });
 
@@ -145,8 +145,8 @@ describe('検証席の材料の配線', () => {
   });
 
   it('scanner を読み込めない環境でも検証席の指示に縮退の1行が入る', async () => {
-    // A path that does not exist: the real module-load failure, through the real entry.
-    setScannerPathForTest('../no/such/scan-imports.cjs');
+    // No usable scanner value: the loader's shape check fails, through the real entry.
+    setImportScannerForTest(null);
     await review();
     expect(verifierPrompt).toContain('import 解析器を読み込めないため');
     expect(verifierPrompt).not.toContain('src/runner.test.ts');
