@@ -1,7 +1,9 @@
 'use client';
 // generation-history
 
+import { Button } from '@/components/ui/button/Button';
 import { describeEntry, type GenerationEntry } from '../_hooks/useGenerationHistory';
+import { MUTED } from './wizard-ui';
 
 interface GenerationHistoryProps {
   /** Entries oldest first; the last one is what is on screen. / 古い順の履歴 */
@@ -25,19 +27,9 @@ export function GenerationHistory({ history, onSelect }: GenerationHistoryProps)
   const currentRound = history[history.length - 1].round;
 
   return (
-    <div
-      style={{
-        border: '1px solid var(--border)',
-        borderRadius: 10,
-        padding: 14,
-        marginTop: 20,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-      }}
-    >
-      <div style={{ fontSize: 13, fontWeight: 700 }}>生成履歴</div>
-      <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.7 }}>
+    <div className="mt-5 flex flex-col gap-2 rounded-lg border border-zinc-200 p-3.5 dark:border-zinc-800">
+      <div className="text-[13px] font-semibold">生成履歴</div>
+      <div className={`text-xs leading-relaxed ${MUTED}`}>
         この回で生成した版です。選び直しても再生成は走りません。
       </div>
       {[...history].reverse().map((entry) => {
@@ -45,31 +37,21 @@ export function GenerationHistory({ history, onSelect }: GenerationHistoryProps)
         return (
           <div
             key={entry.round}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              padding: '8px 10px',
-              borderRadius: 8,
-              border: `1px solid ${isCurrent ? 'var(--green)' : 'var(--border)'}`,
-              flexWrap: 'wrap',
-            }}
+            className={`flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 ${
+              isCurrent ? 'border-indigo-500' : 'border-zinc-200 dark:border-zinc-800'
+            }`}
           >
-            <div style={{ fontSize: 12, lineHeight: 1.7 }}>
-              <span style={{ fontWeight: 700 }}>{`${entry.round} 版目`}</span>
-              <span style={{ color: 'var(--muted)' }}>{` — ${describeEntry(entry)}`}</span>
-              {isCurrent && <span style={{ color: 'var(--green)' }}>{' （表示中）'}</span>}
+            <div className="text-xs leading-relaxed">
+              <span className="font-semibold">{`${entry.round} 版目`}</span>
+              <span className={MUTED}>{` — ${describeEntry(entry)}`}</span>
+              {isCurrent && (
+                <span className="text-indigo-600 dark:text-indigo-400">{' （表示中）'}</span>
+              )}
             </div>
             {!isCurrent && (
-              <button
-                type="button"
-                className="btn btn-g"
-                onClick={() => onSelect(entry)}
-                style={{ fontSize: 12, padding: '5px 10px' }}
-              >
+              <Button variant="outline" size="sm" onClickAction={() => onSelect(entry)}>
                 この版に戻す
-              </button>
+              </Button>
             )}
           </div>
         );

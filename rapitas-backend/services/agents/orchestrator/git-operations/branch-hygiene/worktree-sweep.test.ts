@@ -21,7 +21,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sweepIdleWorktrees } from './worktree-sweep';
+import {
+  sweepIdleWorktrees,
+  type WorktreeSweepDeps,
+  type WorktreeSweepResult,
+} from './worktree-sweep';
+import { hasUncommittedWork, isInterruptedInitLock, parseWorktrees } from './stale-init-lock';
 import { linkNodeModules } from '../worktree/node-modules-link';
 import { detachLinksSafely } from '../worktree/node-modules-root-entries';
 import type { PullRequestHead } from '../../../../github/pr-head-lookup';
@@ -307,5 +312,182 @@ describe('sweepIdleWorktrees', () => {
 
     expect(result.removed).toContain(ratchetDir.replace(/\\/g, '/'));
     expect(isRegistered(ratchetDir)).toBe(false);
+  });
+});
+
+/** A worktree as an interrupted `git worktree add` leaves it: no index, still locked. */
+function interrupted(
+  name: string,
+  { reason = 'initializing', branch }: { reason?: string | null; branch?: string } = {},
+): string {
+  const dir = join(repo, '.worktrees', name);
+  const head = branch ? ['-b', branch] : ['--detach'];
+  git(repo, 'worktree', 'add', '-q', '--no-checkout', ...head, dir, 'origin/develop');
+  git(repo, 'worktree', 'lock', ...(reason ? ['--reason', reason] : []), dir);
+  return dir;
+}
+
+type Git = NonNullable<WorktreeSweepDeps['git']>;
+const run: Git = async (args, cwd) => {
+  try {
+    return { code: 0, stdout: git(cwd, ...args) };
+  } catch {
+    return { code: 1, stdout: '' };
+  }
+};
+
+describe('sweepIdleWorktrees on an interrupted `worktree add`', () => {
+  const sweep = (hours = 25, deps: WorktreeSweepDeps = {}) =>
+    sweepIdleWorktrees(repo, { lookupPrs, now: Date.now() + hours * HOUR, ...deps });
+  const posix = (dir: string) => dir.replace(/\\/g, '/');
+  const expectKept = (result: WorktreeSweepResult, dir: string, reason: string) => {
+    expect(result.removed).toEqual([]);
+    expect(result.kept).toContainEqual({ path: posix(dir), reason });
+    expect(isRegistered(dir)).toBe(true);
+    expect(existsSync(dir)).toBe(true);
+  };
+
+  test('removes an interrupted initializing worktree and its registration', async () => {
+    const dir = interrupted('triage-a');
+
+    const result = await sweep();
+
+    expect(result.removed).toEqual([posix(dir)]);
+    expect(isRegistered(dir)).toBe(false);
+    expect(existsSync(dir)).toBe(false);
+    expect((await sweep()).removed).toEqual([]);
+  });
+
+  test('keeps an initializing lock touched one hour ago', async () => {
+    const dir = interrupted('triage-a');
+    expectKept(await sweep(1), dir, 'recent');
+  });
+
+  test('keeps an initializing lock on an unpreserved commit', async () => {
+    const dir = interrupted('triage-a');
+    const commit = git(dir, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'local only');
+    git(dir, 'update-ref', '--no-deref', 'HEAD', commit);
+    expectKept(await sweep(), dir, 'unpreserved');
+  });
+
+  test.each([
+    ['keeps an initializing lock on a branch', { branch: 'feature/in-use' }],
+    ['keeps a lock without a reason', { reason: null }],
+    ['keeps a lock with another reason', { reason: 'claude agent' }],
+  ])('%s', async (_name, options) => {
+    const dir = interrupted('triage-a', options);
+    expectKept(await sweep(), dir, 'locked');
+  });
+
+  test('keeps an interrupted worktree that holds an untracked file', async () => {
+    const dir = interrupted('triage-a');
+    writeFileSync(join(dir, 'unsaved.txt'), 'not committed\n');
+    expectKept(await sweep(), dir, 'dirty');
+  });
+
+  test('removes an interrupted worktree whose status exceeds 1 MiB', async () => {
+    const blob = git(repo, 'rev-parse', 'HEAD:README.md');
+    const env = { ...process.env, GIT_INDEX_FILE: join(root, 'big-index') };
+    const entries = Array.from(
+      { length: 6000 },
+      (_, i) => `100644 ${blob}\t${'f'.repeat(190)}${i}\n`,
+    ).join('');
+    execFileSync('git', ['update-index', '--index-info'], { cwd: repo, env, input: entries });
+    const tree = execFileSync('git', ['write-tree'], { cwd: repo, env, encoding: 'utf8' }).trim();
+    const commit = git(repo, 'commit-tree', tree, '-p', 'HEAD', '-m', 'many files');
+    git(repo, 'push', '-q', 'origin', `${commit}:develop`);
+    git(repo, 'fetch', '-q', 'origin');
+    const dir = interrupted('triage-a');
+
+    const result = await sweep();
+
+    expect(result.removed).toEqual([posix(dir)]);
+    expect(isRegistered(dir)).toBe(false);
+  });
+
+  test.each([
+    ['unlocks after the fallback delete so no registration remains', false],
+    ['unlocks when git deletes the directory and still fails', true],
+  ])('%s', async (_name, gitDeletes) => {
+    const dir = interrupted('triage-a');
+
+    const result = await sweep(25, {
+      git: async (args, cwd) => {
+        if (args[1] !== 'remove') return run(args, cwd);
+        if (gitDeletes) rmSync(dir, { recursive: true, force: true });
+        return { code: 1, stdout: '' };
+      },
+    });
+
+    expect(result.removed).toEqual([posix(dir)]);
+    expect(isRegistered(dir)).toBe(false);
+  });
+
+  test('keeps the worktree when the list cannot be read again before removal', async () => {
+    const dir = interrupted('triage-a');
+    let lists = 0;
+
+    const result = await sweep(25, {
+      git: async (args, cwd) =>
+        args[1] === 'list' && ++lists === 2 ? { code: 1, stdout: '' } : run(args, cwd),
+    });
+
+    expectKept(result, dir, 'locked');
+  });
+
+  test('does not report removed when the unlock fails', async () => {
+    const dir = interrupted('triage-a');
+
+    const result = await sweep(25, {
+      git: async (args, cwd) =>
+        args[1] === 'remove' || args[1] === 'unlock' ? { code: 1, stdout: '' } : run(args, cwd),
+    });
+
+    expect(result.removed).toEqual([]);
+    expect(result.kept).toContainEqual({ path: posix(dir), reason: 'remove-failed' });
+  });
+
+  test('keeps a worktree whose lock reason changes before removal', async () => {
+    const dir = interrupted('triage-a');
+    let lists = 0;
+
+    const result = await sweep(25, {
+      git: async (args, cwd) => {
+        if (args[1] === 'list' && ++lists === 2) {
+          git(repo, 'worktree', 'unlock', dir);
+          git(repo, 'worktree', 'lock', '--reason', 'claude agent', dir);
+        }
+        return run(args, cwd);
+      },
+    });
+
+    expect(lists).toBe(2);
+    expectKept(result, dir, 'locked');
+  });
+});
+
+describe('stale-init-lock', () => {
+  test('counts every status line except index-only deletions', () => {
+    expect(hasUncommittedWork('', true)).toBe(false);
+    expect(hasUncommittedWork('D  a\r\n\r\nD  b\n', true)).toBe(false);
+    expect(hasUncommittedWork('D  a\n', false)).toBe(true);
+    for (const line of [' M a', ' D a', 'D x', 'M  a', 'A  a', 'R  a -> b', 'DU a', '?? a']) {
+      expect(hasUncommittedWork(`D  z\n${line}\n`, true)).toBe(true);
+    }
+  });
+
+  test('matches only the exact initializing reason', () => {
+    const interruptedFor = (lock: string) =>
+      isInterruptedInitLock(parseWorktrees(`worktree /w\r\nHEAD abc\r\n${lock}\r\n`)[0]!);
+
+    expect(interruptedFor('locked initializing')).toBe(true);
+    for (const lock of [
+      'locked',
+      'locked Initializing',
+      'locked initializing ',
+      'locked 初期化中',
+    ]) {
+      expect(interruptedFor(lock)).toBe(false);
+    }
   });
 });

@@ -3,7 +3,10 @@
 
 import React from 'react';
 import type { ReviewQuestion, ReviewSpecResult } from '../_types/types';
+import { Button } from '@/components/ui/button/Button';
+import { Input } from '@/components/ui/input';
 import { PageWrap } from './page-wrap';
+import { MUTED, chipClass } from './wizard-ui';
 
 interface ReviewPhaseProps {
   topRef: React.RefObject<HTMLDivElement | null>;
@@ -23,9 +26,9 @@ interface ReviewPhaseProps {
   maxRounds?: number;
 }
 
-const SEVERITY_COLOR: Record<string, string> = {
-  error: 'var(--red, #e5484d)',
-  warning: 'var(--amber, #f5a524)',
+const SEVERITY_CLASS: Record<string, string> = {
+  error: 'text-red-600 dark:text-red-400',
+  warning: 'text-amber-600 dark:text-amber-400',
 };
 
 /** One question with its impact and quick-pick options. */
@@ -41,54 +44,30 @@ function QuestionRow({
   t: (key: string) => string;
 }) {
   return (
-    <div
-      style={{
-        border: '1px solid var(--border)',
-        borderRadius: 10,
-        padding: 14,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-      }}
-    >
-      <div style={{ fontSize: 14, fontWeight: 700 }}>{q.question}</div>
-      {q.impact && (
-        <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.7 }}>{q.impact}</div>
-      )}
+    <div className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-3.5 dark:border-zinc-800">
+      <div className="text-sm font-semibold">{q.question}</div>
+      {q.impact && <div className={`text-xs leading-relaxed ${MUTED}`}>{q.impact}</div>}
       {q.options.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        <div className="flex flex-wrap gap-1.5">
           {q.options.map((opt) => (
             <button
               key={opt}
               type="button"
-              className="btn btn-g"
+              className={`px-2.5 py-1.5 text-xs ${chipClass(value === opt)}`}
               onClick={() => onSet(opt)}
-              style={{
-                fontSize: 12,
-                padding: '5px 10px',
-                borderColor: value === opt ? 'var(--green)' : undefined,
-              }}
             >
               {opt}
             </button>
           ))}
         </div>
       )}
-      <input
+      <Input
         id={`review-${q.id}`}
         type="text"
         value={value}
         onChange={(e) => onSet(e.target.value)}
         placeholder={t('reviewAnswerHint')}
         aria-label={q.question}
-        style={{
-          padding: '8px 11px',
-          borderRadius: 8,
-          border: '1px solid var(--border)',
-          background: 'var(--card)',
-          color: 'inherit',
-          fontSize: 13,
-        }}
       />
     </div>
   );
@@ -128,21 +107,16 @@ export function ReviewPhase({
 
   return (
     <PageWrap topRef={topRef} title={t('reviewTitle')} sub={t('reviewSubtitle')} step={6} total={6}>
-      <div style={{ maxWidth: 760, margin: '0 auto' }}>
-        {clean && <p style={{ fontSize: 14, lineHeight: 1.8 }}>{t('reviewNoFindings')}</p>}
+      <div className="mx-auto max-w-[760px]">
+        {clean && <p className="text-sm leading-relaxed">{t('reviewNoFindings')}</p>}
 
         {findings.length > 0 && (
           <>
-            <h3 style={{ fontSize: 15, fontWeight: 800, margin: '4px 0 10px' }}>
-              {t('reviewFindingsHeading')}
-            </h3>
-            <ul style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 24 }}>
+            <h3 className="mb-2.5 mt-1 text-[15px] font-semibold">{t('reviewFindingsHeading')}</h3>
+            <ul className="mb-6 flex flex-col gap-1.5">
               {findings.map((f, i) => (
-                <li
-                  key={`${f.code}-${i}`}
-                  style={{ fontSize: 13, lineHeight: 1.7, display: 'flex', gap: 8 }}
-                >
-                  <span style={{ color: SEVERITY_COLOR[f.severity], fontWeight: 700 }}>
+                <li key={`${f.code}-${i}`} className="flex gap-2 text-[13px] leading-relaxed">
+                  <span className={`font-semibold ${SEVERITY_CLASS[f.severity] ?? ''}`}>
                     {f.severity === 'error' ? '●' : '○'}
                   </span>
                   <span>{f.message}</span>
@@ -154,10 +128,8 @@ export function ReviewPhase({
 
         {questions.length > 0 && (
           <>
-            <h3 style={{ fontSize: 15, fontWeight: 800, margin: '4px 0 10px' }}>
-              {t('reviewQuestionsHeading')}
-            </h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h3 className="mb-2.5 mt-1 text-[15px] font-semibold">{t('reviewQuestionsHeading')}</h3>
+            <div className="flex flex-col gap-3">
               {questions.map((q) => (
                 <QuestionRow
                   key={q.id}
@@ -168,7 +140,7 @@ export function ReviewPhase({
                 />
               ))}
             </div>
-            <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12, lineHeight: 1.7 }}>
+            <p className={`mt-3 text-xs leading-relaxed ${MUTED}`}>
               {(t as (k: string, v?: Record<string, unknown>) => string)('reviewProgress', {
                 answered,
                 total: questions.length,
@@ -178,13 +150,11 @@ export function ReviewPhase({
         )}
 
         {review?.degradedReason && (
-          <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 14 }}>
-            {review.degradedReason}
-          </p>
+          <p className={`mt-3.5 text-xs ${MUTED}`}>{review.degradedReason}</p>
         )}
 
         {maxRounds !== undefined && (
-          <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 14, lineHeight: 1.7 }}>
+          <p className={`mt-3.5 text-xs leading-relaxed ${MUTED}`}>
             {`壁打ち ${round} / ${maxRounds} 回目。`}
             {isLastRound
               ? '次の再生成で、質問が残っていても結果へ進みます。'
@@ -192,24 +162,19 @@ export function ReviewPhase({
           </p>
         )}
 
-        <div style={{ display: 'flex', gap: 10, marginTop: 24, flexWrap: 'wrap' }}>
-          <button
-            className="btn btn-p"
-            onClick={onRegenerate}
+        <div className="mt-6 flex flex-wrap gap-2.5">
+          <Button
+            variant="primary"
+            onClickAction={onRegenerate}
             disabled={answered === 0}
             title={answered === 0 ? t('reviewRegenerateDisabled') : undefined}
-            style={{
-              background: 'var(--green)',
-              padding: '12px 22px',
-              opacity: answered === 0 ? 0.5 : undefined,
-              cursor: answered === 0 ? 'not-allowed' : undefined,
-            }}
+            className="disabled:pointer-events-auto!"
           >
             {t('reviewRegenerate')}
-          </button>
-          <button className="btn btn-g" onClick={onAccept} style={{ padding: '12px 22px' }}>
+          </Button>
+          <Button variant="outline" onClickAction={onAccept}>
             {t('reviewAccept')}
-          </button>
+          </Button>
         </div>
       </div>
     </PageWrap>

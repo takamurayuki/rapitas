@@ -1,6 +1,7 @@
 {
   "specGenerator": {
-    "wizardLabel": "PROJECT SPEC GENERATOR",
+    "wizardLabel": "プロジェクト仕様の生成",
+    "heroSubtitle": "作りたいものから、プロジェクトの仕様を作ります",
     "heroTitle": "どんなアプリを\n作りたいですか？",
     "heroDescription": "選択肢を選ぶだけで、AIがアプリの\nコンセプトを提案し、",
     "heroHighlight": "実装着手レベルの設計まで",

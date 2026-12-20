@@ -10,7 +10,9 @@
  *
  * A worktree is removed only when ALL of these hold — anything unknown keeps it:
  * - it is in a managed place (above) and is not the main checkout;
- * - it is not locked (Claude Code locks the worktree of a running agent);
+ * - it is not locked (Claude Code locks the worktree of a running agent), or the
+ *   lock is the `initializing` one an interrupted `git worktree add` left on a
+ *   detached HEAD (see stale-init-lock.ts; its index-only deletions are not work);
  * - it has been idle for `idleMs` (HEAD commit, index and directory all older);
  * - `git status` shows nothing — no modified, staged or untracked file;
  * - its HEAD is preserved per work-preserved.ts (on origin/develop or main, or
@@ -34,6 +36,12 @@ import {
   type GitRunner,
   type PullRequestLookup,
 } from './work-preserved';
+import {
+  hasUncommittedWork,
+  isInterruptedInitLock,
+  parseWorktrees,
+  type WorktreeEntry,
+} from './stale-init-lock';
 import { detachLinksSafely, unlinkRootEntries } from '../worktree/node-modules-root-entries';
 
 const execFileAsync = promisify(execFile);
@@ -77,13 +85,6 @@ export interface WorktreeSweepDeps {
   idleMs?: number;
 }
 
-interface WorktreeEntry {
-  path: string;
-  head: string;
-  branch?: string;
-  locked: boolean;
-}
-
 const slash = (p: string) => p.replace(/\\/g, '/');
 
 async function runGit(args: string[], cwd: string, timeoutMs = GIT_TIMEOUT_MS) {
@@ -91,6 +92,9 @@ async function runGit(args: string[], cwd: string, timeoutMs = GIT_TIMEOUT_MS) {
     const { stdout } = await execFileAsync('git', args, {
       cwd,
       encoding: 'utf8',
+      // A never-checked-out worktree lists every file in status; past the 1 MiB
+      // default the call fails and the worktree would be kept as dirty forever.
+      maxBuffer: 32 * 1024 * 1024,
       timeout: timeoutMs,
       windowsHide: true,
     });
@@ -99,22 +103,6 @@ async function runGit(args: string[], cwd: string, timeoutMs = GIT_TIMEOUT_MS) {
     const code = (error as { code?: unknown }).code;
     return { code: typeof code === 'number' ? code : -1, stdout: '' };
   }
-}
-
-function parseWorktrees(porcelain: string): WorktreeEntry[] {
-  const out: WorktreeEntry[] = [];
-  let cur: WorktreeEntry | null = null;
-  for (const line of porcelain.split(/\r?\n/)) {
-    if (line.startsWith('worktree ')) {
-      if (cur) out.push(cur);
-      cur = { path: slash(line.slice(9)), head: '', locked: false };
-    } else if (cur && line.startsWith('HEAD ')) cur.head = line.slice(5);
-    else if (cur && line.startsWith('branch '))
-      cur.branch = line.slice(7).replace(/^refs\/heads\//, '');
-    else if (cur && (line === 'locked' || line.startsWith('locked '))) cur.locked = true;
-  }
-  if (cur) out.push(cur);
-  return out;
 }
 
 function placeOf(path: string, baseDir: string): 'managed' | 'task' | 'temp' | 'outside' {
@@ -159,6 +147,13 @@ async function lastTouched(git: GitRunner, entry: WorktreeEntry): Promise<number
 /** 深さにかかわらず解除し、失敗または未走査の場所があれば削除を拒否する。 */
 function unlinkLinks(dir: string): boolean {
   return unlinkRootEntries(join(dir, 'node_modules')) && detachLinksSafely(dir);
+}
+
+/** Whether the list, read now, still shows the interrupted-add lock on `path`. */
+async function stillInterrupted(git: GitRunner, baseDir: string, path: string): Promise<boolean> {
+  const list = await git(['worktree', 'list', '--porcelain'], baseDir);
+  const entry = list.code === 0 && parseWorktrees(list.stdout).find((e) => e.path === path);
+  return !!entry && isInterruptedInitLock(entry);
 }
 
 /**
@@ -208,7 +203,8 @@ export async function sweepIdleWorktrees(
       keep('task-owned');
       continue;
     }
-    if (entry.locked) {
+    const interrupted = isInterruptedInitLock(entry);
+    if (entry.locked && !interrupted) {
       keep('locked');
       continue;
     }
@@ -217,7 +213,7 @@ export async function sweepIdleWorktrees(
       continue;
     }
     const status = await git(['status', '--porcelain', '--untracked-files=normal'], entry.path);
-    if (status.code !== 0 || status.stdout.trim() !== '') {
+    if (status.code !== 0 || hasUncommittedWork(status.stdout, interrupted)) {
       keep('dirty');
       continue;
     }
@@ -238,7 +234,14 @@ export async function sweepIdleWorktrees(
       keep('links-remaining');
       continue;
     }
-    const removed = await git(['worktree', 'remove', '--force', entry.path], baseDir);
+    // git removes a locked worktree only with a second --force, which would also
+    // override anyone else's lock, so the reason is read again right before.
+    if (interrupted && !(await stillInterrupted(git, baseDir, entry.path))) {
+      keep('locked');
+      continue;
+    }
+    const force = interrupted ? ['--force', '--force'] : ['--force'];
+    const removed = await git(['worktree', 'remove', ...force, entry.path], baseDir);
     if (removed.code !== 0 && existsSync(entry.path)) {
       // git 実行中の変化も確認し、残存リンクや未走査部分を再帰削除しない。
       if (!unlinkLinks(entry.path)) {
@@ -250,6 +253,16 @@ export async function sweepIdleWorktrees(
         rmSync(entry.path, { recursive: true, force: true });
       } catch {
         /* checked below */
+      }
+    }
+    // Prune skips locked entries. Unlock only once the directory is gone (git may
+    // delete it and still fail): unlocking first and failing to delete would leave
+    // it `dirty` on every later sweep.
+    if (interrupted && removed.code !== 0 && !existsSync(entry.path)) {
+      const unlocked = await git(['worktree', 'unlock', entry.path], baseDir);
+      if (unlocked.code !== 0) {
+        keep('remove-failed');
+        continue;
       }
     }
     await git(['worktree', 'prune'], baseDir);

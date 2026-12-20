@@ -89,33 +89,18 @@ interface ResultDocTabsProps {
 export function ResultDocTabs({ tabs, active, onSelect }: ResultDocTabsProps) {
   return (
     <>
-      <div
-        style={{
-          display: 'flex',
-          gap: 4,
-          borderBottom: '1px solid var(--border)',
-          marginBottom: 16,
-          flexWrap: 'wrap',
-        }}
-      >
+      <div className="mb-4 flex flex-wrap gap-1 border-b border-zinc-200 dark:border-zinc-800">
         {tabs.map((tab) => {
           const isActive = active?.kind === tab.kind;
           return (
             <button
               key={tab.kind}
               onClick={() => onSelect(tab.kind)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                borderBottom: `2px solid ${isActive ? 'var(--accent)' : 'transparent'}`,
-                color: isActive ? 'var(--accent)' : 'var(--muted)',
-                fontWeight: isActive ? 700 : 500,
-                fontSize: 13,
-                padding: '10px 16px',
-                cursor: 'pointer',
-                marginBottom: -1,
-                transition: 'color .15s,border-color .15s',
-              }}
+              className={`-mb-px cursor-pointer border-b-2 px-4 py-2.5 text-[13px] transition-colors ${
+                isActive
+                  ? 'border-indigo-600 font-semibold text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
+                  : 'border-transparent font-medium text-zinc-600 dark:text-zinc-400'
+              }`}
             >
               {tab.label}
             </button>
@@ -125,17 +110,12 @@ export function ResultDocTabs({ tabs, active, onSelect }: ResultDocTabsProps) {
 
       {active && (
         <>
-          <div
-            style={{
-              fontSize: 11,
-              fontFamily: "'JetBrains Mono',ui-monospace,monospace",
-              color: 'var(--accent2)',
-              marginBottom: 8,
-            }}
-          >
+          <div className="mb-2 font-mono text-[11px] text-indigo-600 dark:text-indigo-400">
             {active.filename}
           </div>
-          <div className="codebox">{active.content}</div>
+          <div className="max-h-[540px] overflow-y-auto whitespace-pre-wrap rounded-lg border border-zinc-200 bg-zinc-100 p-6 font-mono text-xs leading-loose text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+            {active.content}
+          </div>
         </>
       )}
     </>

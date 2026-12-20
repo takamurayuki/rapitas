@@ -210,6 +210,14 @@ describe('no-change completion closes concerns', () => {
     expect((await concern(elsewhere)).sourceId).toBe('open');
   });
 
+  test('a CI red stays open when a similar concern needed no change', async () => {
+    const s = await scene();
+    const red = await seedConcern(s.themeId, DUP, 'open', ['source:ci_watch']);
+    await viaReview(s.taskId);
+    await expectClosed(s);
+    expect((await concern(red)).sourceId).toBe('open');
+  });
+
   test('reopened sibling stays open', async () => {
     const s = await scene();
     const reopened = await seedConcern(s.themeId, DUP, 'open', ['no-change-task:999999']);

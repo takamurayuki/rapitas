@@ -1,7 +1,9 @@
 'use client';
 // result-setup-status
 
-import { CheckCircle2, XCircle } from 'lucide-react';
+import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { Button } from '@/components/ui/button/Button';
+import { MUTED } from './wizard-ui';
 import type { SetupPhase } from '../_hooks/useWizard';
 import type { RepositoryResult } from '../_hooks/useThemeSetup';
 
@@ -28,21 +30,22 @@ const REASON_KEYS = {
 
 /** One line telling what happened to the private repository. */
 function RepositoryLine({ t, result }: { t: (key: string) => string; result: RepositoryResult }) {
-  let color = 'var(--green)';
+  let color = 'text-emerald-600 dark:text-emerald-400';
   let text: string;
   if (result.status === 'created') {
     text = `${t('repositoryCreated')}${result.url}`;
   } else {
     const reason = `${t(REASON_KEYS[result.code])}${result.detail ? ` (${result.detail})` : ''}`;
-    color = result.status === 'exists' ? 'var(--amber)' : 'var(--red)';
+    color =
+      result.status === 'exists'
+        ? 'text-amber-600 dark:text-amber-400'
+        : 'text-red-600 dark:text-red-400';
     if (result.status === 'exists') text = reason;
     else if (result.status === 'failed') text = `${t('repositoryFailed')}${reason}`;
     else text = `${reason}${t('repositoryLeftover')}`;
   }
   return (
-    <p style={{ color, fontSize: 13, lineHeight: 1.6, marginBottom: 12, overflowWrap: 'anywhere' }}>
-      {text}
-    </p>
+    <p className={`mb-3 text-[13px] leading-relaxed [overflow-wrap:anywhere] ${color}`}>{text}</p>
   );
 }
 
@@ -63,83 +66,41 @@ export function ResultSetupStatus({
   return (
     <>
       {setupPhase === 'loading' && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div className="spin" style={{ width: 20, height: 20 }} />
-          <span style={{ color: 'var(--text)', fontSize: 14 }}>{t('creatingTheme')}</span>
+        <div className="flex items-center gap-3">
+          <Loader2 className="h-5 w-5 animate-spin text-indigo-600 dark:text-indigo-400" />
+          <span className="text-sm">{t('creatingTheme')}</span>
         </div>
       )}
 
       {setupPhase === 'success' && (
         <div>
-          <div
-            style={{
-              color: 'var(--green)',
-              fontSize: 14,
-              marginBottom: 8,
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
+          <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
             <CheckCircle2 size={16} strokeWidth={1.75} /> {t('themeCreated')}
           </div>
-          <p style={{ color: 'var(--muted)', fontSize: 12, marginBottom: 12 }}>
-            {t('themeCreatedDescription')}
-          </p>
+          <p className={`mb-3 text-xs ${MUTED}`}>{t('themeCreatedDescription')}</p>
           {createdThemePath && (
-            <div
-              style={{
-                background: 'var(--s2)',
-                padding: '8px 12px',
-                borderRadius: 6,
-                fontSize: 11,
-                fontFamily: "'JetBrains Mono',ui-monospace,monospace",
-                color: 'var(--accent2)',
-                marginBottom: 12,
-              }}
-            >
+            <div className="mb-3 rounded-md bg-zinc-100 px-3 py-2 font-mono text-[11px] text-indigo-600 dark:bg-zinc-800 dark:text-indigo-400">
               {createdThemePath}
             </div>
           )}
           {repositoryResult && <RepositoryLine t={t} result={repositoryResult} />}
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button
-              className="btn btn-outline"
-              onClick={onResetSetup}
-              style={{ fontSize: 12, padding: '8px 16px' }}
-            >
+          <div className="flex justify-end">
+            <Button variant="outline" size="sm" onClickAction={onResetSetup}>
               {t('createAnother')}
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
       {setupPhase === 'error' && (
         <div>
-          <div
-            style={{
-              color: 'var(--red)',
-              fontSize: 14,
-              marginBottom: 8,
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
+          <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-red-600 dark:text-red-400">
             <XCircle size={16} strokeWidth={1.75} /> {t('themeCreateError')}
           </div>
-          {setupError && (
-            <p style={{ color: 'var(--muted)', fontSize: 12, marginBottom: 12 }}>{setupError}</p>
-          )}
-          <button
-            className="btn btn-outline"
-            onClick={onResetSetup}
-            style={{ fontSize: 12, padding: '8px 16px' }}
-          >
+          {setupError && <p className={`mb-3 text-xs ${MUTED}`}>{setupError}</p>}
+          <Button variant="outline" size="sm" onClickAction={onResetSetup}>
             {t('retry')}
-          </button>
+          </Button>
         </div>
       )}
     </>

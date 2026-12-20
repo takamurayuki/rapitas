@@ -4,6 +4,7 @@
 import type { GenerateResult } from '../_types/types';
 import { ScoreRing } from './score-ring';
 import { DegradedNotice } from './degraded-notice';
+import { MUTED, SURFACE } from './wizard-ui';
 
 interface ResultScoreBandProps {
   /** Translation function / 翻訳関数 */
@@ -25,28 +26,11 @@ export function ResultScoreBand({ t, result }: ResultScoreBandProps) {
       <ScoreRing score={result?.score ?? 0} label={t('scoreLabel')} />
 
       {result?.tech_rationale && (
-        <div
-          style={{
-            border: '1px solid rgba(99,102,241,.3)',
-            background: 'rgba(99,102,241,.06)',
-            borderRadius: 10,
-            padding: '16px 20px',
-            marginBottom: 20,
-          }}
-        >
-          <div
-            style={{
-              fontSize: 10,
-              color: 'var(--accent)',
-              letterSpacing: '.12em',
-              marginBottom: 8,
-            }}
-          >
+        <div className={`mb-5 px-5 py-4 ${SURFACE}`}>
+          <div className="mb-2 text-[10px] tracking-[.12em] text-indigo-600 dark:text-indigo-400">
             {t('techRationale')}
           </div>
-          <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.85 }}>
-            {result.tech_rationale}
-          </p>
+          <p className={`text-[13px] leading-loose ${MUTED}`}>{result.tech_rationale}</p>
         </div>
       )}
     </>

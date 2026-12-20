@@ -3,6 +3,8 @@
 
 import { useState } from 'react';
 import { isImeComposing } from '@/utils/ime';
+import { Button } from '@/components/ui/button/Button';
+import { Input } from '@/components/ui/input';
 
 interface CustomOptionInputProps {
   /** Placeholder shown in the text field / 入力欄のプレースホルダ */
@@ -31,8 +33,8 @@ export function CustomOptionInput({ placeholder, addLabel, onAdd }: CustomOption
   };
 
   return (
-    <div style={{ display: 'flex', gap: 8 }}>
-      <input
+    <div className="flex gap-2">
+      <Input
         type="text"
         value={value}
         placeholder={placeholder}
@@ -43,26 +45,16 @@ export function CustomOptionInput({ placeholder, addLabel, onAdd }: CustomOption
             commit();
           }
         }}
-        style={{
-          flex: 1,
-          background: 'var(--s1)',
-          border: '1.5px solid var(--border)',
-          borderRadius: 9,
-          padding: '11px 14px',
-          color: 'var(--text)',
-          fontSize: 14,
-          fontFamily: 'inherit',
-          outline: 'none',
-        }}
+        className="flex-1"
       />
-      <button
-        className="btn btn-outline"
-        onClick={commit}
+      <Button
+        variant="outline"
+        onClickAction={commit}
         disabled={!value.trim()}
-        style={{ padding: '11px 18px', fontSize: 14, opacity: value.trim() ? 1 : 0.4 }}
+        className="shrink-0"
       >
         + {addLabel}
-      </button>
+      </Button>
     </div>
   );
 }

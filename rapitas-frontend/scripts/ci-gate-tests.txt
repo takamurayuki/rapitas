@@ -99,6 +99,8 @@ src/__tests__/spec-generator-redirect-config.test.ts
 src/app/goals/_components/detail/__tests__/ConfirmAchievementDialog.test.tsx
 src/app/goals/_hooks/__tests__/goals-api.test.ts
 src/components/rapi-avatar/intake/roadmap/__tests__/TaskRoadmap.milestones.test.tsx
+src/app/spec-generator/_components/__tests__/phase-contents.test.tsx
+src/app/spec-generator/_components/__tests__/spec-generator-style.test.tsx
 src/app/spec-generator/_hooks/__tests__/useProposalGeneration.test.ts
 src/app/spec-generator/_hooks/__tests__/useSpecReview.test.ts
 src/app/spec-generator/_hooks/__tests__/useWizard-contract.test.ts

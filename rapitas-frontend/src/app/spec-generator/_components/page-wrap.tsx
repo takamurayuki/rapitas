@@ -2,7 +2,8 @@
 // page-wrap
 
 import React from 'react';
-import { GLOBAL_CSS } from '../_utils/styles';
+import { Button } from '@/components/ui/button/Button';
+import { MUTED, PAGE } from './wizard-ui';
 
 interface PageWrapProps {
   topRef: React.RefObject<HTMLDivElement | null>;
@@ -44,76 +45,48 @@ export function PageWrap({
   children,
 }: PageWrapProps) {
   return (
-    <div
-      className="cmd-gen"
-      style={{
-        minHeight: 'calc(100vh - 4rem - 1px)',
-        background: 'var(--bg)',
-        padding: '40px 20px',
-        fontFamily: "'Outfit',sans-serif",
-      }}
-    >
-      <style>{GLOBAL_CSS}</style>
-      <div style={{ maxWidth: 680, margin: '0 auto' }} className="fade" ref={topRef}>
+    <div className={`${PAGE} px-5 py-10`}>
+      <div className="mx-auto max-w-[680px]" ref={topRef}>
         {/* Step indicator — simple segmented bar; one filled segment per
             completed/current step. Intentionally plain (no mono font, no
             percentage) to feel intuitive rather than machine-generated. */}
-        <div style={{ marginBottom: 32 }}>
-          <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+        <div className="mb-8">
+          <div className="mb-2.5 flex gap-1.5">
             {Array.from({ length: total }, (_, i) => (
               <div
                 key={i}
-                style={{
-                  flex: 1,
-                  height: 6,
-                  borderRadius: 99,
-                  background: i < step ? 'var(--accent)' : 'var(--s3)',
-                  transition: 'background .3s ease',
-                }}
+                className={`h-1.5 flex-1 rounded-full transition-colors ${
+                  i < step ? 'bg-indigo-600 dark:bg-indigo-500' : 'bg-zinc-200 dark:bg-zinc-700'
+                }`}
               />
             ))}
           </div>
-          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--muted)' }}>
+          <div className={`text-[13px] font-semibold ${MUTED}`}>
             {step} / {total}
           </div>
         </div>
 
         {/* Title */}
-        <h2
-          style={{
-            fontFamily: "'Outfit',sans-serif",
-            fontSize: 26,
-            fontWeight: 800,
-            lineHeight: 1.3,
-            marginBottom: sub ? 6 : 28,
-            whiteSpace: 'pre-line',
-          }}
-        >
+        <h2 className={`whitespace-pre-line text-2xl font-semibold ${sub ? 'mb-1.5' : 'mb-7'}`}>
           {title}
         </h2>
-        {sub && <p style={{ color: 'var(--muted)', fontSize: 12, marginBottom: 24 }}>{sub}</p>}
+        {sub && <p className={`mb-6 text-xs ${MUTED}`}>{sub}</p>}
 
         {children}
 
         {/* Nav — only rendered when onNext is provided */}
         {onNext && (
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
-          >
+          <div className="flex items-center justify-between">
             {onBack ? (
-              <button className="btn btn-g" onClick={onBack}>
+              <Button variant="outline" onClickAction={onBack}>
                 {backLabel || '← Back'}
-              </button>
+              </Button>
             ) : (
               <span />
             )}
-            <button className="btn btn-p" onClick={onNext} disabled={!canNext}>
+            <Button variant="primary" onClickAction={onNext} disabled={!canNext}>
               {nextLabel || 'Next →'}
-            </button>
+            </Button>
           </div>
         )}
       </div>
