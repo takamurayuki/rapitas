@@ -8,6 +8,7 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
+import { recordCompletionOutcome } from './completion-outcome';
 import { isAwaitingRequiredMerge } from './verify-settle-artifact-recovery';
 import { holdForRequiredMerge } from './required-merge-hold';
 import type { BlockedPrRecoveryOutcome } from './blocked-pr-retry-recovery';
@@ -66,6 +67,7 @@ export async function settleLinkedPrRetry(
     })
     .catch(() => ({ count: 0 }));
   if (completed.count > 0) {
+    void recordCompletionOutcome(taskId);
     await recordTransition({
       taskId,
       fromStatus: 'verify_done',

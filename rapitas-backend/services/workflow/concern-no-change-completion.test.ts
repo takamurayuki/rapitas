@@ -10,6 +10,8 @@ import { installSqliteJuryHarness } from './jury-review-run.sqlite.test-helpers'
 
 const { db, dispose } = installSqliteJuryHarness();
 
+// The completion's outcome evaluation is out of scope here; keep the real one off.
+mock.module('./completion-outcome', () => ({ recordCompletionOutcome: async () => {} }));
 mock.module('./verifier-completion-check', () => ({
   verifierConfirmedForCompletion: async () => true,
 }));

@@ -231,3 +231,8 @@ services/workflow/auto-run/parallel/__tests__/planning-active-selection.test.ts
 # Task 2063: the [DOC] task waits for feature and screen tasks (real SQLite).
 services/scheduling/requirement-intake-drift-deps.sqlite.test.ts
 services/scheduling/requirement-intake-drift-hold.sqlite.test.ts
+# Task 2095: every automatic completion entrance records the outcome once (real SQLite).
+services/workflow/completion-outcome.entries.test.ts
+services/workflow/completion-outcome.publication.test.ts
+# Task 2095: the de-duplication matches the row the real recorder writes (real SQLite).
+services/workflow/completion-outcome.recorder.test.ts

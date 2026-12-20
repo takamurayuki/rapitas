@@ -11,6 +11,7 @@
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
+import { recordCompletionOutcome } from './completion-outcome';
 import { verifierConfirmedForCompletion } from './verifier-completion-check';
 import {
   resolveAutomationPolicy,
@@ -135,6 +136,7 @@ export async function recoverFromLandedArtifact(taskId: number): Promise<boolean
       );
       return false;
     }
+    void recordCompletionOutcome(taskId);
 
     await recordTransition({
       taskId,
