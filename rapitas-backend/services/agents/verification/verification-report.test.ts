@@ -173,3 +173,26 @@ describe('renderVerificationMarkdown — indeterminate triage (task 659)', () =>
     expect(md).not.toMatch(/gitleaks: ⚠️/);
   });
 });
+
+// Task 2144: a failing check can also carry unattributed files.
+describe('renderVerificationMarkdown — failing and indeterminate (task 2144)', () => {
+  test('renders a failing indeterminate test check as a failure', () => {
+    const md = renderVerificationMarkdown(
+      makeResult({
+        ok: false,
+        checks: [
+          makeCheck({
+            name: 'test',
+            ok: false,
+            errorCount: 1,
+            indeterminate: true,
+            indeterminateFailures: ['old.test.ts'],
+          }),
+        ],
+      }),
+    );
+    expect(md).toContain('- test: ❌ 1件');
+    expect(md).not.toContain('- test: ⚠️ 判定不能');
+    expect(md).toContain('- `old.test.ts`');
+  });
+});
