@@ -628,3 +628,5 @@ services/memory/timeline.test.ts
 tests/services/task-service.update.test.ts
 # Task 2082: every open issue reaches the sync, not only the first 200.
 services/github-issues/issue-task-sync.fetch.test.ts
+# Task 2033: semver / glob / terser stay at or above their fixed releases.
+scripts/lockfile-security-floors.test.ts
