@@ -2,15 +2,20 @@
  * existing-test-suite
  *
  * Evidence for a documentation-only change in a project that lacks a docs check
- * script (task 2036): decides which docs checks have no means to run and runs
- * every existing test file in their place. Otherwise the named tests run as
- * before. Not responsible for judging a claim (workflow/verify-claim.docs-only.ts).
+ * script (task 2036): decides which docs checks have no means to run and puts
+ * the project's own docs check in their place, or every existing test file when
+ * it declares none. Otherwise the named tests run as before. Not responsible for judging a claim (workflow/verify-claim.docs-only.ts).
  */
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { DRIFT_SCRIPT, STYLE_SCRIPT } from './check-catalog/docs-checks';
 import { isDocsOnlyChange } from './docs-only-files';
 import { inspectNamedTests, runNamedTests } from './named-tests';
+import {
+  findProjectDocsScript,
+  runProjectDocsCheck,
+  type ProjectDocsResult,
+} from './project-docs-check';
 import { isPlaywrightSpec, TEST_FILE_RE } from './related-tests';
 import { isShellSafePath } from './shell-safe-path';
 import { findUnrunnable } from './unrunnable-tests';
@@ -40,7 +45,7 @@ export interface DocsEvidence {
   /** Timing label of the test run. */
   project: 'named' | 'suite';
   runTests: (texts: Array<string | null | undefined>) => Promise<VerificationCheck | null>;
-  /** Flags the absent docs checks that did not run. */
+  /** Gives the absent docs checks the project's own result, or flags them as having no means. */
   mark: (checks: VerificationCheck[]) => VerificationCheck[];
 }
 
@@ -190,9 +195,15 @@ export async function docsEvidence(
       if (await hasNoMeans(workdir, base, script)) absent.push(name);
     }
   }
+  // NOTE: Task 2122 — a project with its own docs check was asked to run 56 unrelated
+  // tests instead, so every documentation task there stopped. Its check really runs here.
+  const script = absent.length > 0 ? findProjectDocsScript(workdir) : null;
+  const own: ProjectDocsResult | null = script ? await runProjectDocsCheck(workdir, script) : null;
   const mark = (checks: VerificationCheck[]) =>
-    checks.map((c) => (absent.includes(c.name) && !c.ran ? { ...c, noMeans: true } : c));
-  if (absent.length === 0) {
+    checks.map((c) =>
+      absent.includes(c.name) && !c.ran ? { ...c, ...(own ?? { noMeans: true }) } : c,
+    );
+  if (absent.length === 0 || own) {
     return { project: 'named', runTests: (texts) => runNamedTests(workdir, texts), mark };
   }
   return {
