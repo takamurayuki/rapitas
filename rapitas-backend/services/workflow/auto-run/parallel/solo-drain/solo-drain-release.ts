@@ -122,6 +122,19 @@ export function drainedTooLong(prisma: PrismaClient, taskId: number, now: number
 }
 
 /**
+ * {@link drainedTooLong} without starting or extending the measurement (task 2098).
+ *
+ * @param prisma - Prisma client the clock belongs to / 時計の持ち主
+ * @param taskId - Waiting task / 待っているタスク
+ * @param now - Current time in ms / 現在時刻
+ * @returns True once the limit is reached / 上限に達したら true
+ */
+export function hasDrainedTooLong(prisma: PrismaClient, taskId: number, now: number): boolean {
+  const seen = drainedClocks.get(prisma)?.get(taskId);
+  return !!seen && now - seen.last <= DRAINED_GAP_MS && now - seen.first >= DRAINED_LIMIT_MS;
+}
+
+/**
  * Forget the measurement of a wait that ended or has running tasks again.
  *
  * @param prisma - Prisma client the clock belongs to / 時計の持ち主

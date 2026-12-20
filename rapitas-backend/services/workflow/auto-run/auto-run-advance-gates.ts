@@ -30,6 +30,7 @@ import {
   clearCalendarHold,
   consumeCalendarGateOverride,
   getCalendarSlotSettings,
+  hasCalendarGateOverride,
   isCalendarHoldActive,
   markCalendarHold,
 } from '../../scheduling/calendar-slot/calendar-hold-state';
@@ -156,6 +157,20 @@ export async function checkCalendarSlotGate(
   return true;
 }
 
+/**
+ * {@link checkCalendarSlotGate} without its side effects (task 2098): a pending
+ * override is read, not consumed, and no hold mark or record is written.
+ *
+ * @param themeId - Theme / テーマID
+ * @param now - Current time / 現在時刻
+ * @returns true when the theme's selection would be held. / 保留されるなら true
+ */
+export async function peekCalendarHold(themeId: number, now: Date = new Date()): Promise<boolean> {
+  if (!getCalendarSlotSettings().enabled) return false;
+  const { gate } = await decideCalendarHold(now, () => hasCalendarGateOverride(themeId));
+  return gate.hold;
+}
+
 async function recordCalendarActivity(
   prisma: PrismaClient,
   action: string,
@@ -166,6 +181,29 @@ async function recordCalendarActivity(
     .catch((err) => {
       log.warn({ err, action }, '[ThemeAutoRunScheduler] Failed to record calendar-slot event');
     });
+}
+
+/** Hold start per theme as the gate below last left it, for {@link peekMergeBarrierHold}. */
+const barrierHoldStarts = new Map<number, number>();
+
+/**
+ * Whether {@link checkMergeBarrierGate} would hold the theme, changing nothing (task 2098).
+ *
+ * @param themeId - Theme / テーマID
+ * @param openAutoPrs - The theme's open auto-created PRs / オープン自動PR一覧
+ * @returns true when selection would be held. / 保留されるなら true
+ */
+export function peekMergeBarrierHold(
+  themeId: number,
+  openAutoPrs: Array<{ prNumber: number }>,
+): boolean {
+  return shouldHoldForBarrier(
+    readMergeBarrierEnabled(),
+    openAutoPrs.length > 0,
+    barrierHoldStarts.get(themeId) ?? null,
+    Date.now(),
+    getMergeBarrierMaxHoldMs(),
+  );
 }
 
 /**
@@ -187,6 +225,7 @@ export function checkMergeBarrierGate(
 ): boolean {
   if (!readMergeBarrierEnabled()) {
     barrierHoldSince.delete(themeId);
+    barrierHoldStarts.delete(themeId);
     return false;
   }
   const holdSince = barrierHoldSince.get(themeId) ?? null;
@@ -201,9 +240,11 @@ export function checkMergeBarrierGate(
   ) {
     // Released: PR set went empty (merged/closed) or the hold timed out.
     barrierHoldSince.delete(themeId);
+    barrierHoldStarts.delete(themeId);
     return false;
   }
   if (holdSince === null) barrierHoldSince.set(themeId, Date.now());
+  barrierHoldStarts.set(themeId, barrierHoldSince.get(themeId)!);
   logCycleEvent('task.barrier_hold', {
     theme: themeId,
     cause: 'open_pr_wait',

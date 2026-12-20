@@ -35,6 +35,8 @@ mock.module('../../auto-run-concurrency', () => ({
 
 const gateMock = mock(async (_p: unknown, _themeId: number, _active: number) => false);
 mock.module('../../auto-run-advance-gates', () => ({
+  peekCalendarHold: async () => false,
+  peekMergeBarrierHold: () => false,
   checkResourceContentionGate: gateMock,
   checkCalendarSlotGate: mock(async () => false),
   checkMergeBarrierGate: mock(() => false),

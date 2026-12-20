@@ -99,6 +99,16 @@ export function consumeCalendarGateOverride(themeId: number): boolean {
 }
 
 /**
+ * Whether an override is pending, leaving it in place (task 2098).
+ *
+ * @param themeId - Theme / テーマID
+ * @returns Whether an override is pending / オーバーライドがあるか
+ */
+export function hasCalendarGateOverride(themeId: number): boolean {
+  return pendingOverrides.has(themeId);
+}
+
+/**
  * Mark a running task as stopped at its phase boundary by the calendar.
  *
  * @param taskId - Held task / 保留中のタスク

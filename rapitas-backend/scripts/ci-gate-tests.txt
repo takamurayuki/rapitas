@@ -641,6 +641,9 @@ services/github-issues/issue-task-sync.fetch.test.ts
 scripts/lockfile-security-floors.test.ts
 # Task 2095: the once-per-task rule of the completion outcome entrance.
 services/workflow/completion-outcome.test.ts
+# Task 2098: the last global slot is left to a headless theme, judged without writes.
+services/workflow/auto-run/parallel/__tests__/companion-selection.headless-yield.test.ts
+services/workflow/auto-run/auto-run-selection.read-only.test.ts
 services/workflow/awaiting-ci-display.test.ts
 routes/workflow/theme-auto-run.merge-wait.test.ts
 services/task/merge-wait-reason-status.test.ts
