@@ -34,6 +34,12 @@ type WorktreeDetection =
   | { kind: 'worktree' }
   | { kind: 'undetermined'; reason: unknown; pathMissing: boolean };
 
+/** Compare two normalized git paths; Windows paths are case-insensitive. */
+function isSameGitDir(a: string, b: string): boolean {
+  // NOTE: win32 only — on POSIX, paths differing in case are different directories.
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 /**
  * Classify a directory as primary checkout / linked worktree / undetermined.
  * A linked worktree has git-dir (`.git/worktrees/<name>`) != git-common-dir
@@ -64,7 +70,7 @@ async function detectWorktreeKind(workingDirectory: string): Promise<WorktreeDet
     if (!/^([a-zA-Z]:)?\//.test(common)) {
       common = normalize(resolve(workingDirectory, common));
     }
-    return normalize(gitDir.stdout) === common ? { kind: 'primary' } : { kind: 'worktree' };
+    return { kind: isSameGitDir(normalize(gitDir.stdout), common) ? 'primary' : 'worktree' };
   } catch (error) {
     logger.warn(
       { err: error, workingDirectory },
@@ -155,7 +161,7 @@ export async function isBackendPrimaryCheckout(workingDirectory: string): Promis
     gitCommonDir(workingDirectory),
     gitCommonDir(process.cwd()),
   ]);
-  return dirCommon != null && backendCommon != null && dirCommon === backendCommon;
+  return dirCommon != null && backendCommon != null && isSameGitDir(dirCommon, backendCommon);
 }
 
 /**
