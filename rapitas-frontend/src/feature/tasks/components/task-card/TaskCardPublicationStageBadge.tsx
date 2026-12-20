@@ -16,15 +16,22 @@ import {
 
 /**
  * @param state - The post-verify state to word. / 検証後の状態
+ * @param label - Replaces the state's word and tooltip, keeping its look. / 語の差し替え
  */
-export default function TaskCardPublicationStageBadge({ state }: { state: PostVerifyState }) {
+export default function TaskCardPublicationStageBadge({
+  state,
+  label,
+}: {
+  state: PostVerifyState;
+  label?: string;
+}) {
   const t = useTranslations('autoRun');
   const running = POST_VERIFY_TABLE[state].running;
   return (
     <span
       data-testid="post-verify-badge"
       className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-blue-300 dark:border-blue-600 px-1.5 py-0.5 text-blue-600 dark:text-blue-400"
-      title={t(postVerifyTooltipKey(state))}
+      title={label ?? t(postVerifyTooltipKey(state))}
     >
       {running && (
         <span
@@ -32,7 +39,7 @@ export default function TaskCardPublicationStageBadge({ state }: { state: PostVe
           aria-hidden="true"
         />
       )}
-      {t(postVerifyLabelKey(state))}
+      {label ?? t(postVerifyLabelKey(state))}
     </span>
   );
 }

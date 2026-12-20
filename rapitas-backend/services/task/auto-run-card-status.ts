@@ -20,6 +20,7 @@ import { attachCiRepairHold, type CiRepairHold } from './ci-repair-hold-status';
 import { attachApprovalWaitStatus } from './approval-wait-status';
 import { loadNextUpWaits, type NextUpWaitReason } from './next-up-wait-reason';
 import { attachPublicationStage } from './publication-stage-status';
+import { attachMergeHeldStatus } from './merge-wait-reason-status';
 import type { CardStage } from '../workflow/verify-stage/card-stage';
 
 /** Minimal shape this module needs from a task-list row. */
@@ -46,6 +47,8 @@ export interface TaskLikeForAutoRunCardStatus {
    * other three flags are then false.
    */
   autoRunAwaitingCi?: boolean;
+  /** True while auto-run being off holds the merge (task 2074). */
+  autoRunMergeHeld?: boolean;
   /** Set while parked for a CI repair (task 1554); the three pick flags are then false. */
   autoRunCiRepairHold?: CiRepairHold | null;
   /** Why a picked task has not started; an approval wait is set even without a slot. */
@@ -282,6 +285,7 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
   apply(tasks);
   // After apply: a parked approval wait holds no slot, so apply() cleared its reason.
   await attachApprovalWaitStatus(prisma, tasks);
+  await attachMergeHeldStatus(prisma, tasks);
 
   return tasks;
 }

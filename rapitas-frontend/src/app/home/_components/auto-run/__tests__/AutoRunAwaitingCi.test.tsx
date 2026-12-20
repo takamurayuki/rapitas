@@ -18,6 +18,7 @@ vi.mock('lucide-react', async (importOriginal) => {
 });
 
 const { AutoRunAwaitingCi } = await import('../AutoRunAwaitingCi');
+const { AutoRunProgressStrip } = await import('../../AutoRunProgressStrip');
 
 const entry = (taskId: number) => ({
   taskId,
@@ -53,5 +54,43 @@ describe('AutoRunAwaitingCi', () => {
   it('shows the first three in the order given', () => {
     render(<AutoRunAwaitingCi entries={[entry(5), entry(9), entry(7), entry(8)]} />);
     expect(screen.getAllByRole('link').map((l) => l.textContent)).toEqual(['#5', '#9', '#7']);
+  });
+});
+
+describe('AutoRunAwaitingCi — merge held by auto-run off', () => {
+  const held = (taskId: number) => ({ ...entry(taskId), autoRunOff: true });
+
+  it('shows a held merge under the merge-wait group', () => {
+    render(
+      <AutoRunProgressStrip
+        status="idle"
+        currentTask={null}
+        remainingCount={3}
+        startedAt={null}
+        awaitingCi={[entry(7), held(8)]}
+      />,
+    );
+    const ci = screen.getByTestId('auto-run-awaiting-ci');
+    const merge = screen.getByTestId('auto-run-merge-held');
+    expect(ci.textContent).toBe('autoRun.awaitingCi.label#7');
+    expect(merge.textContent).toBe('autoRun.mergeHeld.label#8');
+    // Same icon and colors as the CI wait, never amber.
+    expect(merge.className).toBe(ci.className);
+    expect(merge.querySelector('[data-testid="ClockArrowUp-icon"]')).toBeTruthy();
+    expect(merge.outerHTML).not.toContain('amber');
+    expect(ci.compareDocumentPosition(merge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows only the merge-wait group when every wait is a stop', () => {
+    render(<AutoRunAwaitingCi entries={[held(8)]} />);
+    expect(screen.queryByTestId('auto-run-awaiting-ci')).toBeNull();
+    expect(screen.getByTestId('auto-run-merge-held')).toBeTruthy();
+  });
+
+  it('folds each group after three', () => {
+    render(<AutoRunAwaitingCi entries={[1, 2, 3].map(entry).concat([4, 5, 6, 7].map(held))} />);
+    expect(screen.queryByTestId('auto-run-awaiting-ci-more')).toBeNull();
+    expect(screen.getByTestId('auto-run-merge-held-more').textContent).toBe('…');
+    expect(screen.getAllByRole('link')).toHaveLength(6);
   });
 });

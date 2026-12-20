@@ -562,8 +562,10 @@ services/memory/recall/recall-config.test.ts
 services/memory/recall/recall-eval-runner.test.ts
 services/memory/recall/recall-eval-scoring.test.ts
 services/memory/recall/recall-metrics.test.ts
+services/memory/sleep/nightly-merge-cursor.test.ts
 services/memory/sleep/outcome-reconsolidation.edge.test.ts
 services/memory/sleep/outcome-reconsolidation.test.ts
+services/memory/sleep/similar-merge-cursor.test.ts
 services/memory/sleep/similar-merge.test.ts
 services/memory/sleep/sleep-recovery.test.ts
 services/memory/sleep/stale-reference.test.ts
@@ -639,3 +641,6 @@ services/github-issues/issue-task-sync.fetch.test.ts
 scripts/lockfile-security-floors.test.ts
 # Task 2095: the once-per-task rule of the completion outcome entrance.
 services/workflow/completion-outcome.test.ts
+services/workflow/awaiting-ci-display.test.ts
+routes/workflow/theme-auto-run.merge-wait.test.ts
+services/task/merge-wait-reason-status.test.ts
