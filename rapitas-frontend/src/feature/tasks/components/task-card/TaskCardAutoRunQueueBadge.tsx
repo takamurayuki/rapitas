@@ -8,8 +8,9 @@
  * hold still open), vs. eligible and simply waiting behind other tasks
  * (task.autoRunQueued). A third state, waiting for CI (task.autoRunAwaitingCi),
  * takes precedence over both, and a CI repair hold (task.autoRunCiRepairHold)
- * over all of them. Verified work being delivered (task.publicationStage) comes
- * right after the repair hold. Renders nothing while an agent is actually
+ * over all of them. A merge held because auto-run is off (task.autoRunMergeHeld)
+ * comes right after the repair hold, then verified work being delivered
+ * (task.publicationStage). Renders nothing while an agent is actually
  * executing — the existing running badge/spin-border already covers that,
  * and this badge must never duplicate it.
  */
@@ -61,6 +62,16 @@ export default function TaskCardAutoRunQueueBadge({
           : tAutoRun('ciRepairHold.cardWithTask', { taskId: repairHold.repairTaskId })}
       </span>
     );
+  }
+
+  // Ahead of the post-verify word, which would still read 「CI 待ち」 for this task.
+  if (
+    task.autoRunMergeHeld &&
+    task.status === 'in-progress' &&
+    task.workflowStatus === 'verify_done' &&
+    !isCardStage(task.publicationStage)
+  ) {
+    return <TaskCardPublicationStageBadge state="ci_waiting" label={tAutoRun('mergeHeld.label')} />;
   }
 
   // Ahead of the queue badges: the work after the diff review has one coarse word,

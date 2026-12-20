@@ -67,6 +67,8 @@ export type TaskAutoRunFlags = {
    * flags above are then false.
    */
   autoRunAwaitingCi?: boolean;
+  /** True while auto-run being off holds the merge. */
+  autoRunMergeHeld?: boolean;
   /** Set while the task is parked because a CI repair took its slot. */
   autoRunCiRepairHold?: CiRepairHold | null;
   /**
