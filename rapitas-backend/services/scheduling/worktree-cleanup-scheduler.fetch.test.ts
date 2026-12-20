@@ -65,6 +65,7 @@ mock.module('../agents/orchestrator/git-operations/branch-hygiene', () => ({
     return r;
   },
   sweepScratchFiles: async () => ({ removed: [] }),
+  pruneClosedPrRemoteBranches: async () => ({ examined: 0, deleted: [] }),
   isWorkPreserved: realWork.isWorkPreserved,
 }));
 

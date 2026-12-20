@@ -203,6 +203,8 @@ services/agents/orchestrator/git-operations/branch-hygiene/worktree-sweep.test.t
 services/agents/orchestrator/git-operations/branch-hygiene/worktree-sweep.interrupted-content.test.ts
 services/agents/orchestrator/git-operations/branch-hygiene/scratch-sweep.test.ts
 services/scheduling/worktree-cleanup-scheduler.test.ts
+services/scheduling/worktree-cleanup-scheduler.remote-prune.test.ts
+services/agents/orchestrator/git-operations/branch-hygiene/remote-branch-prune.test.ts
 services/agents/orchestrator/git-operations/branch-hygiene/local-branch-prune.test.ts
 services/workflow/code-scanning/code-scanning-alerts.test.ts
 services/agents/verification/test-timing/test-file-timing.test.ts
