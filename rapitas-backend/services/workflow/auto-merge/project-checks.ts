@@ -9,6 +9,8 @@
  * another project's failed check was read as "no CI reported" and waited for
  * until the CI timeout parked the PR, without one repair (tsunagu PR #78,
  * check `verify`, 2026-12-20).
+ *
+ * It also tells a green PR that only fell behind its base from one still waiting for CI.
  */
 import type { PrCheck } from '../auto-merge-checks';
 import { readRequiredCheckNames } from './project-required-checks';
@@ -48,4 +50,33 @@ export async function judgeProjectChecks(
   // A repository without branch protection requires nothing: every check it runs counts.
   const blocking = new Set(required.length > 0 ? required : checks.map((c) => c.name));
   return red.some((c) => blocking.has(c.name)) ? { kind: 'failed', blocking } : { kind: 'none' };
+}
+
+/**
+ * Whether all that holds a PR of another repository is its out-of-date branch. With the rule
+ * "branches must be up to date" GitHub never reports such a PR as CLEAN, so it waited for CI
+ * until the timeout as soon as a sibling merged first (tsunagu PRs #83 and #84, 2026-12-21).
+ * Says nothing about merging: the update starts a new CI run, which is judged from the start.
+ *
+ * @param pr - Checkout and number of the PR / PR の作業ディレクトリと番号
+ * @param checks - All checks reported for the PR / PR の全チェック
+ * @param mergeState - GitHub's mergeStateStatus / GitHub のマージ状態
+ * @param readRequired - Reader of the repository's required names / 必須の検査名の読み取り
+ * @returns True when every required check passed on a BEHIND branch; null when unreadable /
+ *   必須の検査がすべて通った古い枝なら true。読めなければ null
+ */
+export async function isGreenButBehind(
+  pr: { cwd: string; prNumber: number },
+  checks: PrCheck[],
+  mergeState: string | null,
+  readRequired: typeof readRequiredCheckNames = readRequiredCheckNames,
+): Promise<boolean | null> {
+  if (mergeState !== 'BEHIND' || checks.length === 0) return false;
+  const required = await readRequired(pr.cwd, pr.prNumber);
+  if (required === null) return null;
+  if (required.length === 0) return false;
+  return required.every((name) => {
+    const own = checks.filter((c) => c.name === name);
+    return own.length > 0 && own.every((c) => c.bucket === 'pass' || c.bucket === 'skipping');
+  });
 }

@@ -24,7 +24,7 @@ import { handlePendingTimeout } from '../auto-merge-pending-timeout';
 import { handleGreenPr, handleMergeConflict, mark } from '../auto-merge-steps';
 import { recordAutoMergeHold } from '../auto-merge-steps/hold-record';
 import { collectCodeqlRepair, CODEQL_CHECK_NAME } from '../code-scanning';
-import { judgeProjectChecks } from './project-checks';
+import { isGreenButBehind, judgeProjectChecks } from './project-checks';
 
 const log = createLogger('workflow:auto-merge-watcher');
 
@@ -95,6 +95,14 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
       if (project.kind === 'failed') {
         state = 'fail';
         gating = project.blocking;
+      } else if (c.mode === 'merge') {
+        const behind = await isGreenButBehind(c, checks, ghState);
+        if (behind === null) return 'error';
+        if (behind && (await canContinueAutoMerge(c.taskId))) {
+          // Lazy: suites that replace the CI-failure step do not provide this module's imports.
+          const { updateBranchIfBehind } = await import('./base-update');
+          if (await updateBranchIfBehind(c)) return 'hold';
+        }
       }
     }
   }
