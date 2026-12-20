@@ -236,3 +236,5 @@ services/workflow/completion-outcome.entries.test.ts
 services/workflow/completion-outcome.publication.test.ts
 # Task 2095: the de-duplication matches the row the real recorder writes (real SQLite).
 services/workflow/completion-outcome.recorder.test.ts
+# Task 2034: an osv-scanner red is filed with its advisory table.
+services/self-improvement/ci-green-keeper-osv.test.ts
