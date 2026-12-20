@@ -412,14 +412,14 @@ test('older kinds and reads are unchanged', () => {
   );
 });
 
+// Denied only when both parts are wired: the absolute `..` resolution and the new verb rules.
+const ENTRY_COMMAND = `echo x | tee ${FAKE_INPUT.cwd}/../../README.md`;
+
 test('gap entry: the hook process denies tee into primary', () => {
   const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-gap-'));
   try {
     const run = spawnSync(process.execPath, [path.join(__dirname, 'primary-guard-hook.cjs')], {
-      input: JSON.stringify({
-        ...FAKE_INPUT,
-        tool_input: { command: 'echo x | tee ../../README.md' },
-      }),
+      input: JSON.stringify({ ...FAKE_INPUT, tool_input: { command: ENTRY_COMMAND } }),
       encoding: 'utf8',
       env: { ...process.env, RAPITAS_PRIMARY_ROOT: FAKE_ROOT, RAPITAS_GUARD_LOG_DIR: logDir },
     });
@@ -433,8 +433,7 @@ test('gap entry: the entry decision denies an absolute .. path', () => {
   const previous = process.env.RAPITAS_PRIMARY_ROOT;
   process.env.RAPITAS_PRIMARY_ROOT = FAKE_ROOT;
   try {
-    const command = `rm ${FAKE_INPUT.cwd}/../../README.md`;
-    const result = entry.decision({ ...FAKE_INPUT, tool_input: { command } });
+    const result = entry.decision({ ...FAKE_INPUT, tool_input: { command: ENTRY_COMMAND } });
     assert.strictEqual(result?.hookSpecificOutput.permissionDecision, 'deny');
   } finally {
     if (previous === undefined) delete process.env.RAPITAS_PRIMARY_ROOT;
