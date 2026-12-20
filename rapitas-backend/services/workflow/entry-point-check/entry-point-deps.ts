@@ -7,11 +7,16 @@
  * NOTE: Static imports stay pure on purpose — the postprocess tests mock
  * `config`, and every DB module is loaded lazily.
  */
-import { readFile } from 'node:fs/promises';
 import type { EntryPointRow } from '../entry-point-table';
+import {
+  DEFAULT_ENTRY_TEST_IO,
+  ENTRY_POINT_HOLD_CAUSE,
+  readPlanRow,
+  returnedKeys,
+  type EntryTestIo,
+} from './entry-point-read';
 
-/** WorkflowTransition cause of a return to the implementer. */
-export const ENTRY_POINT_HOLD_CAUSE = 'entry_point_hold';
+export { ENTRY_POINT_HOLD_CAUSE };
 
 /** `stop` keeps the verifier from starting. */
 export type EntryPointCheckResult =
@@ -38,15 +43,10 @@ export type HoldOutcome =
   | { kind: 'moved' };
 
 /** Collaborators of the check; the defaults hit the DB and git. */
-export interface EntryPointCheckDeps {
+export interface EntryPointCheckDeps extends EntryTestIo {
   readPlan(taskId: number): Promise<string | null>;
   readStatus(taskId: number): Promise<string | null>;
   findWorktree(taskId: number): Promise<string | null>;
-  changedFiles(
-    taskId: number,
-    worktreePath: string,
-  ): Promise<Array<{ filename: string; status: string }>>;
-  readTestFile(path: string): Promise<string>;
   entryStatus(taskId: number): Promise<'plan_approved' | 'research_done'>;
   holdOnce(taskId: number, rows: HeldRow[], entry: string, at: Date): Promise<HoldOutcome>;
   resume(taskId: number, entry: string, at: Date): Promise<void>;
@@ -57,29 +57,12 @@ const database = async () => (await import('../../../config')).prisma;
 const selfCheckDeps = async () =>
   (await import('../self-check/self-check-apply')).defaultSelfCheckDeps();
 
-function returnedKeys(records: Array<{ metadata: unknown }>): Set<string> | null {
-  const keys = new Set<string>();
-  try {
-    for (const record of records) {
-      const { rows } = JSON.parse(String(record.metadata)) as { rows: Array<{ key: string }> };
-      for (const row of rows) keys.add(row.key);
-    }
-    return keys;
-  } catch {
-    return null;
-  }
-}
-
 /** Production collaborators. */
 export function defaultEntryPointCheckDeps(): EntryPointCheckDeps {
   return {
     readPlan: async (taskId) => {
-      const prisma = await database();
-      const row = await prisma.workflowFile.findUnique({
-        where: { taskId_fileType: { taskId, fileType: 'plan' } },
-        select: { content: true },
-      });
-      if (row) return row.content;
+      const row = await readPlanRow(taskId);
+      if (row !== null) return row;
       const { readWorkflowFile } = await import('../workflow-file-utils');
       return readWorkflowFile(taskId, 'plan');
     },
@@ -92,15 +75,7 @@ export function defaultEntryPointCheckDeps(): EntryPointCheckDeps {
       return task?.workflowStatus ?? null;
     },
     findWorktree: async (taskId) => (await selfCheckDeps()).findWorktree(taskId),
-    changedFiles: async (taskId, worktreePath) => {
-      const { resolvePreferredBaseBranch } = await import('../../task/task-resolver');
-      const { getDiff } =
-        await import('../../agents/orchestrator/git-operations/core/diff-structured');
-      const base = await resolvePreferredBaseBranch(taskId);
-      // Same fork point as the diff review; strict so a failure is not "no tests".
-      return getDiff(worktreePath, undefined, base ?? undefined, { strict: true });
-    },
-    readTestFile: (path) => readFile(path, 'utf8'),
+    ...DEFAULT_ENTRY_TEST_IO,
     entryStatus: async (taskId) =>
       (await import('../verify-tamper-verdict')).resolveImplementEntryStatus(taskId),
     holdOnce: async (taskId, rows, entry, at) => {
