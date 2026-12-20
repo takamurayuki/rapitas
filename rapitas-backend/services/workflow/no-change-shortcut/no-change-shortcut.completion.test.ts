@@ -28,6 +28,8 @@ const published = () =>
       }
     : { requested: { autoCommit: false, autoCreatePR: false } };
 
+// The completion's outcome evaluation is out of scope here; keep the real one off.
+mock.module('../completion-outcome', () => ({ recordCompletionOutcome: async () => {} }));
 const { replanSnapshotDigest } = await import('../requirement-replan-evidence');
 mock.module('../requirement-replan-review', () => ({
   reviewRequirementReplan: async (snapshot: Parameters<typeof replanSnapshotDigest>[0]) => ({

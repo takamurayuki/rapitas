@@ -2,7 +2,7 @@
  * security-alert-task-job.test
  *
  * Drives the job entrance (runSecurityAlertTaskJob and its scheduler wrapper)
- * with gh and the DB replaced: an overdue critical alert files one complete
+ * with gh and the DB replaced: an open critical alert files one complete
  * task, gh failures file nothing and surface as a reason and an exception.
  */
 import { describe, it, expect } from 'bun:test';
@@ -56,6 +56,10 @@ function setup(
       created.push(input);
       return { id: 100 + created.length };
     },
+    // Unreadable develop means "not fixed", so these tests file as if nothing landed yet.
+    readDevelopFile: async () => {
+      throw new Error('origin/develop is not available');
+    },
     ...over,
   };
   return { deps, created };
@@ -76,8 +80,10 @@ describe('runSecurityAlertTaskJob', () => {
   });
 
   it('payload has goals constraints criteria and Refs #1948', async () => {
+    // Entered through the scheduler wrapper so the job's own buildSecurityTaskPayload call
+    // is what produces the text checked here.
     const { deps, created } = setup();
-    await runSecurityAlertTaskJob(deps);
+    expect(await runSecurityAlertTaskJobHandler(deps)).toBe(1);
     const task = created[0];
     expect(task.goals?.length).toBeGreaterThan(0);
     expect(task.constraints?.length).toBeGreaterThan(0);
@@ -92,6 +98,10 @@ describe('runSecurityAlertTaskJob', () => {
     expect((task.constraints ?? []).join('\n')).toContain('dismiss');
     // No install instruction belongs to code-scanning tasks.
     expect((task.constraints ?? []).join('\n')).not.toContain('install');
+    expect(task.description?.split('\n')[2]).toBe(
+      '開いているセキュリティの警告を直す。深刻度: critical。',
+    );
+    expect(task.description).not.toContain('過ぎた');
   });
 
   it('dependabot tasks forbid installing in the worktree and state the fix version', async () => {
@@ -101,13 +111,6 @@ describe('runSecurityAlertTaskJob', () => {
     expect(created[0].description).toContain('4.17.21');
     expect((created[0].constraints ?? []).join('\n')).toContain('install');
     expect((created[0].constraints ?? []).join('\n')).toContain('質問');
-  });
-
-  it('files nothing for alerts inside their limit', async () => {
-    const { deps, created } = setup({}, { code: [codeAlert({ created_at: iso(3) })] });
-    const result = await runSecurityAlertTaskJob(deps);
-    expect(created).toEqual([]);
-    expect(result).toMatchObject({ filed: 0, failure: null });
   });
 
   it('empty alerts files nothing', async () => {
@@ -334,5 +337,78 @@ describe('boundaries', () => {
     const { deps, created } = setup({}, { code: many });
     await runSecurityAlertTaskJob(deps);
     for (let i = 0; i < 35; i++) expect(created[0].description).toContain(`src/f${i}.ts:1`);
+  });
+});
+
+describe('alerts are filed without waiting for their age limit', () => {
+  const code = (id: string, severity: string, daysAgo: number, number = 1) =>
+    codeAlert({
+      number,
+      created_at: iso(daysAgo),
+      rule: { id, security_severity_level: severity },
+    });
+  const dep = (name: string, severity: string, daysAgo: number, number = 9) => ({
+    ...depAlert(),
+    number,
+    created_at: iso(daysAgo),
+    dependency: { package: { name }, manifest_path: 'pnpm-lock.yaml' },
+    security_advisory: { severity },
+  });
+
+  async function fileOne(alerts: { code?: unknown; dependabot?: unknown }) {
+    const { deps, created } = setup({}, { code: [], dependabot: [], ...alerts });
+    const result = await runSecurityAlertTaskJob(deps);
+    expect(result).toMatchObject({ filed: 1, skipped: [], failure: null });
+    return created[0];
+  }
+
+  it('scene 1: files a same-day critical dependabot alert', async () => {
+    const task = await fileOne({ dependabot: [dep('vite', 'critical', 0)] });
+    expect(task.description).toContain('dependabot:vite@pnpm-lock.yaml');
+  });
+
+  it('scene 2: files a one-day-old high code-scanning alert', async () => {
+    const task = await fileOne({ code: [code('js/a', 'high', 1)] });
+    expect(task.description).toContain('code-scanning:js/a');
+  });
+
+  it('scene 3: files a one-day-old medium dependabot alert', async () => {
+    const task = await fileOne({ dependabot: [dep('lodash', 'medium', 1)] });
+    expect(task.description).toContain('dependabot:lodash@pnpm-lock.yaml');
+  });
+
+  it('scene 4: files a one-day-old low code-scanning alert', async () => {
+    const task = await fileOne({ code: [code('js/b', 'low', 1)] });
+    expect(task.description).toContain('code-scanning:js/b');
+  });
+
+  it('scene 5: files critical and two highs, caps medium and low', async () => {
+    const { deps, created } = setup(
+      {},
+      {
+        code: [code('js/low', 'low', 1), code('js/high', 'high', 1, 2)],
+        dependabot: [
+          dep('medium-pkg', 'medium', 1, 3),
+          dep('crit-pkg', 'critical', 0, 4),
+          dep('high-pkg', 'high', 0, 5),
+        ],
+      },
+    );
+    const result = await runSecurityAlertTaskJob(deps);
+    expect(created.map((t) => t.description?.split('\n')[0])).toEqual([
+      formatMarker('dependabot:crit-pkg@pnpm-lock.yaml', 1),
+      formatMarker('code-scanning:js/high', 1),
+      formatMarker('dependabot:high-pkg@pnpm-lock.yaml', 1),
+    ]);
+    expect(result.skipped).toEqual([
+      { key: 'dependabot:medium-pkg@pnpm-lock.yaml', reason: 'open_cap_reached' },
+      { key: 'code-scanning:js/low', reason: 'open_cap_reached' },
+    ]);
+  });
+
+  it('handler files a zero-day critical alert', async () => {
+    const { deps, created } = setup({}, { code: [], dependabot: [dep('vite', 'critical', 0)] });
+    expect(await runSecurityAlertTaskJobHandler(deps)).toBe(1);
+    expect(created).toHaveLength(1);
   });
 });

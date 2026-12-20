@@ -500,6 +500,7 @@ services/scheduling/issue-task-scheduler.test.ts
 services/self-improvement/security-alert-tasks.test.ts
 services/self-improvement/security-alert-task-job.test.ts
 services/self-improvement/security-alert-parse.test.ts
+services/self-improvement/security-alert-develop-fix.test.ts
 services/workflow/blocked-retry-dispatch.resume-condition.test.ts
 services/workflow/resume-condition/release-causes.test.ts
 services/agents/verification/verify-command-runner.kill-regression.test.ts
@@ -630,3 +631,5 @@ tests/services/task-service.update.test.ts
 services/github-issues/issue-task-sync.fetch.test.ts
 # Task 2033: semver / glob / terser stay at or above their fixed releases.
 scripts/lockfile-security-floors.test.ts
+# Task 2095: the once-per-task rule of the completion outcome entrance.
+services/workflow/completion-outcome.test.ts

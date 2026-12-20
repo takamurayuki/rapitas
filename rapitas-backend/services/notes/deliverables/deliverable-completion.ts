@@ -144,7 +144,8 @@ export async function completeWithRecord(
  * The entry point, called once a completion was actually written. With
  * `recorded: true` the record is already in the completion's transaction;
  * otherwise it is written now, after the fact. Then the note is attempted in
- * the background. Never throws.
+ * the background. Also records the task's outcome, except for a manual
+ * completion (no agent run to evaluate). Never throws.
  *
  * @param taskId - The completed task / 完了したタスク
  * @param mode - How it completed / 完了の経路
@@ -171,4 +172,10 @@ export function onTaskCompleted(
     // pending record, so a failure here delays the note, never loses it.
     logger.warn({ err, taskId, mode }, 'deliverable entry failed; left to the hourly check');
   });
+  // Separate from the note above so that neither failure stops the other.
+  if (mode !== 'manual') {
+    void import('../../workflow/completion-outcome')
+      .then(({ recordCompletionOutcome }) => recordCompletionOutcome(taskId, opts.db))
+      .catch((err) => logger.warn({ err, taskId }, 'completion outcome entry failed'));
+  }
 }

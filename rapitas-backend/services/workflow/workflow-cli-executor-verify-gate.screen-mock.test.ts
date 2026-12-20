@@ -70,7 +70,8 @@ const input = () => ({ ...params(), taskId: TASK_ID, currentWfStatus: 'in_progre
 
 function shoot() {
   mkdirSync(join(dir, '.wf-screens'), { recursive: true });
-  writeFileSync(join(dir, '.wf-screens', 'result.png'), Buffer.alloc(10, 1));
+  // The PNG signature: only an image the window serves raises the question.
+  writeFileSync(join(dir, '.wf-screens', 'result.png'), Buffer.from('iVBORw0KGgo=', 'base64'));
 }
 
 beforeEach(() => {

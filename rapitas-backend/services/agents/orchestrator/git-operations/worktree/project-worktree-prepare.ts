@@ -25,6 +25,9 @@ const HARNESS_PATTERNS: readonly string[] = [
   '.worktrees/',
   VERIFICATION_LOGS_PATTERN,
   '.rapitas-verify-cache/',
+  // Screenshots for the result check. One can show the operator's own browser (task 2050), and the
+  // commit step's `git add -A` would put it in the project's PR.
+  '.wf-screens/',
 ];
 
 /** Same priority as `resolveInstallCommand`, so the lockfile the install used wins. */
@@ -67,11 +70,7 @@ export async function excludeHarnessPaths(
 
 /** What {@link copyRootLockfile} did. */
 export type LockfileCopyResult =
-  | 'copied'
-  | 'present'
-  | 'no-root-lockfile'
-  | 'not-a-worktree'
-  | 'failed';
+  'copied' | 'present' | 'no-root-lockfile' | 'not-a-worktree' | 'failed';
 
 /**
  * Copy the project root's lockfile into a worktree that has none. The install

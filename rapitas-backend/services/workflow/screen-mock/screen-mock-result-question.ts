@@ -8,8 +8,6 @@
  * responsible for choosing the mock (screen-mock-answer.ts), the question text
  * (screen-mock-result-body.ts) or for judging the image content.
  */
-import { stat } from 'node:fs/promises';
-import path from 'node:path';
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import { writeWorkflowFile } from '../workflow-file-utils';
@@ -35,25 +33,6 @@ const RESULT_CAUSES = [
 
 /** What the gate decided. `pass` lets the PR be made; the others stop before it. */
 export type ResultGate = 'pass' | 'asked' | 'held';
-
-/**
- * Whether a non-empty screenshot is at the agreed path. A missing, empty or unreadable
- * file all count as "not taken": what cannot be confirmed is a failure.
- *
- * @param worktreePath - Worktree root / worktree のルート
- * @returns True only when a file with at least one byte is there / 1バイト以上なら true
- */
-export async function hasResultScreenshot(
-  worktreePath: string | null | undefined,
-): Promise<boolean> {
-  if (!worktreePath) return false;
-  try {
-    const info = await stat(path.join(worktreePath, ...RESULT_SCREENSHOT_PATH.split('/')));
-    return info.isFile() && info.size > 0;
-  } catch {
-    return false;
-  }
-}
 
 export async function worktreeOf(taskId: number): Promise<string | null> {
   const session = await prisma.agentSession
@@ -95,7 +74,7 @@ async function hold(taskId: number, title: string, status: string) {
   await createNotification({
     type: 'system',
     title: '画面を撮れなかったため、完了を止めています',
-    message: `タスク #${taskId}「${title}」は画面を変えますが、${RESULT_SCREENSHOT_PATH} に画像がありません。撮り直すまで PR を作りません。`,
+    message: `タスク #${taskId}「${title}」は画面を変えますが、${RESULT_SCREENSHOT_PATH} に表示できる画像（PNG、5MB 以内）がありません。撮り直すまで PR を作りません。`,
     link: `/?panel=${taskId}`,
     metadata: { taskId, reason: 'screen_result_capture_missing' },
   }).catch((err) => log.warn({ err, taskId }, '[screen-result] notification failed'));
@@ -109,7 +88,7 @@ async function hold(taskId: number, title: string, status: string) {
  *   epilogue passes its live status) / タスクと回答後の再開に要る入力。`fromStatus` は質問を出せる元の状態
  * @returns `pass` for a confirmed task, or one with no chosen mock and no screen file in its diff;
  *   `asked` when the question is open or was just raised; `held` when there is no screenshot
- *   (without a mock: none the image window would serve) / 判定
+ *   the image window would serve / 判定
  */
 export async function gateScreenMockResult(input: {
   taskId: number;
@@ -148,11 +127,10 @@ export async function gateScreenMockResult(input: {
     });
     const title = task?.title ?? '';
     const worktree = await worktreeOf(taskId);
-    // NOTE: The change is only in the worktree, so without a mock the image is all the person can
-    // check (#2073): it must be one the image window serves.
-    const captured = mock
-      ? await hasResultScreenshot(worktree)
-      : await isServableResultImage(worktree, 'result');
+    // NOTE: The image window's own read decides, with or without a mock (#2073). Only checking that a
+    // file exists let a JPEG named result.png through (task 2050): the image never loaded and the
+    // screen keeps 「このとおりでよい」 disabled until it does, so the question had no answer.
+    const captured = await isServableResultImage(worktree, 'result');
     if (!captured) {
       await hold(taskId, title, fromStatus);
       return 'held';

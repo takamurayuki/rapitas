@@ -533,6 +533,28 @@ test('a script run followed by rm in a separate segment is not a package install
   }
 });
 
+test('a version-pinned package manager (`npx pnpm@10.34.9 install`) is still an install', () => {
+  // Task 2033 (2026-12-20): the `@<version>` suffix hid the manager name from the
+  // rule, so `npx pnpm@10.34.9 install --lockfile-only` ran in a worktree.
+  const inWorktree = path.join(WT, 'rapitas-backend');
+  for (const command of [
+    'npx pnpm@10.34.9 install --lockfile-only',
+    'npx pnpm@10.34.9 install',
+    'pnpm@10 install',
+    'bunx bun@1.3.13 install',
+    'npx npm@11 ci',
+    'npx --yes yarn@4.5.0 add zod',
+    'corepack pnpm@10.34.9 install',
+  ]) {
+    assert.equal(kindAt(command, inWorktree), 'package_install', command);
+  }
+  // A pinned script runner is still not an installer.
+  assert.equal(kindAt('npx pnpm@10.34.9 run build', inWorktree), null);
+  assert.equal(kindAt('npx pnpm@10.34.9 exec tsc --noEmit', inWorktree), null);
+  // A scoped package argument is data, not a manager name.
+  assert.equal(kindAt('node ./scripts/check.cjs @types/bun@1.2.0', inWorktree), null);
+});
+
 // --- PID-aware process kill (2026-10-10 incident) ---------------------------
 // The blanket kill denial caused the outage it existed to prevent. exec 5553
 // started temporaid's server for a health check, tried to clean it up by PID,

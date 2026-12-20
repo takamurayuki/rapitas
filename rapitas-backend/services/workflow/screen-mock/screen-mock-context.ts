@@ -36,21 +36,21 @@ const GUIDE = {
       '計画の完了条件に「選ばれた案のとおりであること」を加え、変更予定の画面をこの案に対応づけること。',
     implementer:
       '実装はこの案の配置・要素・文言に従うこと。変えたい点があれば、黙って変えずに質問すること。',
-    verifier: `実装した画面を撮り、この案と並べて verify.md に載せ、配置・要素の有無・文言の違いを列挙すること。画面を撮れなかった場合は完了としないこと。画面は ${RESULT_SCREENSHOT_PATH}（worktree 直下）へ保存すること（サーバーはこのファイルの有無と大きさを見る）。撮れなかったことを verify.md に記録し、人へ知らせること。`,
+    verifier: `実装した画面を撮り、この案と並べて verify.md に載せ、配置・要素の有無・文言の違いを列挙すること。画面を撮れなかった場合は完了としないこと。画面は ${RESULT_SCREENSHOT_PATH}（worktree 直下）へ、中身も PNG で 5MB 以内の通常のファイルとして保存すること（JPEG の拡張子だけを変えたものは表示できず、完了が止まる）。人が使っているブラウザやデスクトップは撮らず、ヘッドレスのブラウザでページの中だけを撮ること。撮れなかったことを verify.md に記録し、人へ知らせること。`,
   },
   en: {
     planner:
       'Add "matches the chosen mock" to the plan completion criteria and map each changed screen to this mock.',
     implementer:
       'Follow this mock for layout, elements and wording. If you want to change a point, ask instead of changing it silently.',
-    verifier: `Screenshot the implemented screen, put it next to this mock in verify.md and list the differences in layout, missing or extra elements, and wording. Save the screenshot to ${RESULT_SCREENSHOT_PATH} in the worktree (the server checks that this file exists and is not empty). If the screen could not be captured, do not mark the task complete; record that it was not captured in verify.md and tell the person.`,
+    verifier: `Screenshot the implemented screen, put it next to this mock in verify.md and list the differences in layout, missing or extra elements, and wording. Save the screenshot to ${RESULT_SCREENSHOT_PATH} in the worktree as a real PNG, a regular file of at most 5MB (a JPEG renamed to .png cannot be shown and holds the task). Never capture the operator's own browser or desktop: use a headless browser and capture the page only. If the screen could not be captured, do not mark the task complete; record that it was not captured in verify.md and tell the person.`,
   },
 } as const;
 
 /** What a verifier without a chosen mock is told when the diff changes a screen (#2073). */
 const CAPTURE = {
-  ja: `# 画面の撮影（出来上がりの確認に使う）\n\nこのタスクは画面を変えています（差分を読めず、否定できない場合を含む）。変更した画面を撮り、${RESULT_SCREENSHOT_PATH}（worktree 直下）に置くこと。暗い表示があれば .wf-screens/result-dark.png にも置くこと。画像は PNG、5MB 以内、通常のファイル（リンク不可）にすること。どの画面（URL のパス）を撮ったかを verify.md に書くこと。条件を満たす画像が置かれるまで PR は作られない。撮れなかった場合は、理由を verify.md に書くこと。`,
-  en: `# Screen capture (used for the result check)\n\nThis task changes a screen (or the diff could not be read, so that cannot be ruled out). Capture the changed screen and save it to ${RESULT_SCREENSHOT_PATH} in the worktree. If there is a dark view, also save it to .wf-screens/result-dark.png. The image must be a PNG of at most 5MB and a regular file (no link). Write which screen (URL path) you captured in verify.md. No PR is made until such an image is there. If you could not capture it, write why in verify.md.`,
+  ja: `# 画面の撮影（出来上がりの確認に使う）\n\nこのタスクは画面を変えています（差分を読めず、否定できない場合を含む）。変更した画面を撮り、${RESULT_SCREENSHOT_PATH}（worktree 直下）に置くこと。暗い表示があれば .wf-screens/result-dark.png にも置くこと。画像は PNG、5MB 以内、通常のファイル（リンク不可）にすること。人が使っているブラウザやデスクトップは撮らず、ヘッドレスのブラウザでページの中だけを撮ること。どの画面（URL のパス）を撮ったかを verify.md に書くこと。条件を満たす画像が置かれるまで PR は作られない。撮れなかった場合は、理由を verify.md に書くこと。`,
+  en: `# Screen capture (used for the result check)\n\nThis task changes a screen (or the diff could not be read, so that cannot be ruled out). Capture the changed screen and save it to ${RESULT_SCREENSHOT_PATH} in the worktree. If there is a dark view, also save it to .wf-screens/result-dark.png. The image must be a PNG of at most 5MB and a regular file (no link). Never capture the operator's own browser or desktop: use a headless browser and capture the page only. Write which screen (URL path) you captured in verify.md. No PR is made until such an image is there. If you could not capture it, write why in verify.md.`,
 } as const;
 
 /**

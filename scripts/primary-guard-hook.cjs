@@ -46,8 +46,10 @@ const PROC_KILL = /\b(?:stop-process|taskkill|pkill|killall)\b/i;
 // The skipped leading tokens must stay inside ONE command segment: `\S+` also
 // matched across `;`/`&&`/`|`, so `bun ./probe.ts; rm -f ./probe.ts` was read as
 // "bun … rm" and denied (2026-10-08, same class as task 1086's `bun pm cache rm`).
+// A version pin (`npx pnpm@10.34.9 install`) is the same manager: without the optional
+// `@<version>` the rule did not see the name and the install ran (task 2033, 2026-12-20).
 const PACKAGE_INSTALL =
-  /\b(?:npm|pnpm|yarn|bun)\s+(?!(?:run|exec|test|x|dlx|create)\b)(?!pm\s+cache\b)(?:[^\s;&|]+\s+){0,3}?(?:install|i|ci|add|remove|rm|uninstall|un|update|up|upgrade|dedupe|prune|link|unlink|rebuild|import)\b(?!\s*:)/i;
+  /\b(?:npm|pnpm|yarn|bun)(?:@[^\s;&|]+)?\s+(?!(?:run|exec|test|x|dlx|create)\b)(?!pm\s+cache\b)(?:[^\s;&|]+\s+){0,3}?(?:install|i|ci|add|remove|rm|uninstall|un|update|up|upgrade|dedupe|prune|link|unlink|rebuild|import)\b(?!\s*:)/i;
 // Anything that can turn quoted text into executed code: nested shells, eval, command
 // substitution, backticks, or interpreters fed by a pipe.
 const EXEC_INDIRECTION =

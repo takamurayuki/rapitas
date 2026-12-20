@@ -11,6 +11,7 @@ import { createLogger } from '../../config/logger';
 import { realtimeService } from '../communication/realtime-service';
 import { writeWorkflowFile } from './workflow-file-utils';
 import { recordTransition } from './transition-recorder';
+import { recordCompletionOutcome } from './completion-outcome';
 import { blockTaskOrRecordReason } from './blocked-write-support';
 import { resolveTaskSubtaskInfo, resolveTaskWithThemeAndCategory } from '../task/task-resolver';
 import { resolveAutomationPolicy, resolveLandingMode } from './automation-policy';
@@ -218,6 +219,7 @@ export async function onSubtaskCompleted(completedSubtaskId: number): Promise<vo
         where: { id: parentTask.id },
         data: { status: 'done', workflowStatus: 'completed', completedAt: new Date() },
       });
+      void recordCompletionOutcome(parentTask.id);
       await recordTransition({
         taskId: parentTask.id,
         fromStatus: fromWorkflowStatus,

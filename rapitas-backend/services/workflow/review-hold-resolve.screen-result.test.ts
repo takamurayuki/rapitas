@@ -100,7 +100,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'hold-result-'));
   db.state.worktreePath = dir;
   mkdirSync(join(dir, '.wf-screens'), { recursive: true });
-  writeFileSync(join(dir, '.wf-screens', 'result.png'), Buffer.alloc(8, 1));
+  writeFileSync(join(dir, '.wf-screens', 'result.png'), PNG_SIGNATURE);
   written.length = 0;
   publishAfterReviewOverride.mockClear();
   performAutoCommitAndPR.mockClear();

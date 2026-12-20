@@ -10,6 +10,7 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
+import { recordCompletionOutcome } from './completion-outcome';
 import { resolveBlockedTaskEvidence } from './blocked-task-evidence';
 import { resolveAutomationPolicy } from './automation-policy';
 import { verifierConfirmedForCompletion } from './verifier-completion-check';
@@ -57,7 +58,7 @@ export async function correctBlockedByEvidence(nowMs: number): Promise<number> {
     // PR evidence says the work landed, not that its verify verdict counts.
     if (!(await verifierConfirmedForCompletion(t.id, 'blocked_evidence'))) continue;
 
-    await prisma.task
+    const written = await prisma.task
       .update({
         where: { id: t.id },
         data: {
@@ -67,7 +68,9 @@ export async function correctBlockedByEvidence(nowMs: number): Promise<number> {
           updatedAt: new Date(),
         },
       })
-      .catch(() => {});
+      .then(() => true)
+      .catch(() => false);
+    if (written) void recordCompletionOutcome(t.id);
     await recordTransition({
       taskId: t.id,
       fromStatus: t.workflowStatus,
