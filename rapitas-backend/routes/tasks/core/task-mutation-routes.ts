@@ -19,6 +19,7 @@ import { humanSourceLabel } from '../../../utils/common/human-source';
 import { createLogger } from '../../../config/logger';
 import { deleteTaskWithTrash } from '../../../services/task/task-deletion';
 import { createTask, updateTask } from '../../../services/task/task-service';
+import { buildFilingReport } from '../../../services/task/task-filing-gaps';
 import { warnIfSubtaskCreatedDuringDisabledSplit } from '../../../services/workflow/subtask-split-guard';
 import { TASK_NOT_FOUND, INVALID_ID } from '../../../utils/common/error-messages';
 import { retryTask } from '../task-retry-handler';
@@ -26,8 +27,10 @@ import { CREATE_SPEC_FIELDS, UPDATE_SPEC_FIELDS } from '../task-spec-body';
 
 const logger = createLogger('tasks');
 
-/** Human sources of PATCH /tasks/:id and the label recorded for each. */
-const PATCH_HUMAN_SOURCES: Record<string, string> = {
+/** Human sources of the task writes and the label PATCH /tasks/:id records for each. */
+// NOTE: Renamed from PATCH_HUMAN_SOURCES; POST reads it too, to leave a
+// person's response unchanged.
+const HUMAN_SOURCES: Record<string, string> = {
   ui: 'ユーザー操作',
   operator: 'オペレーター代理',
 };
@@ -38,7 +41,7 @@ export const taskMutationRoutes = new Elysia()
   .post(
     '/',
     async (context) => {
-      const { body } = context;
+      const { body, headers } = context;
       try {
         const created = await createTask(prisma, body as Parameters<typeof createTask>[1]);
         // Detection net for the disabled subtask-split chain (task 545) —
@@ -46,7 +49,11 @@ export const taskMutationRoutes = new Elysia()
         if (created?.parentId) {
           void warnIfSubtaskCreatedDuringDisabledSplit(created).catch(() => {});
         }
-        return created;
+        // NOTE: Only an agent's own top-level filing is told what is missing
+        // (task 2119): every source but ui/operator counts as an agent.
+        const human = humanSourceLabel(headers?.['x-rapitas-source'], HUMAN_SOURCES);
+        if (!created || created.parentId || human) return created;
+        return { ...created, ...buildFilingReport(created) };
       } catch (error) {
         if (error instanceof AppError) throw error;
         if (error instanceof Error && error.message.includes('見つかりません')) {
@@ -90,7 +97,7 @@ export const taskMutationRoutes = new Elysia()
       const taskId = Number(params.id);
       // NOTE: Recorded with an autoRunExcluded change, so the decision inbox can tell a
       // person's release of a `[Security]` task from an agent's PATCH.
-      const humanSource = humanSourceLabel(headers?.['x-rapitas-source'], PATCH_HUMAN_SOURCES);
+      const humanSource = humanSourceLabel(headers?.['x-rapitas-source'], HUMAN_SOURCES);
       return await updateTask(prisma, taskId, body as Parameters<typeof updateTask>[2], {
         humanSource,
       });
