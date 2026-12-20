@@ -36,7 +36,8 @@ test('package_install denial gives the lockfile edit procedure and its stop cond
     'overrides',
     'git status --short',
     // stop conditions
-    'dependencies, optionalDependencies, peerDependencies, peerDependenciesMeta, bin, engines, os, cpu and libc are identical',
+    'dependencies, optionalDependencies, peerDependencies, peerDependenciesMeta, bundleDependencies, bin, engines, os, cpu, libc, license, funding, deprecated and the preinstall/install/postinstall scripts are identical',
+    'nothing in the lockfile entry except version, URL and integrity would have to change',
     'every dependent range accepts the new version',
     'is not already in that lockfile',
     'change nothing and report it',

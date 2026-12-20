@@ -138,6 +138,10 @@ describe('specForConcernSource — osv advisory', () => {
     expect(constraints).toContain('https://registry.npmjs.org/<パッケージ>/<版>');
     expect(constraints).toContain('ファイルを直接編集して版を上げる');
     expect(constraints).toContain('何も書き換えず質問で止まる');
+    for (const field of ['bundleDependencies', 'license', 'funding', 'deprecated', 'postinstall']) {
+      expect(constraints).toContain(field);
+    }
+    expect(constraints).toContain('版・URL・integrity 以外にロックファイルの記述を変える必要がある');
     expect(constraints).toContain('取得に失敗するか応答の version が要求した版と違う');
     expect(constraints).toContain('これ以外の形式のロックファイル');
   });
