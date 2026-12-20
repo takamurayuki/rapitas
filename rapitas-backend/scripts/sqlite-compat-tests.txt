@@ -236,3 +236,5 @@ services/workflow/completion-outcome.entries.test.ts
 services/workflow/completion-outcome.publication.test.ts
 # Task 2095: the de-duplication matches the row the real recorder writes (real SQLite).
 services/workflow/completion-outcome.recorder.test.ts
+# Task 2074: GET /tasks serves the held-merge flag in every response form (real SQLite).
+routes/tasks/core/task-query-routes.merge-wait.test.ts

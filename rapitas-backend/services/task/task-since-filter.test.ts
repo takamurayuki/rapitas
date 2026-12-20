@@ -27,6 +27,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await db.workflowQueueItem.deleteMany();
+  await db.workflowTransition.deleteMany();
   await db.task.deleteMany();
 });
 
@@ -67,6 +68,19 @@ describe('buildTaskSinceConditions', () => {
     await db.workflowQueueItem.update({ where: { id: item.id }, data });
     expect(await changedIds()).toEqual([task.id]);
     expect((await db.task.findUniqueOrThrow({ where: { id: task.id } })).updatedAt).toEqual(OLD);
+  });
+
+  test('保留の記録だけが増えたタスクを返す', async () => {
+    const task = await oldTask('a');
+    const other = await oldTask('無関係');
+    const row = { fromStatus: 'verify_done', toStatus: 'verify_done', actor: 'system' };
+    await db.workflowTransition.create({
+      data: { ...row, taskId: task.id, cause: 'auto_merge_held' },
+    });
+    await db.workflowTransition.create({
+      data: { ...row, taskId: other.id, cause: 'auto_merge_held', createdAt: OLD },
+    });
+    expect(await changedIds()).toEqual([task.id]);
   });
 
   test('子タスクの項目が更新されたら親を返す', async () => {

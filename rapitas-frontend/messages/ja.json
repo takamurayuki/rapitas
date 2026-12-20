@@ -4549,6 +4549,9 @@
       "label": "CI 待ち",
       "more": "ほか {count} 件"
     },
+    "mergeHeld": {
+      "label": "マージ待ち"
+    },
     "approvalWait": {
       "label": "承認待ち",
       "more": "ほか {count} 件",

@@ -79,6 +79,8 @@ export interface AwaitingCiEntry {
   /** Latest workflow transition cause. */
   cause: string;
   since: string;
+  /** Present only while auto-run being off holds the merge. / 自動実行の停止で保留中 */
+  autoRunOff?: boolean;
 }
 
 /** A task whose plan waits for a human without holding a slot (task 1738). */

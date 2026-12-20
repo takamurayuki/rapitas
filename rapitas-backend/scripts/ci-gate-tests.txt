@@ -633,3 +633,6 @@ services/github-issues/issue-task-sync.fetch.test.ts
 scripts/lockfile-security-floors.test.ts
 # Task 2095: the once-per-task rule of the completion outcome entrance.
 services/workflow/completion-outcome.test.ts
+services/workflow/awaiting-ci-display.test.ts
+routes/workflow/theme-auto-run.merge-wait.test.ts
+services/task/merge-wait-reason-status.test.ts
