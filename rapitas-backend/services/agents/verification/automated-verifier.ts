@@ -38,6 +38,8 @@ import { namedTestMentions } from './check-catalog/docs-checks';
 import { isDocsOnlyChange } from './docs-only-files';
 import { runCiOnlyChecks } from './ci-only-checks';
 import { noChangeChecks } from './check-catalog/no-change-checks';
+import { dependencyEvidence } from './check-catalog/dependency-checks';
+import { formatCheckSummary } from './verification-report';
 import {
   reportViolationCheck,
   resolveReportVerdict,
@@ -163,8 +165,7 @@ async function runChecks(
     if (test) testParts.push(test);
     if (format) formatParts.push(format);
   }
-  // An empty or documentation-only diff selects no tests, so there would be no
-  // measurement. Run the tests its plan / criteria name instead (named-tests.ts), or the
+  // An empty, documentation-only or dependency-only diff selects no tests, so run the tests its plan / criteria name instead (named-tests.ts), or the
   // whole suite when a docs check has no means to run (existing-test-suite.ts).
   const docs = await docsEvidence(workdir, allChanged, options.preferredBaseBranch);
   const namedTests = namedTestMentions(
@@ -172,7 +173,9 @@ async function runChecks(
     options.acceptanceCriteria,
     options.planConfirmedAbsent,
   );
-  if (!exempt && (allChanged.length === 0 || isDocsOnlyChange(allChanged))) {
+  const { preferredBaseBranch: base } = options;
+  const deps = await dependencyEvidence(workdir, allChanged, namedTests, base);
+  if (!exempt && (allChanged.length === 0 || isDocsOnlyChange(allChanged) || deps.length > 0)) {
     const names = [options.planContent, ...(options.acceptanceCriteria ?? [])];
     const extra = await timeCheck('test', () => docs.runTests(names), { project: docs.project });
     if (extra) testParts.push(extra);
@@ -226,6 +229,7 @@ async function runChecks(
     ...parity,
     ...docs.mark(catalog),
     ...noChange,
+    ...deps,
     ...(report.kind === 'violation' ? [reportViolationCheck(report.files)] : []),
     ...ciOnly,
     ...hardGateChecks,
@@ -263,26 +267,12 @@ async function runChecks(
   const unverifiable = checks.some((c) => c.unverifiable);
   const ok = computeOverallOk(checks);
   const verdict = !ok ? 'fail' : checks.some((c) => c.indeterminate) ? 'unknown' : 'pass';
-  const summary = checks
-    .map((c) =>
-      c.unverifiable
-        ? `${c.name}=UNVERIFIED`
-        : c.notExecuted
-          ? `${c.name}=CIで実行`
-          : !c.ran
-            ? `${c.name}=skip`
-            : c.ok
-              ? `${c.name}=ok`
-              : `${c.name}=NG(${c.errorCount})`,
-    )
-    .join(' / ');
-
   // 見落としの記録には、コード以外の設定・文書・削除パスも引き継ぐ。
   return {
     ok,
     changedFiles: allChanged,
     checks,
-    summary: `自動検証: ${summary}`,
+    summary: formatCheckSummary(checks),
     unverifiable,
     verdict,
   };

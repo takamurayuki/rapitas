@@ -56,6 +56,11 @@ export type VerificationCheckName =
   // NOTE: separate from docs-only: only this proves the plan and criteria name no test.
   | 'docs-no-named-tests'
   | 'docs-style'
+  // NOTE: task 2097 — present only when only dependency declarations changed; the claim
+  // reconciliation then asks for these instead of a test run (verify-claim.dependency-only.ts).
+  | 'dependency-only'
+  | 'dependency-versions'
+  | 'dependency-no-named-tests'
   // NOTE: task 1781 — present only when the plan declares no file AND the diff was read as
   // empty; the claim reconciliation then asks for no test run (verify-claim.no-change.ts).
   | 'no-change'
