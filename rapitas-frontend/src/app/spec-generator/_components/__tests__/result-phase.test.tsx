@@ -67,7 +67,7 @@ function valueText(): SVGTextElement {
 
 function arc(): Element {
   const el = Array.from(ring().querySelectorAll('circle')).find(
-    (c) => c.getAttribute('stroke') !== 'var(--s3)',
+    (c) => !c.getAttribute('class')?.includes('stroke-zinc'),
   );
   if (!el) throw new Error('score arc not found');
   return el;
@@ -82,14 +82,25 @@ describe('ResultPhase score', () => {
 
   it('renders score 0 in red', () => {
     renderResult(makeResult(0));
-    expect(valueText().getAttribute('fill')).toBe('var(--red)');
-    expect(arc().getAttribute('stroke')).toBe('var(--red)');
+    expect(valueText().getAttribute('class')).toContain('fill-red-600');
+    expect(arc().getAttribute('class')).toContain('stroke-red-600');
   });
 
   it('renders score 100 in green', () => {
     renderResult(makeResult(100));
     expect(valueText().textContent).toBe('100');
-    expect(valueText().getAttribute('fill')).toBe('var(--green)');
+    expect(valueText().getAttribute('class')).toContain('fill-emerald-600');
+  });
+
+  it.each([
+    [0, 'red'],
+    [75, 'amber'],
+    [90, 'emerald'],
+    [100, 'emerald'],
+  ])('点数の境界で色の意味が変わらない (%i)', (score, colour) => {
+    renderResult(makeResult(score));
+    expect(valueText().getAttribute('class')).toContain(`fill-${colour}-600`);
+    expect(arc().getAttribute('class')).toContain(`stroke-${colour}-600`);
   });
 
   it('renders score 80 unchanged', () => {
@@ -146,7 +157,7 @@ describe('ClaudeMdGeneratorPage production entry', () => {
     };
     render(<ClaudeMdGeneratorPage />);
     expect(valueText().textContent).toBe('0');
-    expect(valueText().getAttribute('fill')).toBe('var(--red)');
+    expect(valueText().getAttribute('class')).toContain('fill-red-600');
     expect(screen.queryByText('95')).toBeNull();
     const files = screen.getByRole('button', { name: 'tabRequirements' });
     const save = screen.getByRole('button', { name: 'createTheme' });
@@ -236,23 +247,23 @@ describe('ResultPhase private repository option', () => {
     [
       { status: 'created', url: 'https://github.com/me/app' },
       'repositoryCreatedhttps://github.com/me/app',
-      'var(--green)',
+      'text-emerald-600',
     ],
-    [{ status: 'exists', code: 'name_exists', reason: 'r' }, 'repositoryExists', 'var(--amber)'],
+    [{ status: 'exists', code: 'name_exists', reason: 'r' }, 'repositoryExists', 'text-amber-600'],
     [
       { status: 'failed', code: 'gh_unavailable', reason: 'r' },
       'repositoryFailedrepositoryReasonGhUnavailable',
-      'var(--red)',
+      'text-red-600',
     ],
     [
       { status: 'failed', code: 'create_failed', reason: 'r', detail: 'boom' },
       'repositoryFailedrepositoryReasonCreateFailed (boom)',
-      'var(--red)',
+      'text-red-600',
     ],
     [
       { status: 'leftover', code: 'push_failed', reason: 'r' },
       'repositoryReasonPushFailedrepositoryLeftover',
-      'var(--red)',
+      'text-red-600',
     ],
   ])('成功は URL を、同名と失敗は理由を表示する %o', async (repository, text, color) => {
     respond(repository);
@@ -260,7 +271,7 @@ describe('ResultPhase private repository option', () => {
     await click(choice());
     await click(createButton());
 
-    expect(screen.getByText(text).style.color).toBe(color);
+    expect(screen.getByText(text).className).toContain(color);
   });
 
   it('shows no repository line when the option was not used', async () => {
@@ -274,11 +285,23 @@ describe('ResultPhase private repository option', () => {
   it('right-aligns the create buttons as in the chosen mock', async () => {
     respond();
     render(<Wired />);
-    expect(createButton().parentElement!.style.justifyContent).toBe('flex-end');
+    expect(createButton().parentElement!.className).toContain('justify-end');
     await click(createButton());
 
     const another = screen.getByRole('button', { name: 'createAnother' });
-    expect(another.parentElement!.style.justifyContent).toBe('flex-end');
+    expect(another.parentElement!.className).toContain('justify-end');
+  });
+
+  it('テーマ作成の失敗の表示を保つ', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('timeout'));
+    render(<Wired />);
+    await click(createButton());
+
+    // The hook's fallback message repeats the key, so the red heading is picked by class.
+    const shown = screen.getAllByText('themeCreateError');
+    expect(shown.some((e) => e.className.includes('text-red-600'))).toBe(true);
+    await click(screen.getByRole('button', { name: 'retry' }));
+    expect(createButton()).toBeTruthy();
   });
 
   it('page 経由で選択が渡り URL が表示される', async () => {

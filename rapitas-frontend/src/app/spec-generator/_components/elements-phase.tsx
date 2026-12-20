@@ -10,6 +10,7 @@ import { CustomOptionInput } from './custom-option-input';
 import { WizardIcon } from './wizard-icons';
 import { ProposedOptions } from './proposed-options';
 import { ConceptChip } from './concept-chip';
+import { OptionCard, SelectMark } from './wizard-ui';
 
 interface ElementsPhaseProps {
   topRef: React.RefObject<HTMLDivElement | null>;
@@ -99,47 +100,32 @@ export function ElementsPhase({
         degradedReason={proposedReason}
       />
 
-      {hasProposals && (
-        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10 }}>定番の要素</div>
-      )}
+      {hasProposals && <div className="mb-2.5 text-[13px] font-semibold">定番の要素</div>}
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(2,1fr)',
-          gap: 10,
-          marginBottom: 16,
-        }}
-      >
+      <div className="mb-4 grid grid-cols-2 gap-2.5">
         {standard.map((e) => {
           const isSel = selectedElements.includes(e.id);
           const isCustom = e.id.startsWith('custom_');
           return (
-            <div
+            <OptionCard
               key={e.id}
-              className={`card ${isSel ? 'sel' : ''}`}
-              style={pulse && isCustom ? { borderColor: 'var(--accent)' } : undefined}
+              selected={isSel}
+              className={pulse && isCustom ? 'border-indigo-500!' : ''}
               onClick={() => onToggle(e.id)}
             >
-              <div className="card-checkb">{isSel && <CheckIcon />}</div>
-              <div
-                style={{
-                  fontSize: 14,
-                  fontWeight: 600,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                }}
-              >
+              <SelectMark shape="square" selected={isSel}>
+                <CheckIcon />
+              </SelectMark>
+              <div className="flex flex-1 items-center gap-2 text-sm font-semibold">
                 <WizardIcon name={e.icon} size={16} />
                 <span>{e.label || t('elem_' + e.id)}</span>
               </div>
-            </div>
+            </OptionCard>
           );
         })}
       </div>
 
-      <div style={{ marginBottom: 32 }}>
+      <div className="mb-8">
         <CustomOptionInput
           placeholder={t('customElementPlaceholder')}
           addLabel={t('addCustom')}

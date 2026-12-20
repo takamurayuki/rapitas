@@ -8,6 +8,8 @@ import type { RepositoryResult } from '../_hooks/useThemeSetup';
 import { AGENT_TARGETS } from '../_utils/constants';
 import { SetupTargetFields } from './setup-target-fields';
 import { ResultSetupStatus } from './result-setup-status';
+import { Button } from '@/components/ui/button/Button';
+import { MUTED, SURFACE, chipClass } from './wizard-ui';
 
 type AgentTarget = (typeof AGENT_TARGETS)[number];
 
@@ -58,74 +60,28 @@ export function ResultSaveSection({
   const [createRepository, setCreateRepository] = useState(false);
 
   return (
-    <div
-      style={{
-        marginTop: 24,
-        padding: '20px 24px',
-        border: '1px solid var(--border)',
-        borderRadius: 12,
-        background: 'var(--s1)',
-      }}
-    >
-      <div
-        style={{
-          fontSize: 10,
-          letterSpacing: '.12em',
-          color: 'var(--accent)',
-          marginBottom: 8,
-        }}
-      >
+    <div className={`mt-6 px-6 py-5 ${SURFACE}`}>
+      <div className="mb-2 text-[10px] tracking-[.12em] text-indigo-600 dark:text-indigo-400">
         {t('createThemeSection')}
       </div>
-      <p style={{ color: 'var(--text)', fontSize: 14, lineHeight: 1.6, marginBottom: 16 }}>
-        {t('createThemeDescription')}
-      </p>
+      <p className="mb-4 text-sm leading-relaxed">{t('createThemeDescription')}</p>
 
       {setupPhase === 'idle' && (
         <>
-          <div style={{ marginBottom: 16 }}>
-            <div
-              style={{
-                fontSize: 12,
-                fontWeight: 600,
-                color: 'var(--muted)',
-                marginBottom: 8,
-              }}
-            >
-              {t('targetAgentLabel')}
+          <div className="mb-4">
+            <div className={`mb-2 text-xs font-semibold ${MUTED}`}>{t('targetAgentLabel')}</div>
+            <div className="mb-2 flex flex-wrap gap-2">
+              {AGENT_TARGETS.map((a) => (
+                <button
+                  key={a.id}
+                  onClick={() => onSetAgentTarget(a.id)}
+                  className={`px-3.5 py-2 text-[13px] ${chipClass(a.id === agentTargetId)}`}
+                >
+                  {a.label}
+                </button>
+              ))}
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-              {AGENT_TARGETS.map((a) => {
-                const sel = a.id === agentTargetId;
-                return (
-                  <button
-                    key={a.id}
-                    onClick={() => onSetAgentTarget(a.id)}
-                    style={{
-                      background: sel ? 'rgba(99,102,241,.12)' : 'transparent',
-                      border: `1.5px solid ${sel ? 'var(--accent)' : 'var(--border)'}`,
-                      color: sel ? 'var(--accent2)' : 'var(--muted)',
-                      borderRadius: 9,
-                      padding: '8px 14px',
-                      fontSize: 13,
-                      fontWeight: sel ? 700 : 500,
-                      cursor: 'pointer',
-                      fontFamily: 'inherit',
-                      transition: 'all .15s',
-                    }}
-                  >
-                    {a.label}
-                  </button>
-                );
-              })}
-            </div>
-            <div
-              style={{
-                fontSize: 11,
-                fontFamily: "'JetBrains Mono',ui-monospace,monospace",
-                color: 'var(--accent2)',
-              }}
-            >
+            <div className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400">
               {agentTarget.path}
             </div>
           </div>
@@ -139,14 +95,7 @@ export function ResultSaveSection({
 
           <label
             htmlFor="create-repository"
-            style={{
-              display: 'flex',
-              gap: 8,
-              alignItems: 'flex-start',
-              fontSize: 13,
-              lineHeight: 1.6,
-              marginBottom: 12,
-            }}
+            className="mb-3 flex items-start gap-2 text-[13px] leading-relaxed"
           >
             <input
               id="create-repository"
@@ -154,7 +103,7 @@ export function ResultSaveSection({
               checked={createRepository}
               onChange={(e) => setCreateRepository(e.target.checked)}
               aria-labelledby="create-repository-text"
-              style={{ marginTop: 3 }}
+              className="mt-[3px] accent-indigo-600"
             />
             <span id="create-repository-text">{t('createRepositoryLabel')}</span>
           </label>
@@ -167,13 +116,7 @@ export function ResultSaveSection({
           {result?.degraded && (
             <label
               htmlFor="degraded-ack"
-              style={{
-                display: 'flex',
-                gap: 8,
-                alignItems: 'flex-start',
-                fontSize: 13,
-                lineHeight: 1.6,
-              }}
+              className="flex items-start gap-2 text-[13px] leading-relaxed"
             >
               <input
                 id="degraded-ack"
@@ -181,30 +124,24 @@ export function ResultSaveSection({
                 checked={degradedAck}
                 onChange={(e) => setDegradedAck(e.target.checked)}
                 aria-labelledby="degraded-ack-text"
-                style={{ marginTop: 3 }}
+                className="mt-[3px] accent-indigo-600"
               />
               <span id="degraded-ack-text">{t('degradedAck')}</span>
             </label>
           )}
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button
-              className="btn btn-p"
-              onClick={() => {
+          <div className="flex justify-end">
+            <Button
+              variant="primary"
+              onClickAction={() => {
                 onCreateTheme(createRepository);
                 setCreateRepository(false);
               }}
               disabled={!!result?.degraded && !degradedAck}
               title={result?.degraded && !degradedAck ? t('degradedBlocked') : undefined}
-              style={{
-                background: 'var(--green)',
-                fontSize: 14,
-                padding: '12px 24px',
-                opacity: result?.degraded && !degradedAck ? 0.5 : undefined,
-                cursor: result?.degraded && !degradedAck ? 'not-allowed' : undefined,
-              }}
+              className="disabled:pointer-events-auto!"
             >
               {t('createTheme')}
-            </button>
+            </Button>
           </div>
         </>
       )}

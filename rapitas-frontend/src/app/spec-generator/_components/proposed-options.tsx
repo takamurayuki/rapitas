@@ -3,6 +3,7 @@
 
 import type { DynamicItem } from '../_types/types';
 import { WizardIcon } from './wizard-icons';
+import { MUTED, OptionCard } from './wizard-ui';
 
 interface ProposedOptionsProps {
   /** Options proposed from the user's concept. / 題材から提案された選択肢 */
@@ -42,57 +43,36 @@ export function ProposedOptions({
   if (items.length === 0 && !loading && !degradedReason) return null;
 
   return (
-    <div style={{ marginBottom: 24 }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 7,
-          fontSize: 13,
-          fontWeight: 700,
-          marginBottom: 10,
-        }}
-      >
-        <span style={{ color: 'var(--accent2)', display: 'flex' }}>
+    <div className="mb-6">
+      <div className="mb-2.5 flex items-center gap-[7px] text-[13px] font-semibold">
+        <span className="flex text-indigo-600 dark:text-indigo-400">
           <WizardIcon name="Sparkles" size={16} />
         </span>
         {heading}
       </div>
 
-      {loading && (
-        <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-          お題に合わせた選択肢を考えています…
-        </div>
-      )}
+      {loading && <div className={`text-xs ${MUTED}`}>お題に合わせた選択肢を考えています…</div>}
 
       {items.length > 0 && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10 }}>
-          {items.map((item) => {
-            const isSelected = selected?.includes(item.id) ?? false;
-            return (
-              <div
-                key={item.id}
-                className="card"
-                onClick={() => onPick(item.id)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  borderColor: isSelected ? 'var(--green)' : undefined,
-                }}
-              >
-                <span style={{ color: 'var(--accent2)', display: 'flex', flexShrink: 0 }}>
-                  <WizardIcon name={item.icon} size={20} />
-                </span>
-                <span style={{ fontSize: 14, fontWeight: 600 }}>{item.label}</span>
-              </div>
-            );
-          })}
+        <div className="grid grid-cols-3 gap-2.5">
+          {items.map((item) => (
+            <OptionCard
+              key={item.id}
+              selected={selected?.includes(item.id) ?? false}
+              onClick={() => onPick(item.id)}
+              className="gap-2.5!"
+            >
+              <span className="flex shrink-0 text-indigo-600 dark:text-indigo-400">
+                <WizardIcon name={item.icon} size={20} />
+              </span>
+              <span className="text-sm font-semibold">{item.label}</span>
+            </OptionCard>
+          ))}
         </div>
       )}
 
       {!loading && items.length === 0 && degradedReason && (
-        <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.7 }}>
+        <div className={`text-xs leading-relaxed ${MUTED}`}>
           {degradedReason}
           定番の選択肢から選べます。
         </div>

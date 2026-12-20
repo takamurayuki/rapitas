@@ -5,7 +5,8 @@ import React, { useState } from 'react';
 import type { AppProposal, GenerateResult } from '../_types/types';
 import type { SetupPhase } from '../_hooks/useWizard';
 import type { RepositoryResult } from '../_hooks/useThemeSetup';
-import { GLOBAL_CSS } from '../_utils/styles';
+import { Button } from '@/components/ui/button/Button';
+import { MUTED, PAGE } from './wizard-ui';
 import { AGENT_TARGETS } from '../_utils/constants';
 import { GenerationHistory } from './generation-history';
 import { ResultScoreBand } from './result-score-band';
@@ -86,55 +87,27 @@ export function ResultPhase({
   };
 
   return (
-    <div
-      className="cmd-gen"
-      style={{
-        minHeight: 'calc(100vh - 4rem - 1px)',
-        background: 'var(--bg)',
-        padding: '40px 20px',
-      }}
-    >
-      <style>{GLOBAL_CSS}</style>
-      <div style={{ maxWidth: 820, margin: '0 auto' }} className="fade" ref={topRef}>
+    <div className={`${PAGE} px-5 py-10`}>
+      <div className="mx-auto max-w-[820px]" ref={topRef}>
         {/* Header row */}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'flex-start',
-            marginBottom: 28,
-            flexWrap: 'wrap',
-            gap: 16,
-          }}
-        >
+        <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div
-              style={{
-                fontSize: 10,
-                letterSpacing: '.18em',
-                color: 'var(--accent)',
-                marginBottom: 6,
-              }}
-            >
+            <div className="mb-1.5 text-[10px] tracking-[.18em] text-indigo-600 dark:text-indigo-400">
               {t('resultLabel')}
             </div>
-            <h2 style={{ fontSize: 26, fontWeight: 800, whiteSpace: 'pre-line' }}>
+            <h2 className="whitespace-pre-line text-2xl font-semibold">
               {(t as (k: string, v?: Record<string, unknown>) => string)('resultTitle', {
                 name: pickedProp?.name ?? '',
               })}
             </h2>
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <button
-              className="btn btn-p"
-              onClick={handleCopyActive}
-              style={{ background: copied ? 'var(--green)' : undefined }}
-            >
+          <div className="flex gap-2.5">
+            <Button variant={copied ? 'success' : 'primary'} onClickAction={handleCopyActive}>
               {copied ? t('copyDone') : t('copy')}
-            </button>
-            <button className="btn btn-g" onClick={onRestart}>
+            </Button>
+            <Button variant="outline" onClickAction={onRestart}>
               {t('restart')}
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -164,17 +137,7 @@ export function ResultPhase({
           <GenerationHistory history={history} onSelect={onSelectGeneration} />
         )}
 
-        <p
-          style={{
-            color: 'var(--dimmed)',
-            fontSize: 11,
-            marginTop: 14,
-            textAlign: 'center',
-            fontFamily: "'JetBrains Mono',ui-monospace,monospace",
-          }}
-        >
-          {t('saveInstruction')}
-        </p>
+        <p className={`mt-3.5 text-center text-[11px] ${MUTED}`}>{t('saveInstruction')}</p>
       </div>
     </div>
   );

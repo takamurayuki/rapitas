@@ -18,33 +18,48 @@ export function ScoreRing({ score, label }: ScoreRingProps) {
   const r = 52;
   const circ = 2 * Math.PI * r;
   const fill = circ * (1 - score / 100);
-  const col = score >= 90 ? 'var(--green)' : score >= 75 ? 'var(--amber)' : 'var(--red)';
+  // Full class names so Tailwind can find them at build time.
+  const colour =
+    score >= 90
+      ? {
+          fill: 'fill-emerald-600 dark:fill-emerald-400',
+          stroke: 'stroke-emerald-600 dark:stroke-emerald-400',
+        }
+      : score >= 75
+        ? {
+            fill: 'fill-amber-600 dark:fill-amber-400',
+            stroke: 'stroke-amber-600 dark:stroke-amber-400',
+          }
+        : { fill: 'fill-red-600 dark:fill-red-400', stroke: 'stroke-red-600 dark:stroke-red-400' };
 
   return (
-    <div style={{ textAlign: 'center', marginBottom: 24 }}>
-      <svg width={124} height={124} viewBox="0 0 124 124">
-        <circle cx={62} cy={62} r={r} fill="none" stroke="var(--s3)" strokeWidth={9} />
+    <div className="mb-6 text-center">
+      <svg width={124} height={124} viewBox="0 0 124 124" className="mx-auto">
         <circle
           cx={62}
           cy={62}
           r={r}
           fill="none"
-          stroke={col}
+          className="stroke-zinc-200 dark:stroke-zinc-800"
+          strokeWidth={9}
+        />
+        <circle
+          cx={62}
+          cy={62}
+          r={r}
+          fill="none"
+          className={`${colour.stroke} transition-[stroke-dashoffset] duration-1000`}
           strokeWidth={9}
           strokeDasharray={circ}
           strokeDashoffset={fill}
           strokeLinecap="round"
           transform="rotate(-90 62 62)"
-          style={{ transition: 'stroke-dashoffset 1.2s ease' }}
         />
         <text
           x={62}
           y={56}
           textAnchor="middle"
-          fill={col}
-          fontSize={26}
-          fontFamily="'Outfit',sans-serif"
-          fontWeight={800}
+          className={`${colour.fill} text-[26px] font-semibold`}
         >
           {score}
         </text>
@@ -52,14 +67,12 @@ export function ScoreRing({ score, label }: ScoreRingProps) {
           x={62}
           y={74}
           textAnchor="middle"
-          fill="var(--muted)"
-          fontSize={10}
-          fontFamily="'JetBrains Mono',monospace"
+          className="fill-zinc-600 text-[10px] dark:fill-zinc-400"
         >
           / 100
         </text>
       </svg>
-      <div style={{ fontSize: 11, color: 'var(--muted)' }}>{label}</div>
+      <div className="text-[11px] text-zinc-600 dark:text-zinc-400">{label}</div>
     </div>
   );
 }

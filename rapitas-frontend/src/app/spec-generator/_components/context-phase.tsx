@@ -4,7 +4,9 @@
 import React from 'react';
 import { CONTEXT_FIELDS } from '../_utils/constants';
 import type { ProjectContext } from '../_types/types';
+import { Input } from '@/components/ui/input';
 import { PageWrap } from './page-wrap';
+import { MUTED } from './wizard-ui';
 
 interface ContextPhaseProps {
   topRef: React.RefObject<HTMLDivElement | null>;
@@ -55,35 +57,27 @@ export function ContextPhase({
       onNext={onGenerate}
       nextLabel={t('contextGenerate')}
     >
-      <div style={{ maxWidth: 760, margin: '0 auto' }}>
-        <p style={{ fontSize: 14, fontWeight: 700, marginBottom: 16 }}>{appName}</p>
+      <div className="mx-auto max-w-[760px]">
+        <p className="mb-4 text-sm font-semibold">{appName}</p>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="flex flex-col gap-4">
           {CONTEXT_FIELDS.map((key) => (
-            <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <label htmlFor={`ctx-${key}`} style={{ fontSize: 13, fontWeight: 700 }}>
+            <div key={key} className="flex flex-col gap-1.5">
+              <label htmlFor={`ctx-${key}`} className="text-[13px] font-semibold">
                 {t(`contextField_${key}`)}
               </label>
-              <input
+              <Input
                 id={`ctx-${key}`}
                 type="text"
                 value={context[key] ?? ''}
                 onChange={(e) => onSetField(key, e.target.value)}
                 placeholder={t(`contextHint_${key}`)}
-                style={{
-                  padding: '9px 12px',
-                  borderRadius: 8,
-                  border: '1px solid var(--border)',
-                  background: 'var(--card)',
-                  color: 'inherit',
-                  fontSize: 14,
-                }}
               />
             </div>
           ))}
         </div>
 
-        <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 18, lineHeight: 1.7 }}>
+        <p className={`mt-[18px] text-xs leading-relaxed ${MUTED}`}>
           {(t as (k: string, v?: Record<string, unknown>) => string)('contextProgress', {
             answered,
             total: CONTEXT_FIELDS.length,
