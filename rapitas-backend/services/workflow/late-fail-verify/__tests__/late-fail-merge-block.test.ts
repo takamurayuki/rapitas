@@ -39,6 +39,8 @@ const prisma = new Proxy(db, {
 });
 
 const logger = { info() {}, debug() {}, warn() {}, error() {}, fatal() {} };
+// The completion's outcome evaluation is out of scope here; keep the real one off.
+mock.module('../../completion-outcome', () => ({ recordCompletionOutcome: async () => {} }));
 mock.module('../../../../config/database', () => ({ prisma }));
 mock.module('../../../../config/logger', () => ({
   logger,

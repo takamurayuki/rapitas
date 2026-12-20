@@ -12,6 +12,7 @@
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { recordTransition } from '../transition-recorder';
+import { recordCompletionOutcome } from '../completion-outcome';
 import { holdForHumanReview, type ReviewHoldDetails } from '../review-hold';
 import { verifierConfirmedForCompletion } from '../verifier-completion-check';
 import { blockTaskOrRecordReason } from '../blocked-write-support';
@@ -237,6 +238,7 @@ export async function settlePublication(p: {
       })
       .catch(() => ({ count: 0 }));
     if (completed.count === 0) return 'already_moved';
+    void recordCompletionOutcome(taskId);
     await recordTransition({
       taskId,
       fromStatus: 'verify_done',

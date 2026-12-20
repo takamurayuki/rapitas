@@ -13,6 +13,7 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { readWorkflowFile } from './workflow-file-utils';
 import { recordTransition } from './transition-recorder';
+import { recordCompletionOutcome } from './completion-outcome';
 import { taskHasLinkedPr } from './workflow-cli-executor-helpers';
 import { PR_RETRY_LIGHTWEIGHT_CAUSE } from './blocked-task-policy';
 import { isAwaitingRequiredMerge } from './verify-settle-artifact-recovery';
@@ -229,6 +230,7 @@ export async function attemptPrOnlyRecovery(taskId: number): Promise<BlockedPrRe
     );
     return 'completed';
   }
+  void recordCompletionOutcome(taskId);
 
   await recordTransition({
     taskId,
