@@ -21,6 +21,7 @@ import {
   type SelfCheckDeps,
   type SelfCheckRecord,
 } from '../../../../services/workflow/self-check';
+import { mergeEntryPreview } from '../../../../services/workflow/entry-point-check/entry-point-preview';
 
 const log = createLogger('routes:workflow:self-check');
 
@@ -145,7 +146,11 @@ export async function handleSelfCheck(
   try {
     // Judge as if this record were already stored, then store it with that decision.
     const withRecord: SelfCheckDeps = { ...deps, loadRecord: async () => parsed.record };
-    const { decision } = await evaluateHandoff(taskId, worktreePath, withRecord);
+    const handoff = await evaluateHandoff(taskId, worktreePath, withRecord);
+    // NOTE: Merged here, not in evaluateHandoff — the implementer's post-processing
+    // would otherwise hold on these rows before entry-point-hold records its return.
+    const entry = await deps.previewEntryPoints?.(taskId, worktreePath);
+    const decision = entry ? mergeEntryPreview(handoff.decision, entry) : handoff.decision;
     await save(taskId, parsed.record, decision);
     return { success: true, ...decision };
   } catch (err) {

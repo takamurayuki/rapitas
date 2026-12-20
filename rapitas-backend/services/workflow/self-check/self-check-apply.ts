@@ -26,6 +26,7 @@ import { buildHoldQuestion } from './self-check-question';
 import { failClosedHandoff, type FailClosedStage } from './self-check-block';
 import { taskExecutionFilter } from '../auto-run/task-execution-sessions';
 import { resolveReportVerdict } from '../report-deliverable/report-declaration';
+import type { EntryPreview } from '../entry-point-check/entry-point-preview';
 
 /** Fail-closed stop applied when the handoff cannot be decided (self-check-block.ts). */
 type FailClosed = (taskId: number, stage: FailClosedStage, err: unknown) => Promise<void>;
@@ -46,6 +47,8 @@ export interface SelfCheckDeps {
   /** True for a declared report task with a confirmed empty diff (task 1866). */
   reportExempt?(taskId: number, worktreePath: string): Promise<boolean>;
   latestJob(taskId: number): Promise<HandoffJob | null>;
+  /** Entry rows no test mentions, shown by POST /self-check only (task 2130). */
+  previewEntryPoints?(taskId: number, worktreePath: string): Promise<EntryPreview>;
   loadRecord(taskId: number): Promise<SelfCheckRecord | null>;
   currentFingerprint(taskId: number, worktreePath: string): Promise<string | null>;
   causesNewestFirst(taskId: number): Promise<string[]>;
@@ -80,6 +83,11 @@ export function defaultSelfCheckDeps(): SelfCheckDeps {
     reportExempt: async (taskId, worktreePath) =>
       (await resolveReportVerdict(taskId, worktreePath)).kind === 'exempt',
     latestJob: async (taskId) => (await import('../verification-job-store')).getLatestJob(taskId),
+    previewEntryPoints: async (taskId, worktreePath) =>
+      (await import('../entry-point-check/entry-point-preview')).previewEntryRows(
+        taskId,
+        worktreePath,
+      ),
     loadRecord: loadSelfCheckRecord,
     currentFingerprint: async (taskId, worktreePath) => {
       const { buildCacheInputs, computeVerificationCacheKey } =
