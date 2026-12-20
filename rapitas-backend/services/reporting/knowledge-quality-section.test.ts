@@ -197,6 +197,18 @@ describe('knowledge-quality section in runDailyReport', () => {
     expect((await report()).body).toContain('| 似た知識の束 | 11束 |');
   });
 
+  // Entry of findMergeClusters outside the nightly merge: knowledge-quality-section's count.
+  it('counts only the clusters findMergeClusters yields for knowledge-quality-section', async () => {
+    seedPairs(3);
+    // One pair in another theme, and two lone entries that are seeds without a cluster.
+    for (const c of db.candidates.slice(4)) c.themeId = 2;
+    for (const id of [7, 8]) {
+      db.candidates.push({ id, ...CANDIDATE });
+      vectors.set(id, { embedding: id === 7 ? [1, 1, 0] : [0, 1, 1], model: 'm' });
+    }
+    expect((await report()).body).toContain('| 似た知識の束 | 3束 |');
+  });
+
   it('shows 未計測 with no saved eval and 対象なし with an empty denominator', async () => {
     const { body } = await report();
     expect(body).toContain('| 想起の評価（1606） | 未計測 |');

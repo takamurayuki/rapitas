@@ -116,6 +116,7 @@ describe('runKnowledgeSleep', () => {
     const recorded: Array<Record<string, unknown>> = [];
     const summary = await runKnowledgeSleep(NOW, {
       readCursor: async () => 7,
+      readMergeCursor: async () => null,
       recon: async () => {
         calls.push('recon');
         throw new Error('boom');
@@ -141,6 +142,8 @@ describe('runKnowledgeSleep', () => {
           restored: 0,
           reembedded: 0,
           timedOut: false,
+          errored: 0,
+          nextCursor: null,
         };
       },
       record: async (payload) => {
