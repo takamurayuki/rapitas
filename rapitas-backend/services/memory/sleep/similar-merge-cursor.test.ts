@@ -123,10 +123,24 @@ function withClusters(n: number) {
 describe('runSimilarMerge resume position', () => {
   test('resumes from the 11th cluster after a timeout', async () => {
     const s = withClusters(30);
-    s.answer = (call) => (call <= 10 ? Promise.resolve(null) : HANG);
+    let answerLate: (summary: { title: string; content: string }) => void = () => {};
+    const late = new Promise<{ title: string; content: string }>((r) => (answerLate = r));
+    s.answer = (call) => (call <= 10 ? Promise.resolve(null) : late);
     const first = await s.run(100, 500);
     expect(first.timedOut).toBe(true);
     expect(first.skippedLlm).toBe(10);
+
+    const { rows } = s.fake.tables.knowledgeEntry;
+    const before = structuredClone(rows);
+    answerLate({ title: '統合', content: '本文' });
+    // A macrotask later, any write chained on the late summary has run.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rows).toHaveLength(60);
+    expect(rows.filter((r) => r.id === 21 || r.id === 22).map((r) => r.forgettingStage)).toEqual([
+      'active',
+      'active',
+    ]);
+    expect(rows).toEqual(before);
 
     s.answer = () => Promise.resolve(null);
     await s.run();
