@@ -240,3 +240,19 @@ describe('buildImplementerConstraints ask-Rapi-first rule (task 1605)', () => {
     },
   );
 });
+
+// A commit made after the self-check changes the fingerprint, so the handoff was
+// held as `stale_self_verification` although no code had changed.
+describe('buildImplementerConstraints commit-after-ready rule', () => {
+  test('ja: commit before self-verification and change nothing after ready', () => {
+    const text = buildImplementerConstraints(2134, 'ja');
+    expect(text).toContain('コミットするなら自己検証の前に済ませ');
+    expect(text).toContain('`ready:true` のあとは編集もコミットもせずに終えて');
+  });
+
+  test('en: the same rule in English', () => {
+    const text = buildImplementerConstraints(2134, 'en');
+    expect(text).toContain('If you commit, commit before self-verification');
+    expect(text).toContain('after `ready:true`, neither edit nor commit');
+  });
+});
