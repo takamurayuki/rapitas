@@ -395,7 +395,8 @@ const markWriteOptions = (code) =>
 /** Forms the older rules miss. Called only when they allowed the command, so no kind changes. */
 function missedKind(form, ctx) {
   const { norm, at } = primaryForm(form, ctx);
-  const asCd = norm.replace(/\bpush-location\b/g, 'cd');
+  // Only the verb: a folder of the same name (after `/`) must keep naming primary.
+  const asCd = norm.replace(/(?<![\w/.:-])push-location(?=\s)/g, 'cd');
   const moved = asCd !== norm && pathKind(asCd, ctx);
   if (moved) return moved;
   const tarDir = new RegExp(`\\s-_dir\\s+["']?${at}`);

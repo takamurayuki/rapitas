@@ -311,6 +311,18 @@ test('gap 2: Push-Location is judged like cd', () => {
   );
 });
 
+test('gap 2: a folder named push-location is not read as the verb', () => {
+  for (const root of ['/home/u/push-location', 'C:/Projects/push-location']) {
+    const over = { primaryRoot: root, guardRepoRoot: root, cwd: `${root}/.worktrees/t1` };
+    const enter = [`Push-Location ${root}`, 'Push-Location ../..'];
+    for (const cd of enter) {
+      expectAll([`${cd}; python fix.py`, `${cd} && python fix.py`], 'primary_mutation', over);
+      expectAll([`${cd}; git status`], 'primary_readonly', over);
+    }
+    expectAll([`Push-Location ${over.cwd}; python fix.py`], null, over);
+  }
+});
+
 test('gap 3: tee into primary', () => {
   expectAll(
     [
