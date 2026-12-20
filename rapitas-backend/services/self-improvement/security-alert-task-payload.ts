@@ -5,6 +5,7 @@
  * (title, marker line, goals, constraints, acceptance criteria).
  * Not responsible for deciding whether to file or for creating the task.
  */
+import { LOCKFILE_UPDATE_WITHOUT_INSTALL } from '../memory/concern-task-spec-osv';
 import type { CreateTaskInput } from '../task/task-mutation.types';
 import { TITLE_PREFIX, formatMarker, type AlertGroup } from './security-alert-tasks';
 
@@ -69,7 +70,8 @@ export function buildSecurityTaskPayload(
     '対象は警告に挙げた範囲に限る。無関係な変更を混ぜない。',
     ...(isDep
       ? [
-          'worktree で install を実行しない（npm / bun / pnpm の install、ci、--frozen-lockfile を含む）。ロックファイルの更新方法が無ければ、質問で止める。',
+          'worktree で install を実行しない（npm / bun / pnpm の install、ci、--frozen-lockfile を含む）。',
+          LOCKFILE_UPDATE_WITHOUT_INSTALL,
         ]
       : []),
   ];

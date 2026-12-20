@@ -131,6 +131,17 @@ describe('specForConcernSource', () => {
   });
 });
 
+describe('specForConcernSource — osv advisory', () => {
+  test('osv advisory constraints give the lockfile edit procedure', () => {
+    const spec = specForConcernSource('ci_watch', 'osv-scanner:advisories');
+    const constraints = (spec?.constraints ?? []).join('\n');
+    expect(constraints).toContain('https://registry.npmjs.org/<パッケージ>/<版>');
+    expect(constraints).toContain('ファイルを直接編集して版を上げる');
+    expect(constraints).toContain('何も書き換えず質問で止まる');
+    expect(constraints).toContain('これ以外の形式のロックファイル');
+  });
+});
+
 describe('specForConcernSource — guard-incident', () => {
   test('ガード違反由来の懸念にも仕様を与える', () => {
     const spec = specForConcernSource('guard-incident');

@@ -17,6 +17,14 @@ const NO_EXCLUDE = 'osv-scanner の除外に足して緑にしない';
 const FIXED_OR_NEWER = '表の各行が修正版以上';
 
 /**
+ * How to bump an npm-family lockfile in a worktree. Shared by the auto-filed
+ * dependency tasks: without a named operation, plans prescribe `--lockfile-only`
+ * installs that the guard hook denies (task 2033).
+ */
+export const LOCKFILE_UPDATE_WITHOUT_INSTALL =
+  'npm 系のロックファイル（bun.lock、package-lock.json、pnpm-lock.yaml）は、install 系コマンド（install / ci / update、--lockfile-only、--package-lock-only を含む）を使わず、ファイルを直接編集して版を上げる。https://registry.npmjs.org/<パッケージ>/<版> を curl で取得し、旧版の該当箇所の版・URL・integrity だけを新版の値に書き換える（版の下限を固定する場合は overrides を設定ファイルとロックファイルの両方に書く）。新旧で依存欄・bin・engines・os・cpu・libc が違う、新しいパッケージが要る、依存元の範囲が新版を受け付けない、新版がロックファイルに既にある、のいずれかなら何も書き換えず質問で止まる。これ以外の形式のロックファイルを install せずに更新できない場合も、質問で止まる。';
+
+/**
  * Goals, constraints and criteria of a dependency-vulnerability fix.
  *
  * @returns The spec / タスク仕様
@@ -30,7 +38,7 @@ export function osvAdvisorySpec(): ConcernTaskSpec {
       NO_EXCLUDE,
       FIXED_OR_NEWER,
       FILE_SIZE,
-      'install せずにロックファイルを更新できない場合は、質問で止まる',
+      LOCKFILE_UPDATE_WITHOUT_INSTALL,
     ],
     acceptanceCriteria: [
       CHANGE_SCOPE,
