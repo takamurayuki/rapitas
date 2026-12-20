@@ -96,9 +96,24 @@ function setup(n: number) {
 describe('runKnowledgeSleep merge position', () => {
   test('resumes from the 11th cluster through runKnowledgeSleep', async () => {
     const s = setup(30);
-    s.answer = (call) => (call <= 10 ? Promise.resolve(null) : new Promise<never>(() => {}));
+    let answerLate: (summary: { title: string; content: string }) => void = () => {};
+    const late = new Promise<{ title: string; content: string }>((r) => (answerLate = r));
+    s.answer = (call) => (call <= 10 ? Promise.resolve(null) : late);
     await s.night();
     expect(s.seeds).toHaveLength(11);
+
+    const { rows } = s.fake.tables.knowledgeEntry;
+    // Taken here because other nightly stages may add rows of their own.
+    const before = structuredClone(rows);
+    answerLate({ title: '統合', content: '本文' });
+    // A macrotask later, any write chained on the late summary has run.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rows).toHaveLength(before.length);
+    expect(rows.filter((r) => r.id === 21 || r.id === 22).map((r) => r.forgettingStage)).toEqual([
+      'active',
+      'active',
+    ]);
+    expect(rows).toEqual(before);
 
     s.answer = () => Promise.resolve(null);
     await s.night();
