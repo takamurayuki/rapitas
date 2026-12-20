@@ -3998,6 +3998,7 @@
   },
   "specGenerator": {
     "wizardLabel": "PROJECT SPEC GENERATOR",
+    "heroSubtitle": "Create a project spec from what you want to build",
     "heroTitle": "What kind of app\ndo you want to build?",
     "heroDescription": "Just select options and AI will\npropose app concepts,",
     "heroHighlight": "all the way to implementation-ready design",

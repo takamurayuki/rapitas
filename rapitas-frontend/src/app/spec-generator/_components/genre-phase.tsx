@@ -8,6 +8,7 @@ import { WizardIcon } from './wizard-icons';
 import type { DynamicItem } from '../_types/types';
 import { ProposedOptions } from './proposed-options';
 import { ConceptChip } from './concept-chip';
+import { OptionCard } from './wizard-ui';
 
 interface GenrePhaseProps {
   topRef: React.RefObject<HTMLDivElement | null>;
@@ -57,30 +58,16 @@ export function GenrePhase({
         degradedReason={proposedReason}
       />
 
-      {hasProposals && (
-        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10 }}>定番から選ぶ</div>
-      )}
+      {hasProposals && <div className="mb-2.5 text-[13px] font-semibold">定番から選ぶ</div>}
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(3,1fr)',
-          gap: 10,
-          marginBottom: 36,
-        }}
-      >
+      <div className="mb-9 grid grid-cols-3 gap-2.5">
         {GENRES.map((g) => (
-          <div
-            key={g.id}
-            className="card"
-            onClick={() => onSelectGenre(g.id)}
-            style={{ display: 'flex', alignItems: 'center', gap: 10 }}
-          >
-            <span style={{ color: 'var(--accent)', display: 'flex', flexShrink: 0 }}>
+          <OptionCard key={g.id} onClick={() => onSelectGenre(g.id)} className="gap-2.5!">
+            <span className="flex shrink-0 text-indigo-600 dark:text-indigo-400">
               <WizardIcon name={g.icon} size={20} />
             </span>
-            <span style={{ fontSize: 14, fontWeight: 600 }}>{t('genre_' + g.id)}</span>
-          </div>
+            <span className="text-sm font-semibold">{t('genre_' + g.id)}</span>
+          </OptionCard>
         ))}
       </div>
     </PageWrap>

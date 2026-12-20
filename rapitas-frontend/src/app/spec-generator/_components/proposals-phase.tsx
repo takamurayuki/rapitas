@@ -4,8 +4,9 @@
 import React from 'react';
 import { Star } from 'lucide-react';
 import type { AppProposal } from '../_types/types';
-import { GLOBAL_CSS } from '../_utils/styles';
+import { Button } from '@/components/ui/button/Button';
 import { CheckIcon } from './icons';
+import { MUTED, PAGE, SURFACE, selectableClass } from './wizard-ui';
 
 interface ProposalsPhaseProps {
   topRef: React.RefObject<HTMLDivElement | null>;
@@ -22,13 +23,15 @@ interface ProposalsPhaseProps {
 }
 
 /**
- * Returns the CSS color variable for a given difficulty string.
+ * Returns the badge classes for a given difficulty string.
  *
  * @param d - difficulty value: 'easy' | 'medium' | 'hard' / 難易度値
- * @returns CSS custom property string / CSSカスタムプロパティ文字列
+ * @returns class string / クラス文字列
  */
-function diffColor(d: string): string {
-  return d === 'easy' ? 'var(--green)' : d === 'medium' ? 'var(--amber)' : 'var(--red)';
+function diffClass(d: string): string {
+  if (d === 'easy') return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400';
+  if (d === 'medium') return 'bg-amber-500/10 text-amber-600 dark:text-amber-400';
+  return 'bg-red-500/10 text-red-600 dark:text-red-400';
 }
 
 /**
@@ -47,152 +50,56 @@ export function ProposalsPhase({
   onGenerate,
 }: ProposalsPhaseProps) {
   return (
-    <div
-      className="cmd-gen"
-      style={{
-        minHeight: 'calc(100vh - 4rem - 1px)',
-        background: 'var(--bg)',
-        padding: '40px 20px',
-        fontFamily: "'Outfit',sans-serif",
-      }}
-    >
-      <style>{GLOBAL_CSS}</style>
-      <div style={{ maxWidth: 680, margin: '0 auto' }} className="fade" ref={topRef}>
-        <div style={{ marginBottom: 32 }}>
-          <div
-            style={{
-              fontSize: 10,
-              letterSpacing: '.18em',
-              color: 'var(--accent)',
-              marginBottom: 8,
-            }}
-          >
+    <div className={`${PAGE} px-5 py-10`}>
+      <div className="mx-auto max-w-[680px]" ref={topRef}>
+        <div className="mb-8">
+          <div className="mb-2 text-[10px] tracking-[.18em] text-indigo-600 dark:text-indigo-400">
             STEP 5 / 5
           </div>
-          <h2
-            style={{
-              fontFamily: "'Outfit',sans-serif",
-              fontSize: 26,
-              fontWeight: 800,
-              marginBottom: 6,
-            }}
-          >
-            {t('proposalsTitle')}
-          </h2>
-          <p style={{ color: 'var(--muted)', fontSize: 13 }}>{t('proposalsDescription')}</p>
+          <h2 className="mb-1.5 text-2xl font-semibold">{t('proposalsTitle')}</h2>
+          <p className={`text-[13px] ${MUTED}`}>{t('proposalsDescription')}</p>
         </div>
 
         {proposals.length === 0 && (
-          <div
-            style={{
-              border: '1px solid var(--border)',
-              borderRadius: 12,
-              padding: '32px 24px',
-              textAlign: 'center',
-              marginBottom: 32,
-              background: 'var(--s1)',
-            }}
-          >
-            <div style={{ fontSize: 32, marginBottom: 12 }}>&#x26A0;&#xFE0F;</div>
+          <div className={`mb-8 px-6 py-8 text-center ${SURFACE}`}>
+            <div className="mb-3 text-[32px]">&#x26A0;&#xFE0F;</div>
             {aiErrorMessage ? (
-              <p
-                style={{
-                  color: 'var(--danger, #ef4444)',
-                  fontSize: 13,
-                  lineHeight: 1.6,
-                  marginBottom: 20,
-                  padding: '12px 16px',
-                  background: 'var(--danger-bg, rgba(239, 68, 68, 0.1))',
-                  borderRadius: 8,
-                  border: '1px solid var(--danger-border, rgba(239, 68, 68, 0.2))',
-                }}
-              >
+              <p className="mb-5 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-[13px] leading-relaxed text-red-600 dark:text-red-400">
                 {aiErrorMessage}
               </p>
             ) : (
-              <p
-                style={{
-                  color: 'var(--muted)',
-                  fontSize: 13,
-                  lineHeight: 1.8,
-                  marginBottom: 20,
-                }}
-              >
-                {t('proposalsEmpty')}
-              </p>
+              <p className={`mb-5 text-[13px] leading-loose ${MUTED}`}>{t('proposalsEmpty')}</p>
             )}
-            <button className="btn btn-p" onClick={onRegenerate}>
+            <Button variant="primary" onClickAction={onRegenerate}>
               {t('retry')}
-            </button>
+            </Button>
           </div>
         )}
 
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 16,
-            marginBottom: 32,
-          }}
-        >
-          {proposals.map((p, i) => {
+        <div className="mb-8 flex flex-col gap-4">
+          {proposals.map((p) => {
             const picked = pickedProp?.id === p.id;
             return (
               <div
                 key={p.id}
-                className={`prop-card ${picked ? 'picked' : ''} fade stagger-${i + 1}`}
+                data-selected={picked}
+                className={`relative cursor-pointer rounded-lg border px-6 py-5 transition-colors ${selectableClass(picked)}`}
                 onClick={() => onPick(p)}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-start',
-                    marginBottom: 10,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div
-                      style={{
-                        width: 36,
-                        height: 36,
-                        borderRadius: 9,
-                        background: `rgba(99,102,241,${0.1 + i * 0.08})`,
-                        border: '1px solid rgba(99,102,241,.25)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontWeight: 800,
-                        fontSize: 16,
-                        color: 'var(--accent2)',
-                        flexShrink: 0,
-                      }}
-                    >
+                <div className="mb-2.5 flex items-start justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-base font-semibold text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300">
                       {p.id}
                     </div>
                     <div>
-                      <div style={{ fontWeight: 700, fontSize: 17 }}>{p.name}</div>
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: 'var(--accent2)',
-                          marginTop: 1,
-                        }}
-                      >
+                      <div className="text-[17px] font-semibold">{p.name}</div>
+                      <div className="mt-px text-xs text-indigo-600 dark:text-indigo-400">
                         {p.tagline}
                       </div>
                     </div>
                   </div>
                   <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 600,
-                      padding: '3px 10px',
-                      borderRadius: 6,
-                      background: `rgba(${p.difficulty === 'easy' ? '74,222,128' : p.difficulty === 'medium' ? '251,191,36' : '248,113,113'},.12)`,
-                      color: diffColor(p.difficulty),
-                      flexShrink: 0,
-                    }}
+                    className={`shrink-0 rounded-md px-2.5 py-0.5 text-[11px] font-semibold ${diffClass(p.difficulty)}`}
                   >
                     {p.difficulty === 'easy'
                       ? t('difficultyEasy')
@@ -202,52 +109,24 @@ export function ProposalsPhase({
                   </span>
                 </div>
 
-                <p
-                  style={{
-                    fontSize: 13,
-                    color: 'var(--muted)',
-                    lineHeight: 1.7,
-                    marginBottom: 10,
-                  }}
-                >
-                  {p.concept}
-                </p>
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: 'var(--accent2)',
-                    marginBottom: 10,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                  }}
-                >
-                  <Star size={13} strokeWidth={1.75} style={{ flexShrink: 0 }} />
+                <p className={`mb-2.5 text-[13px] leading-relaxed ${MUTED}`}>{p.concept}</p>
+                <div className="mb-2.5 flex items-center gap-1.5 text-xs text-indigo-600 dark:text-indigo-400">
+                  <Star size={13} strokeWidth={1.75} className="shrink-0" />
                   <span>{p.unique}</span>
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                <div className="flex flex-wrap gap-2">
                   {(p.tech_hint || []).map((hint) => (
-                    <span key={hint} className="tag tag-accent" style={{ fontSize: 10 }}>
+                    <span
+                      key={hint}
+                      className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"
+                    >
                       {hint}
                     </span>
                   ))}
                 </div>
 
                 {picked && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: 14,
-                      right: 14,
-                      width: 22,
-                      height: 22,
-                      borderRadius: '50%',
-                      background: 'var(--accent)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
+                  <div className="absolute right-3.5 top-3.5 flex h-[22px] w-[22px] items-center justify-center rounded-full bg-indigo-600">
                     <CheckIcon />
                   </div>
                 )}
@@ -256,20 +135,13 @@ export function ProposalsPhase({
           })}
         </div>
 
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 12,
-          }}
-        >
-          <button className="btn btn-g" onClick={onRegenerate}>
+        <div className="flex flex-wrap justify-between gap-3">
+          <Button variant="outline" onClickAction={onRegenerate}>
             {t('otherProposals')}
-          </button>
-          <button className="btn btn-p" disabled={!pickedProp} onClick={onGenerate}>
+          </Button>
+          <Button variant="primary" disabled={!pickedProp} onClickAction={onGenerate}>
             {t('generateClaudeMd')}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

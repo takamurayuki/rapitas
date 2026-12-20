@@ -2,6 +2,9 @@
 // concept-chip
 
 import { useState } from 'react';
+import { Button } from '@/components/ui/button/Button';
+import { Input } from '@/components/ui/input';
+import { MUTED } from './wizard-ui';
 
 interface ConceptChipProps {
   /** The user's own words about what they want to build. / 題材 */
@@ -33,22 +36,11 @@ export function ConceptChip({ concept, onChange }: ConceptChipProps) {
   };
 
   return (
-    <div
-      style={{
-        border: '1px solid var(--border)',
-        borderRadius: 10,
-        padding: '10px 12px',
-        marginBottom: 20,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        flexWrap: 'wrap',
-      }}
-    >
-      <span style={{ fontSize: 12, color: 'var(--muted)', flexShrink: 0 }}>お題</span>
+    <div className="mb-5 flex flex-wrap items-center gap-2.5 rounded-lg border border-zinc-200 px-3 py-2.5 dark:border-zinc-800">
+      <span className={`shrink-0 text-xs ${MUTED}`}>お題</span>
       {editing ? (
         <>
-          <input
+          <Input
             type="text"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -61,40 +53,25 @@ export function ConceptChip({ concept, onChange }: ConceptChipProps) {
             }}
             aria-label="お題"
             autoFocus
-            style={{
-              flex: 1,
-              minWidth: 200,
-              padding: '7px 10px',
-              borderRadius: 8,
-              border: '1px solid var(--border)',
-              background: 'var(--card)',
-              color: 'inherit',
-              fontSize: 13,
-            }}
+            className="h-8 min-w-[200px] flex-1"
           />
-          <button
-            type="button"
-            className="btn btn-g"
-            onClick={commit}
-            style={{ fontSize: 12, padding: '5px 12px' }}
-          >
+          <Button variant="outline" size="sm" onClickAction={commit}>
             反映
-          </button>
+          </Button>
         </>
       ) : (
         <>
-          <span style={{ flex: 1, minWidth: 180, fontSize: 13, lineHeight: 1.6 }}>{concept}</span>
-          <button
-            type="button"
-            className="btn btn-g"
-            onClick={() => {
+          <span className="min-w-[180px] flex-1 text-[13px] leading-relaxed">{concept}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClickAction={() => {
               setDraft(concept);
               setEditing(true);
             }}
-            style={{ fontSize: 12, padding: '5px 12px' }}
           >
             変更
-          </button>
+          </Button>
         </>
       )}
     </div>

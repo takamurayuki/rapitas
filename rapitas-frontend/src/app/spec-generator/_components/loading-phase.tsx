@@ -2,7 +2,8 @@
 // loading-phase
 
 import React from 'react';
-import { GLOBAL_CSS } from '../_utils/styles';
+import { Loader2 } from 'lucide-react';
+import { MUTED, PAGE } from './wizard-ui';
 
 interface LoadingPhaseProps {
   topRef: React.RefObject<HTMLDivElement | null>;
@@ -21,88 +22,31 @@ interface LoadingPhaseProps {
  */
 export function LoadingPhase({ topRef, t, variant }: LoadingPhaseProps) {
   return (
-    <div
-      className="cmd-gen"
-      style={{
-        minHeight: 'calc(100vh - 4rem - 1px)',
-        background: 'var(--bg)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '32px 20px',
-      }}
-    >
-      <style>{GLOBAL_CSS}</style>
-      <div style={{ textAlign: 'center' }} ref={topRef}>
-        <div className="spin" style={{ margin: '0 auto 28px' }} />
-        <h2
-          style={{
-            fontFamily: "'Outfit',sans-serif",
-            fontSize: 22,
-            marginBottom: 12,
-          }}
-        >
+    <div className={`${PAGE} flex items-center justify-center px-5 py-8`}>
+      <div className="text-center" ref={topRef}>
+        <Loader2 className="mx-auto mb-7 h-10 w-10 animate-spin text-indigo-600 dark:text-indigo-400" />
+        <h2 className="mb-3 text-xl font-semibold">
           {variant === 'proposing' ? t('proposingTitle') : t('generatingTitle')}
         </h2>
 
         {variant === 'proposing' && (
-          <p
-            style={{
-              color: 'var(--muted)',
-              fontSize: 13,
-              lineHeight: 1.9,
-              whiteSpace: 'pre-line',
-            }}
-          >
+          <p className={`whitespace-pre-line text-[13px] leading-loose ${MUTED}`}>
             {t('proposingDescription')}
           </p>
         )}
 
         {variant === 'generating' && (
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-              marginTop: 28,
-              textAlign: 'left',
-            }}
-          >
+          <div className="mt-7 flex flex-col gap-2.5 text-left">
             {[
               t('generatingStep1'),
               t('generatingStep2'),
               t('generatingStep3'),
               t('generatingStep4'),
               t('generatingStep5'),
-            ].map((step, i) => (
-              <div
-                key={step}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  opacity: 0,
-                  animation: `fadeUp .4s ${i * 0.25}s both`,
-                }}
-              >
-                <div
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    background: 'var(--accent)',
-                    flexShrink: 0,
-                  }}
-                />
-                <span
-                  style={{
-                    color: 'var(--muted)',
-                    fontSize: 12,
-                    fontFamily: "'JetBrains Mono',monospace",
-                  }}
-                >
-                  {step}
-                </span>
+            ].map((step) => (
+              <div key={step} className="flex items-center gap-2.5">
+                <div className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+                <span className={`text-xs ${MUTED}`}>{step}</span>
               </div>
             ))}
           </div>

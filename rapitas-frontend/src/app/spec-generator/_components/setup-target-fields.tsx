@@ -11,8 +11,10 @@
  *
  * NOT responsible for performing the setup — result-phase owns that action.
  */
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { API_BASE_URL } from '@/utils/api';
+import { Input } from '@/components/ui/input';
+import { MUTED, chipClass } from './wizard-ui';
 
 interface Category {
   id: number;
@@ -29,14 +31,9 @@ interface SetupTargetFieldsProps {
   onSetBasePath: (value: string) => void;
 }
 
-const labelStyle: React.CSSProperties = {
-  fontSize: 12,
-  fontWeight: 600,
-  color: 'var(--muted)',
-  marginBottom: 8,
-};
+const LABEL_CLASS = `mb-2 text-xs font-semibold ${MUTED}`;
 
-const hintStyle: React.CSSProperties = { fontSize: 11, color: 'var(--muted)', marginTop: 6 };
+const HINT_CLASS = `mt-1.5 text-[11px] ${MUTED}`;
 
 /**
  * Renders the category picker and output-folder input.
@@ -70,44 +67,33 @@ export function SetupTargetFields({
   return (
     <>
       {categories.length > 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <div style={labelStyle}>カテゴリ</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div className="mb-4">
+          <div className={LABEL_CLASS}>カテゴリ</div>
+          <div className="flex flex-wrap gap-2">
             {categories.map((c) => {
               const selected = c.id === categoryId;
               return (
                 <button
                   key={c.id}
                   onClick={() => onSetCategoryId(selected ? null : c.id)}
-                  style={{
-                    background: selected ? 'rgba(99,102,241,.12)' : 'transparent',
-                    border: `1.5px solid ${selected ? 'var(--accent)' : 'var(--border)'}`,
-                    color: selected ? 'var(--accent2)' : 'var(--muted)',
-                    borderRadius: 9,
-                    padding: '8px 14px',
-                    fontSize: 13,
-                    fontWeight: selected ? 700 : 500,
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    transition: 'all .15s',
-                  }}
+                  className={`px-3.5 py-2 text-[13px] ${chipClass(selected)}`}
                 >
                   {c.name}
                 </button>
               );
             })}
           </div>
-          <div style={hintStyle}>
+          <div className={HINT_CLASS}>
             未選択なら「開発」になります。開発以外を選ぶと自動実行の対象外になります。
           </div>
         </div>
       )}
 
-      <div style={{ marginBottom: 16 }}>
-        <label htmlFor="scaffold-base-path" style={{ ...labelStyle, display: 'block' }}>
+      <div className="mb-4">
+        <label htmlFor="scaffold-base-path" className={`block ${LABEL_CLASS}`}>
           出力先フォルダ
         </label>
-        <input
+        <Input
           id="scaffold-base-path"
           type="text"
           value={basePath}
@@ -117,19 +103,9 @@ export function SetupTargetFields({
           // control-has-associated-label does not accept htmlFor alone here.
           aria-label="出力先フォルダ"
           spellCheck={false}
-          style={{
-            width: '100%',
-            boxSizing: 'border-box',
-            background: 'transparent',
-            border: '1.5px solid var(--border)',
-            borderRadius: 9,
-            padding: '8px 12px',
-            fontSize: 13,
-            color: 'var(--fg)',
-            fontFamily: "'JetBrains Mono',ui-monospace,monospace",
-          }}
+          className="font-mono"
         />
-        <div style={hintStyle}>このフォルダ直下にプロジェクト用のフォルダを作成します。</div>
+        <div className={HINT_CLASS}>このフォルダ直下にプロジェクト用のフォルダを作成します。</div>
       </div>
     </>
   );
