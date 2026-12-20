@@ -24,6 +24,7 @@ import { handlePendingTimeout } from '../auto-merge-pending-timeout';
 import { handleGreenPr, handleMergeConflict, mark } from '../auto-merge-steps';
 import { recordAutoMergeHold } from '../auto-merge-steps/hold-record';
 import { collectCodeqlRepair, CODEQL_CHECK_NAME } from '../code-scanning';
+import { judgeProjectChecks } from './project-checks';
 
 const log = createLogger('workflow:auto-merge-watcher');
 
@@ -55,6 +56,8 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
   const ciVerified = state === 'pass';
   // A failed merge-state read is not a stable wait: retry on the error clock and re-ask GitHub.
   let mergeStateUnreadable = false;
+  // The names a red CI is judged by; another repository's own once its CI is known to have failed.
+  let gating = blocking;
 
   // No blocking CI checks reported (e.g. the branch has no CI configured, or only
   // advisory checks ran). 'unknown' would wait for CI that never arrives and then
@@ -86,6 +89,13 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
       if (await tryHandleConflict(c, 'merge state DIRTY (no CI checks)')) return 'hold';
       await mark(c.taskId, 'auto_merge_blocked', 'conflict unresolved (DIRTY, no CI)');
       return 'clear';
+    } else {
+      const project = await judgeProjectChecks(c, checks, ghState);
+      if (project.kind === 'unreadable') return 'error';
+      if (project.kind === 'failed') {
+        state = 'fail';
+        gating = project.blocking;
+      }
     }
   }
 
@@ -180,10 +190,10 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
     // A CANCELLED check is infrastructure (superseded push, manual stop,
     // timeout-minutes kill), not a defect: rerun it rather than send an
     // implementer after an unbroken diff (task 1145, 2026-10-07).
-    const { failed, cancelled } = splitRedChecks(checks, blocking);
+    const { failed, cancelled } = splitRedChecks(checks, gating);
     let red = failed;
     if (failed.length === 0) {
-      const pending = checks.filter((ch) => blocking.has(ch.name) && ch.bucket === 'pending');
+      const pending = checks.filter((ch) => gating.has(ch.name) && ch.bucket === 'pending');
       const rest = await handleCancelledChecks(c, cancelled, pending);
       if (!rest) return 'hold'; // re-run dispatched, or waiting on the run / a runner
       red = rest;

@@ -84,6 +84,7 @@ export async function runPhaseCriticGate(params: {
       const v = parseInt(process.env.RAPITAS_PHASE_CRITIC_TIMEOUT_MS ?? '', 10);
       return Number.isFinite(v) && v > 0 ? v : 90_000;
     })();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const gate = await Promise.race([
       applyPhaseCriticGate({
         taskId,
@@ -96,24 +97,28 @@ export async function runPhaseCriticGate(params: {
         newStatus?: string;
         reasons?: string[];
         severity?: number;
-      }>((resolve) =>
-        setTimeout(() => {
+      }>((resolve) => {
+        timer = setTimeout(() => {
           log.warn(
             { taskId, fileType, criticTimeoutMs },
             '[Workflow] Phase critic gate timed out — failing open',
           );
           resolve({ bounced: false });
-        }, criticTimeoutMs),
-      ),
-    ]).catch(
-      () =>
-        ({ bounced: false }) as {
-          bounced: boolean;
-          newStatus?: string;
-          reasons?: string[];
-          severity?: number;
-        },
-    );
+        }, criticTimeoutMs);
+      }),
+    ])
+      .catch(
+        () =>
+          ({ bounced: false }) as {
+            bounced: boolean;
+            newStatus?: string;
+            reasons?: string[];
+            severity?: number;
+          },
+      )
+      // NOTE: Without this the timer also fired after a gate that had answered, and 300 of the
+      // 302 "timed out" warnings of 2026-12-18..20 were false, hiding the real ones.
+      .finally(() => clearTimeout(timer));
     if (gate.bounced && gate.newStatus) {
       newStatus = gate.newStatus;
       criticRejection = {

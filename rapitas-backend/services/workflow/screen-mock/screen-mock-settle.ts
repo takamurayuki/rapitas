@@ -24,7 +24,7 @@ import {
   type ScreenMock,
   type ScreenMockMeta,
 } from './screen-mock-question';
-import { explainGeneratedMock } from './screen-mock-validate';
+import { readMockOrAskAgain } from './screen-mock-reread';
 import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
 import { readMockDesignRules } from './screen-mock-design-rules';
 import { keptPartHasScreen } from './screen-mock-split-scope';
@@ -104,24 +104,21 @@ async function generate(
   // NOTE: The model has no tools; without the source it draws the screen from the feature name.
   const planned = extractTaskFit(researchMd)?.plannedFiles ?? [];
   const currentScreenSection = formatCurrentScreenSection(await readCurrentScreen(planned));
-  const outputs = await Promise.allSettled(
-    ([1, 2, 3] as const).map((variant) =>
-      generateOne(
-        buildMockPrompt({
-          title: task.title,
-          description: task.description ?? '',
-          criteria: parseSpecArray(task.acceptanceCriteria),
-          constraints: parseSpecArray(task.constraints),
-          currentScreenSection,
-          researchExcerpt: researchMd.slice(0, RESEARCH_CHARS),
-          designDoc: rules.designDoc,
-          variant,
-          previous: input.previous,
-          rejections: input.rejections,
-        }),
-      ),
-    ),
+  const prompts = ([1, 2, 3] as const).map((variant) =>
+    buildMockPrompt({
+      title: task.title,
+      description: task.description ?? '',
+      criteria: parseSpecArray(task.acceptanceCriteria),
+      constraints: parseSpecArray(task.constraints),
+      currentScreenSection,
+      researchExcerpt: researchMd.slice(0, RESEARCH_CHARS),
+      designDoc: rules.designDoc,
+      variant,
+      previous: input.previous,
+      rejections: input.rejections,
+    }),
   );
+  const outputs = await Promise.allSettled(prompts.map((prompt) => generateOne(prompt)));
   const rejected = outputs.find((o) => o.status === 'rejected');
   if (rejected && rejected.status === 'rejected') {
     log.warn({ err: rejected.reason, taskId: task.id }, '[screen-mock] generation failed');
@@ -129,8 +126,10 @@ async function generate(
       failure: rejected.reason instanceof MockTimeoutError ? 'timeout' : 'generation_failed',
     };
   }
-  const reads = outputs.map((o) =>
-    explainGeneratedMock(o.status === 'fulfilled' ? (o.value ?? '') : ''),
+  const reads = await Promise.all(
+    outputs.map((o, i) =>
+      readMockOrAskAgain(prompts[i], o.status === 'fulfilled' ? (o.value ?? '') : '', generateOne),
+    ),
   );
   const parsed = reads.map((r) => (r.ok ? r.mock : null));
   if (parsed.length !== MOCK_COUNT || parsed.some((p) => p === null)) {

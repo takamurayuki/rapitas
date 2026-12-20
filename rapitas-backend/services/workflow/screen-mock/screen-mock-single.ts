@@ -22,7 +22,7 @@ import {
   screenMockQuestionId,
   type ScreenMockMeta,
 } from './screen-mock-question';
-import { explainGeneratedMock } from './screen-mock-validate';
+import { readMockOrAskAgain } from './screen-mock-reread';
 import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
 import { readMockDesignRules } from './screen-mock-design-rules';
 import { MockTimeoutError, generateOne, type MockTask } from './screen-mock-settle';
@@ -149,7 +149,7 @@ async function generateSingle(
   try {
     const prompt = await buildPrompt(task, input);
     if (!prompt) return { failure: 'design_doc_unreadable' };
-    const read = explainGeneratedMock((await generateOne(prompt)) ?? '');
+    const read = await readMockOrAskAgain(prompt, (await generateOne(prompt)) ?? '', generateOne);
     if (!read.ok) {
       log.warn({ taskId: task.id, reason: read.reason }, '[screen-mock] single mock refused');
       return { failure: 'invalid_mock' };

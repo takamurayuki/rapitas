@@ -257,17 +257,32 @@ describe('settleCriteriaFromResearch — screen mocks', () => {
   });
 
   it('two valid mocks is a failure', async () => {
-    aiBehavior = async (n) => ({ content: n === 3 ? 'no fence' : goodMock(n) });
+    // The refused mock alone is asked for again, as the fourth call, and refused again.
+    aiBehavior = async (n) => ({ content: n >= 3 ? 'no fence' : goodMock(n) });
     expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
     const last = transitions.filter((t) => t.cause === 'screen_mock_question').pop();
     expect(last?.metadata.state).toBe('failed');
     expect(last?.metadata.failureReason).toBe('invalid_mock');
     expect(last?.metadata.mocks).toEqual([]);
+    expect(sendAIMessage).toHaveBeenCalledTimes(4);
+  });
+
+  it('one refused mock is written again and the round keeps the two good ones', async () => {
+    aiBehavior = async (n) => ({ content: n === 2 ? 'no fence' : goodMock(n) });
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+    const last = transitions.filter((t) => t.cause === 'screen_mock_question').pop();
+    expect(last?.metadata.state).toBe('ready');
+    expect((last?.metadata.mocks as { summary: string }[]).map((m) => m.summary)).toEqual([
+      '案1の狙い',
+      '案4の狙い',
+      '案3の狙い',
+    ]);
   });
 
   it('an unsafe mock is a failure', async () => {
     aiBehavior = async (n) => ({
-      content: n === 1 ? goodMock(n).replace('<p>', '<script>x</script><p>') : goodMock(n),
+      content:
+        n === 1 || n === 4 ? goodMock(n).replace('<p>', '<script>x</script><p>') : goodMock(n),
     });
     await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'));
     expect(

@@ -308,6 +308,8 @@ describe('A3, A4, A5: the check of the one mock', () => {
 
 describe('A7: a re-draw that failed', () => {
   it('A7 retry after first failure reuses retry input', async () => {
+    // Both the first answer and the one asked for again are refused.
+    sendAIMessage.mockImplementationOnce(async () => ({ content: 'not a mock' }));
     sendAIMessage.mockImplementationOnce(async () => ({ content: 'not a mock' }));
     await answer('mock-2', [onButton]);
     expect(last()).toMatchObject({

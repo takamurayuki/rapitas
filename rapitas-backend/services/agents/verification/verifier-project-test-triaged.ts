@@ -58,10 +58,17 @@ export async function triagedTestCheck(
     : candidates;
   if (scopedFiles.length === 0) return null;
   // NOTE: null triage = indeterminate; never fall through to the raw fail-closed return (task 659).
-  const triage = await triageTestFailures(projectRoot, workdir, scopedFiles, input.triageOpts);
+  let failingFiles: string[] | undefined;
+  const triage = await triageTestFailures(projectRoot, workdir, scopedFiles, {
+    ...input.triageOpts,
+    onCurrentFailing: (files) => {
+      failingFiles = files;
+    },
+  });
   const triaged = buildTriagedTestCheck({
     triage,
     scopedFiles,
+    failingFiles,
     rawFailures: failures,
     commandCount: commands.length,
     maxDetailChars: MAX_DETAIL_CHARS,
