@@ -2,14 +2,17 @@
  * verify-claim.dependency-only.integration.test
  *
  * A dependency-only change measured for real (task 2097): a throw-away git
- * repository, runAutomatedVerification, and its checks handed to
- * checkVerifyClaim. No check is hand-built here, so a broken wiring between the
- * job and the claim shows up.
+ * repository, the self-verification job of verification-job-runner, and the
+ * recorded checks handed to checkVerifyClaim. No check is hand-built here, so a
+ * broken wiring between the job and the claim shows up. Only the job's storage
+ * and the runtime launch are replaced.
  */
 import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { validateVerify } from './phase-output-validator';
 import { checkVerifyClaim, type MeasuredVerification } from './verify-claim';
 import {
   claimBlock,
+  report,
   job,
   ACCEPTED_WITHOUT_SNAPSHOT,
 } from '../../tests/helpers/verify-claim-fixtures';
@@ -23,8 +26,37 @@ import {
 mock.module('../agents/verification/runtime-verification-stage', () => ({
   runRuntimeVerificationStage: async () => null,
 }));
+let plan = '';
+const prisma = {
+  task: { findUnique: async () => ({ title: 'T', description: '', acceptanceCriteria: null }) },
+  agentExecution: { findFirst: async () => null },
+};
+mock.module('../../config/database', () => ({ prisma }));
+mock.module('./workflow-file-utils', () => ({
+  readWorkflowFile: async (_taskId: number, type: string) => (type === 'plan' ? plan : null),
+}));
+mock.module('../task/task-resolver', () => ({ resolvePreferredBaseBranch: async () => 'develop' }));
+let finished: Record<string, unknown> = {};
+mock.module('./verification-job-store', () => ({
+  recordJobStart: async () => {},
+  recordJobFinish: async (_taskId: number, _runId: string, outcome: Record<string, unknown>) => {
+    finished = outcome;
+  },
+  findReusablePassingJob: async () => null,
+}));
+mock.module('./self-verification-activity', () => ({
+  getActivityStore: () => ({ markStarted: () => {}, markFinished: () => {} }),
+}));
+mock.module('./self-check/self-review-once', () => ({
+  PANEL_EVENTS: {},
+  panelCorrelationId: () => 'c',
+  runSelfReviewForJob: async () => undefined,
+}));
+mock.module('./verification-environment', () => ({ computeEnvironmentId: async () => 'env-1' }));
 await useUntrackedSpawn();
-const { runAutomatedVerification } = await import('../agents/verification/automated-verifier');
+const { beginVerificationRun, runVerificationGateAndRecord } =
+  await import('./verification-job-runner');
+let nextTaskId = 2097_000;
 
 const manifest = (version: string) =>
   JSON.stringify({ name: 'f', private: true, dependencies: { a: `^${version}` } });
@@ -38,6 +70,7 @@ const lockfile = (version: string, recorded = version) =>
   });
 const NODE_TEST = "const { test } = require('node:test');\ntest('a', () => {});\n";
 
+type Checks = NonNullable<NonNullable<MeasuredVerification['job']>['checks']>;
 const repos: CatalogRepo[] = [];
 afterEach(() => {
   for (const repo of repos.splice(0)) repo.cleanup();
@@ -59,7 +92,12 @@ async function measure(
   repos.push(repo);
   repo.write('package.json', manifest('1.2.0'));
   repo.write('package-lock.json', lockfile('1.2.0', recorded));
-  const r = await runAutomatedVerification(repo.dir, { planContent, acceptanceCriteria: [] });
+  plan = planContent;
+  const taskId = nextTaskId++;
+  const { runId, cacheInputsBefore, keyBefore } = await beginVerificationRun(taskId, repo.dir);
+  await runVerificationGateAndRecord(taskId, runId, repo.dir, cacheInputsBefore, keyBefore);
+  // What the job stored is what the verifier's claim is judged against.
+  const r = finished as { ok: boolean; unverifiable: boolean; summary: string; checks: Checks };
   const measured = job({ ok: r.ok, unverifiable: r.unverifiable, checks: r.checks });
   return { measured, summary: r.summary };
 }
@@ -67,12 +105,17 @@ async function measure(
 const find = (m: MeasuredVerification, name: string) => m.job!.checks!.find((c) => c.name === name);
 const notRunClaim = claimBlock({ tests: { ran: false, failed: 0, passed: null } });
 const PLAN = '# 実装計画\n\n依存の版を上げる。';
+const verifyReport = report(notRunClaim, '| テスト | 未実行 | 依存の版上げのみ |').replace(
+  '全テスト通過。',
+  '版の検査が通過。',
+);
 
 describe('a dependency-only job, measured for real', () => {
   test('ロックと package.json の版上げは版の検査が載り受理される', async () => {
     const { measured } = await measure(PLAN);
     expect(find(measured, 'dependency-versions')).toMatchObject({ ran: true, ok: true });
     expect(checkVerifyClaim(notRunClaim, measured)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
+    expect(validateVerify(verifyReport, PLAN, measured)).toMatchObject({ ok: true });
   }, 60000);
 
   test('版の検査が落ちるジョブは checkVerifyClaim が拒否する', async () => {
@@ -82,6 +125,7 @@ describe('a dependency-only job, measured for real', () => {
       kind: 'rejected',
       code: 'job-not-ok',
     });
+    expect(validateVerify(verifyReport, PLAN, measured).ok).toBe(false);
   }, 60000);
 
   test('依存だけの変更で名指しのテストを走らせて受理する', async () => {
