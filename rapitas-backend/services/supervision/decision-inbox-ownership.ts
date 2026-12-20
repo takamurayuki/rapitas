@@ -49,27 +49,6 @@ export function activeInboxExcludes(rows: InboxMarkRow[]): Map<number, number> {
 }
 
 /**
- * Whether a mark records a person explicitly clearing `autoRunExcluded`.
- *
- * NOTE: The mark must name a human source. PATCH /tasks/:id is open to agents too, and an
- * agent clearing the flag must not count as the person's decision on a `[Security]` task.
- *
- * @param mark - The task's newest inbox mark, if any / タスクの最新の記録
- * @returns True only for a human's invalidation whose value is false / 人が除外を外した記録なら true
- */
-export function personClearedFlag(
-  mark: { capabilityId: string; resultJson: string | null } | null,
-): boolean {
-  if (mark?.capabilityId !== INBOX_INVALIDATE_CAPABILITY) return false;
-  try {
-    const r = JSON.parse(mark.resultJson ?? '{}') as { value?: unknown; human?: unknown };
-    return r.value === false && typeof r.human === 'string' && r.human.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * The `AssistantAction.create` arguments recording that a person explicitly
  * set `autoRunExcluded`. The caller writes it in the same transaction as the
  * task update. Written even when the inbox owns nothing yet: a sync that

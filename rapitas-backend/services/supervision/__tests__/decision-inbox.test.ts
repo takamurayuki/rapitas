@@ -9,7 +9,6 @@ const fourKinds = () =>
       { id: 1, title: 'c', haltReason: 'budget_cost_exceeded' },
       { id: 5, title: 't', haltReason: 'budget_time_exceeded' },
     ],
-    findSecurityTitledTasks: async () => [{ id: 2, title: '[Security] x' }],
     findAwaitingQuestions: async () => [
       {
         taskId: 3,
@@ -21,6 +20,11 @@ const fourKinds = () =>
             recommendedReason: 'r',
           },
         ]),
+      },
+      {
+        taskId: 2,
+        title: 's',
+        content: questionBody([{ options: [{ key: 'A' }] }], '## 質問1 認証'),
       },
       { taskId: 6, title: 'plain', content: questionBody([{ options: [{ key: 'A' }] }]) },
     ],

@@ -19,7 +19,6 @@ import {
   activeInboxExcludes,
   INBOX_EXCLUDE_CAPABILITY,
   INBOX_MARK_CAPABILITIES,
-  personClearedFlag,
   INBOX_RELEASE_CAPABILITY,
 } from './decision-inbox-ownership';
 import {
@@ -83,22 +82,12 @@ async function withTxRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
  */
 export function createPrismaInboxStore(db: PrismaInstance = defaultPrisma): InboxStore {
   const budgetWhere = { parentId: null, status: UNFINISHED, haltReason: BUDGET_COST_HALT_REASON };
-  const securityWhere = { status: UNFINISHED, title: { startsWith: '[Security]' } };
   return {
     findHaltedTasks: () =>
       pageAll((afterId) =>
         db.task.findMany({
           where: { ...budgetWhere, id: { gt: afterId } },
           select: { id: true, title: true, haltReason: true },
-          orderBy: { id: 'asc' },
-          take: PAGE,
-        }),
-      ),
-    findSecurityTitledTasks: () =>
-      pageAll((afterId) =>
-        db.task.findMany({
-          where: { ...securityWhere, id: { gt: afterId } },
-          select: { id: true, title: true },
           orderBy: { id: 'asc' },
           take: PAGE,
         }),
@@ -160,18 +149,6 @@ export function createPrismaExclusionStore(db: PrismaInstance = defaultPrisma): 
     exclude: (taskId, kinds) =>
       withTxRetry(() =>
         db.$transaction(async (tx) => {
-          // NOTE: A `[Security]` task stays in the inbox until it is done, so the person clearing
-          // the flag is the only way "decided, run it" can be said. Without this the next pass
-          // put the exclusion straight back (1946-1948). Other kinds end by themselves (an
-          // answer, an approval, a lifted halt), so they are excluded again as before.
-          if (kinds.every((k) => k === 'securitySpec')) {
-            const last = await tx.assistantAction.findFirst({
-              where: { taskId, capabilityId: { in: INBOX_MARK_CAPABILITIES } },
-              orderBy: { id: 'desc' },
-              select: { capabilityId: true, resultJson: true },
-            });
-            if (personClearedFlag(last)) return false;
-          }
           // Conditional: a person's earlier true makes count 0, so the inbox does not claim it.
           const r = await tx.task.updateMany({
             where: { id: taskId, autoRunExcluded: false },

@@ -106,8 +106,6 @@ export type PrStateFetcher = (pr: PrCandidate) => Promise<PrDecisionState>;
 export interface InboxStore {
   /** Unfinished top-level tasks halted by the cost cap (collector re-checks the reason). */
   findHaltedTasks(): Promise<Array<{ id: number; title: string; haltReason: string | null }>>;
-  /** Unfinished tasks whose title starts with `[Security]` (collector re-checks). */
-  findSecurityTitledTasks(): Promise<Array<{ id: number; title: string }>>;
   /** Tasks waiting on an answer, with their question body. */
   findAwaitingQuestions(): Promise<Array<{ taskId: number; title: string; content: string }>>;
   /** Open PRs tied to an unfinished task. */

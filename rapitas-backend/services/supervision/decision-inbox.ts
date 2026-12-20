@@ -41,15 +41,13 @@ export async function collectDecisions(
   const specs = await collectSpecDecisions(store);
   const securities = await collectSecuritySpecs(store);
   const budgets = await collectBudgetHalts(store);
-  const items = [...prs.items, ...specs, ...securities.titled, ...securities.questions, ...budgets];
+  const items = [...prs.items, ...specs, ...securities, ...budgets];
   const ids = (list: DecisionItem[]) => [...new Set(list.map((i) => i.taskId))];
   // Counts are taken over the classified records, never through a separate DB filter.
   const counts: Record<DecisionKind, number> = {
     protectedPathPr: await store.countOpenPrs(prs.prs),
     specDecision: await store.countQuestionItems(specs.map((i) => i.taskId)),
-    securitySpec:
-      (await store.countTasksById(ids(securities.titled))) +
-      (await store.countQuestionItems(securities.questions.map((i) => i.taskId))),
+    securitySpec: await store.countQuestionItems(securities.map((i) => i.taskId)),
     budgetHalt: await store.countTasksById(ids(budgets)),
   };
   return { items, counts, unknownTaskIds: prs.unknownTaskIds };

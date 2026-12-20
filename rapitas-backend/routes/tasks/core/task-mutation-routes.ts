@@ -100,8 +100,8 @@ export const taskMutationRoutes = new Elysia()
         throw new ValidationError(INVALID_ID);
       }
       const taskId = Number(params.id);
-      // NOTE: Recorded with an autoRunExcluded change, so the decision inbox can tell a
-      // person's release of a `[Security]` task from an agent's PATCH.
+      // NOTE: Recorded with an autoRunExcluded change, so the marks show whether a person
+      // or an agent changed the flag.
       const humanSource = humanSourceLabel(headers?.['x-rapitas-source'], HUMAN_SOURCES);
       const { originTaskId, ...input } = body;
       const updated = await updateTask(prisma, taskId, input as Parameters<typeof updateTask>[2], {

@@ -21,7 +21,7 @@ const at = (minute: number) => new Date(BASE + minute * 60_000);
 let rows: Row[] = [];
 let invalidations: Array<{ createdAt: Date }> = [];
 let excluded = false;
-let title = 'plain';
+let haltReason: string | null = null;
 let resumeUnreadable = false;
 /** Runs when the handoff records its transition: an approval landing mid-handoff. */
 let duringHandoffRecord: () => void = () => {};
@@ -51,11 +51,11 @@ const db = {
   },
   task: {
     findUnique: async () => ({
-      title,
+      title: 'plain',
       status: 'in-progress',
       workflowStatus: 'verify_done',
       parentId: null,
-      haltReason: null,
+      haltReason,
       githubPrId: null,
       autoRunExcluded: excluded,
     }),
@@ -106,7 +106,7 @@ beforeEach(() => {
   rows = [];
   invalidations = [];
   excluded = false;
-  title = 'plain';
+  haltReason = null;
   resumeUnreadable = false;
   duringHandoffRecord = () => {};
   resetExhaustedRecheckCooldowns();
@@ -204,7 +204,7 @@ describe('the exhaustion handoff’s exclusion', () => {
     excluded = true;
     expect(await clearHandoffExclusion(client, 1)).toBe(false);
     add('auto_merge_operator_handoff', 5);
-    title = '[Security] pending';
+    haltReason = 'budget_cost_exceeded';
     expect(await clearHandoffExclusion(client, 1)).toBe(false);
     expect(excluded).toBe(true);
   });
