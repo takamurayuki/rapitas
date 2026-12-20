@@ -60,6 +60,23 @@ describe('useExecutingTasksPolling lifecycle', () => {
     expect(useExecutionStateStore.getState().isTaskExecuting(585)).toBe(false);
   });
 
+  // Regression (2026-12-20): an entry written by the task detail, whose run ended
+  // before the list mounted, was unknown to the list and kept its card at 実行中.
+  it('clears an entry left by another screen when its run is no longer listed', async () => {
+    useExecutionStateStore.getState().setExecutingTask({ taskId: 77, status: 'running' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve([]) }),
+    );
+
+    renderHook(() => useExecutingTasksPolling());
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+
+    expect(useExecutionStateStore.getState().isTaskExecuting(77)).toBe(false);
+  });
+
   it('does not poll while the document is hidden', async () => {
     Object.defineProperty(document, 'hidden', { value: true, configurable: true });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve([]) });

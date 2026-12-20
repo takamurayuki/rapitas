@@ -160,6 +160,10 @@ const REVIEW_PASS = {
   verifyGateBlocked: false,
   staleVerifyRequest: false,
 };
+// NOTE: The result gate (#1919) reads workflowTransition, which this file's prisma double lacks.
+mock.module('../../services/workflow/screen-mock/screen-mock-result-question', () => ({
+  gateScreenMockResult: async () => 'pass',
+}));
 mock.module('./handlers/file-save/verify-completion-gate', () => ({
   runVerifyCompletionGate: async () => ({
     verifyGateBlocked: false,

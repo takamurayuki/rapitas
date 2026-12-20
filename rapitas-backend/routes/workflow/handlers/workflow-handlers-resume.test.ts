@@ -171,10 +171,15 @@ describe('handleAnswerWorkflowQuestion', () => {
       expect(mockUpdate).not.toHaveBeenCalled();
       const call = mockRecordTransition.mock.calls[0]?.[0] as {
         cause: string;
+        toStatus: string;
         invariantViolation?: boolean;
       };
       expect(call.cause).toBe('spec_answer_blocked');
       expect(call.invariantViolation).toBe(true);
+      // The answer handlers find the pending question as the latest row that moved the task to
+      // awaiting_question. A refused attempt recorded with that status hid the real pause, and the
+      // next answer was applied as a plain resume: task 1938 left its mock question with no mock.
+      expect(call.toStatus).not.toBe('awaiting_question');
     });
     test('未知の発行元も拒否される', async () => {
       const set: { status?: number } = {};

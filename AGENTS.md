@@ -44,17 +44,23 @@
 
 **`| tail` / `| head` / `; echo $?` を検証コマンドに付けない。** Git Bash はパイプの終了コードが最後のコマンド（tail 等）のものになり、元コマンドが失敗していても `$?` が 0 になる（`false | tail -1` の `$?` は 0）。長い出力を末尾だけ確認したい場合やログをファイルに残したい場合は、リポジトリルートの `node scripts/run-checked.cjs -- <command>` を経由する。全出力は `.verification-logs/` に保存されつつコンソールには末尾のみ表示され、ラッパー自身の終了コードが元コマンドの終了コードと常に一致する（`echo $?`/`echo $LASTEXITCODE` の再取得は不要）。パイプ・`;`・`&&`・`||` を含むコマンドは exit 2 で拒否される。
 
+下の例は現在位置を次の呼び出しに残さない形（`Push-Location` と `Pop-Location`）で書いている。Bash では `(cd <dir> && <command>)` を使う。
+
 ```powershell
-cd rapitas-backend
-node ../scripts/run-checked.cjs -- "bunx tsc --noEmit"
-bun test --isolate <test-file>
+Push-Location rapitas-backend -ErrorAction Stop
+try {
+  node ../scripts/run-checked.cjs -- "bunx tsc --noEmit"
+  node ../scripts/run-checked.cjs -- "bun test --isolate <test-file>"
+} finally { Pop-Location }
 ```
 
 ```powershell
-cd rapitas-frontend
-node ../scripts/run-checked.cjs -- "pnpm test -- --run"
-node ../scripts/run-checked.cjs -- "pnpm exec tsc --noEmit"
-pnpm exec prettier --check .
+Push-Location rapitas-frontend -ErrorAction Stop
+try {
+  node ../scripts/run-checked.cjs -- "pnpm test -- --run"
+  node ../scripts/run-checked.cjs -- "pnpm exec tsc --noEmit"
+  pnpm exec prettier --check .
+} finally { Pop-Location }
 ```
 
 特定のテストファイルだけを実行したい場合、`pnpm test -- --run <filter>` は `vitest run -- --run <filter>` に展開され `--run` が二重指定になり `filter` が空になる（全件実行になる）。対象ファイルを絞るときは代わりに対象ファイルパスを直接渡す:

@@ -71,7 +71,11 @@ const prompts: string[] = [];
 const chooser = mock(async ({ prompt }: { systemPrompt: string; prompt: string }) => {
   prompts.push(prompt);
   const key = prompt.includes('K-1') ? 'A' : 'B';
-  return JSON.stringify({ selections: [{ questionId: 'Q1', selectedKey: key, reason: 'r' }] });
+  // A departure from the recommendation (A) carries a source, as task 1934 requires.
+  const source = key === 'B' ? { kind: 'question', quote: '本文' } : undefined;
+  return JSON.stringify({
+    selections: [{ questionId: 'Q1', selectedKey: key, reason: 'r', source }],
+  });
 });
 const okLessons = async () => ({ status: 'ok' as const, text: '教訓', headings: [] });
 type Deps = NonNullable<Parameters<typeof runShadowPass>[1]>;
@@ -432,5 +436,16 @@ describe('a pending draft is judged after the answer', () => {
       state: 'judged',
       verdicts: { withKnowledge: { verdict: 'match' } },
     });
+  });
+
+  test('missed 行の判定でも deviations が保存される', async () => {
+    const id = await task('awaiting_question');
+    await current(id, PLAIN);
+    await pause(id, 10);
+    await answerContinuation(id, PLAIN, 15);
+    await pass(1000);
+    const [row] = await shadows();
+    expect(row).toMatchObject({ state: 'judged', backfilled: true });
+    expect(row.deviations.withKnowledge.map((d: { kind: string }) => d.kind)).toEqual(['match']);
   });
 });

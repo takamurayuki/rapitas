@@ -33,7 +33,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildDiffReviewPrompt } from '../services/agents/verification/adversarial-diff-review-prompt';
@@ -45,6 +45,7 @@ import {
 import { buildPanel } from '../services/agents/verification/jury-panel';
 import { parseAcceptanceCriteria } from '../services/agents/verification/review-acceptance-criteria';
 import { sendAIMessage } from '../utils/ai-client';
+import { readJsonOrEmpty, writeFileAtomic } from './capture-jury-reply-1541-fixture';
 
 const API = process.env.RAPITAS_API_URL ?? 'http://127.0.0.1:3001';
 const TASK_ID = 1541;
@@ -250,8 +251,7 @@ async function main(): Promise<void> {
       : `${target.impact ?? 'blocking'}, examples ${target.examples?.length ?? 0} 件`;
     console.log(`[capture-1541] attempt ${attempt}: ${summary}`);
 
-    type Prev = { _capture?: { attempts?: unknown[] } };
-    const prev = (existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, 'utf8')) : {}) as Prev;
+    const prev = readJsonOrEmpty<{ _capture?: { attempts?: unknown[] } }>(FIXTURE);
     const prior = prev._capture?.attempts ?? [];
     const capturedAt = new Date().toISOString();
     const fixture = {
@@ -290,7 +290,7 @@ async function main(): Promise<void> {
       },
       rawReply,
     };
-    writeFileSync(FIXTURE, `${JSON.stringify(fixture, null, 2)}\n`);
+    writeFileAtomic(FIXTURE, `${JSON.stringify(fixture, null, 2)}\n`);
     console.log(`[capture-1541] wrote ${FIXTURE}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });

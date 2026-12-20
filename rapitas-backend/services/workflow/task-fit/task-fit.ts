@@ -84,6 +84,8 @@ export interface TaskFit {
   mechanicalChange: { reason: string } | null;
   /** True when the task changes what a screen shows or how it is operated (#1913). */
   changesScreen?: boolean;
+  /** Screen files are touched but nothing a person sees or does changes (#2056). */
+  screenInternalFix?: { declared: true; reason: string };
 }
 
 /** The verdict on a report. */
@@ -170,6 +172,13 @@ function parseMechanical(raw: unknown): { reason: string } | null {
   return reason ? { reason } : null;
 }
 
+/** Only the boolean true with a non-empty reason is a declaration. */
+function parseInternalFix(raw: unknown): TaskFit['screenInternalFix'] {
+  const o = (raw ?? {}) as { declared?: unknown; reason?: unknown };
+  const reason = text(o.reason);
+  return o.declared === true && reason ? { declared: true, reason } : undefined;
+}
+
 /**
  * The researcher's report in research.md.
  *
@@ -192,6 +201,7 @@ export function extractTaskFit(researchMd: string): TaskFit | null {
   }
   const plannedFiles = strings(raw?.plannedFiles);
   if (plannedFiles.length === 0) return null;
+  const screenInternalFix = parseInternalFix(raw.screenInternalFix);
   return {
     plannedFiles,
     kinds: strings(raw.kinds).filter((k) => TASK_FIT_KINDS.includes(k)),
@@ -202,6 +212,7 @@ export function extractTaskFit(researchMd: string): TaskFit | null {
     mechanicalChange: parseMechanical(raw.mechanicalChange),
     // NOTE: Only the boolean true counts — a string "true" or a missing key means no screen change.
     ...(raw.changesScreen === true ? { changesScreen: true } : {}),
+    ...(screenInternalFix ? { screenInternalFix } : {}),
   };
 }
 
@@ -224,7 +235,7 @@ export function judgeTaskFit(fit: TaskFit): TaskFitVerdict {
 }
 
 const EXAMPLE = `\`\`\`json ${TASK_FIT_BLOCK_LABEL}
-{"plannedFiles":["path"],"kinds":["api"],"purposes":[{"id":"p1","title":"..","scope":"..","files":["path"],"acceptanceCriteria":["完了条件の一字一句の写し"],"dependsOn":[]}],"indivisibleReason":"","mechanicalChange":null,"changesScreen":false,"split":[],"openDecisions":[{"id":"d1","summary":"..","purposeIds":["p1"],"options":[{"key":"A","label":"..","consequence":".."}],"recommended":"A","recommendedReason":".."}]}
+{"plannedFiles":["path"],"kinds":["api"],"purposes":[{"id":"p1","title":"..","scope":"..","files":["path"],"acceptanceCriteria":["完了条件の一字一句の写し"],"dependsOn":[]}],"indivisibleReason":"","mechanicalChange":null,"changesScreen":false,"screenInternalFix":{"declared":false,"reason":""},"split":[],"openDecisions":[{"id":"d1","summary":"..","purposeIds":["p1"],"options":[{"key":"A","label":"..","consequence":".."}],"recommended":"A","recommendedReason":".."}]}
 \`\`\``;
 
 /** What the researcher is told to add to research.md. */
@@ -233,10 +244,11 @@ export const TASK_FIT_INSTRUCTION: Readonly<Record<'ja' | 'en', string>> = {
 research.md に \`## 決めていない設計\` の節を作り、実装の担当が途中で決めることになる判断を列挙してください（誰が何を書くか、書き込みの条件、順序が入れ替わったときの挙動など）。最後に次の \`json ${TASK_FIT_BLOCK_LABEL}\` ブロックを必ず付けてください。
 - plannedFiles: 変更・新規作成するファイルのパス全部（テストを含む）。
 - kinds: ${TASK_FIT_KINDS.join(' / ')} のうち当てはまるもの。
-- purposes: 完了条件の独立した目的ごとに1件。id、title、scope、files（その目的で触るファイル。テストを含む）、acceptanceCriteria（担当する元の完了条件を**一字一句そのまま**写す。完了条件の点検で proposed を出すときは proposed の文言で写す）、dependsOn（先に終わる必要がある目的の id）。依存される側を先に並べ、1件目がこのタスクに残ります。触る製品コードのファイルが重ならない目的が2つ以上あると、質問せずに目的ごとのタスクに分けます。
+- purposes: 完了条件の独立した目的ごとに1件。id、title、scope、files（その目的で触るファイル。テストを含む）、acceptanceCriteria（担当する元の完了条件を**一字一句そのまま**写す。完了条件の点検で proposed を出すときは proposed の文言で写す）、dependsOn（先に終わる必要がある目的の id）、boundaryRows（説明に \`## 境界の表\` があるときだけ。この目的の完了に当たる行の番号を、ヘッダを除く1始まりの整数の配列で。無ければ省く）。依存される側を先に並べ、1件目がこのタスクに残ります。触る製品コードのファイルが重ならない目的が2つ以上あると、質問せずに目的ごとのタスクに分けます。
 - indivisibleReason: 分けると片方が単独で動かないときだけ、その理由。それ以外は空文字。ファイルが25件を超えると、この理由があっても分けます。
 - mechanicalChange: 目的が1つで、同じ種類の機械的な変更を多くのファイルに当てるときだけ {"reason": ".."}。それ以外は null。
-- changesScreen: \`rapitas-frontend/src\` の .tsx / .css の変更で、画面の見た目か操作が変わるときだけ true（真偽値）。型の変更や、文言を伴わない内部の直しは false。
+- changesScreen: 対象プロジェクトの画面のファイル（.tsx / .jsx / .vue / .svelte / .css / .scss / .sass / .less / .html。テストは除く）の新規または変更で、画面の見た目か操作が変わるときは true（真偽値）。\`rapitas-frontend/src\` に限らず、生成したプロジェクトの \`src/\` など、どのプロジェクトの画面も同じ。型の変更や、文言を伴わない内部の直しは false。
+- screenInternalFix: 画面のファイルを変えるが、見た目も操作も文言も変えないときだけ {"declared": true, "reason": ".."}。理由は必須。それ以外は省くか {"declared": false, "reason": ""}。
 - split: 古い形式です。purposes を書いたときは空配列。
 - openDecisions: 上の判断のうち、**選び方で振る舞いが変わり、かつタスクの説明に書かれていないもの**だけ。各件に2〜${MAX_OPTIONS}個の options と recommended、recommendedReason を付けます。説明に書かれている判断や実装の細部は入れません。無ければ空配列。関係する目的の id を purposeIds に書きます（複数可）。書かない判断は、分割したどの部にも引き継がれません。
 ${RECOMMENDATION_RULES.ja}
@@ -245,10 +257,11 @@ ${EXAMPLE}`,
 Add a \`## 決めていない設計\` section to research.md listing the decisions the implementer would have to make mid-work (who writes what, the condition of each write, what happens when the order changes). End with this \`json ${TASK_FIT_BLOCK_LABEL}\` block.
 - plannedFiles: every path you expect to change or create, tests included.
 - kinds: those that apply among ${TASK_FIT_KINDS.join(' / ')}.
-- purposes: one entry per independent purpose of the completion criteria: id, title, scope, files (the files that purpose touches, tests included), acceptanceCriteria (the task's criteria it covers, **copied word for word**; when the criteria review proposes a rewrite, copy the proposed wording) and dependsOn (ids of purposes that must finish first). List depended-on purposes first; the first stays in this task. Two or more purposes whose product files do not overlap are split into separate tasks without a question.
+- purposes: one entry per independent purpose of the completion criteria: id, title, scope, files (the files that purpose touches, tests included), acceptanceCriteria (the task's criteria it covers, **copied word for word**; when the criteria review proposes a rewrite, copy the proposed wording), dependsOn (ids of purposes that must finish first) and boundaryRows (only when the description has a \`## 境界の表\` table: the 1-based data-row numbers, header excluded, that this purpose covers; omit otherwise). List depended-on purposes first; the first stays in this task. Two or more purposes whose product files do not overlap are split into separate tasks without a question.
 - indivisibleReason: only when a part could not work alone after splitting, the reason; otherwise ''. Over 25 files the task is split anyway.
 - mechanicalChange: only for one purpose applying one kind of mechanical change to many files, {"reason": ".."}; otherwise null.
-- changesScreen: boolean; true only when a .tsx / .css change under \`rapitas-frontend/src\` changes what a screen shows or how it is operated. Type-only changes and internal fixes with no wording change are false.
+- changesScreen: boolean; true when a new or changed screen file of the target project (.tsx / .jsx / .vue / .svelte / .css / .scss / .sass / .less / .html; tests excluded) changes what a screen shows or how it is operated. This is not only \`rapitas-frontend/src\`: the \`src/\` of a generated project counts the same. Type-only changes and internal fixes with no wording change are false.
+- screenInternalFix: {"declared": true, "reason": ".."} only when screen files are changed but nothing shown, operated or worded changes; the reason is required. Otherwise omit it or write {"declared": false, "reason": ""}.
 - split: the older form; an empty array when purposes are given.
 - openDecisions: only decisions that **change behaviour and are not stated in the task description**, each with 2 to ${MAX_OPTIONS} options, recommended and recommendedReason. Leave out stated decisions and implementation details. Empty array when none. Put the ids of the purposes a decision concerns in purposeIds (several are allowed); a decision without them is carried into no part of a split.
 ${RECOMMENDATION_RULES.en}

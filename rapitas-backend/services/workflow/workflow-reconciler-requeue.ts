@@ -16,6 +16,7 @@ import { MAX_ORPHAN_REQUEUE_AGE_MS, ORPHAN_REQUEUE_EXHAUSTED_CAUSE } from './blo
 import { isAwaitingRequiredMerge } from './verify-settle-artifact-recovery';
 import { readTaskAwaitingCi } from './awaiting-ci-lookup';
 import { hasLiveExecution } from './workflow-reconciler-undispatchable';
+import { holdInterruptedPublication } from './reconciler/interrupted-publication';
 
 export { ACTIVE_EXEC, healUndispatchableTodo } from './workflow-reconciler-undispatchable';
 export { requeueBlockedTasks } from './reconciler/requeue-blocked-tasks';
@@ -90,6 +91,11 @@ export async function requeueOrphanTasks(
       })
     )
       continue;
+    // 'todo' × verify_done is undispatchable for 24 h and then redoes the whole task.
+    if (await holdInterruptedPublication(t)) {
+      requeued++;
+      continue;
+    }
 
     const attempts = await prisma.workflowTransition.count({
       where: { taskId: t.id, cause: 'reconciler_requeue' },

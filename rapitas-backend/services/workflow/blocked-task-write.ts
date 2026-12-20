@@ -11,6 +11,7 @@
 import type { PrismaClient, Prisma } from '../../generated/prisma-postgres';
 import type { TransitionActor } from './transition-recorder';
 import { NOT_RECORD_ONLY } from './record-only-causes';
+import { readShortcutState } from './no-change-shortcut/state';
 
 /** Why a task is being blocked; stored on the WorkflowTransition row written with the hold. */
 export interface BlockedTaskReason {
@@ -60,6 +61,8 @@ export interface BlockedTaskWriteResult {
   task: { id: number; title: string; status: string };
   /** False only when the fresh `alreadyRecordedCause` row was completed instead. / 新しい行を書いたか */
   transitionWritten: boolean;
+  /** True when nothing was blocked: the "no change" shortcut was withdrawn instead (task 2023). */
+  shortcutWithdrawn?: boolean;
 }
 
 type BlockTx = Pick<Prisma.TransactionClient, 'task' | 'workflowTransition'>;
@@ -79,6 +82,8 @@ export async function writeBlockedTaskWithReasonInTx(
   input: BlockedTaskWriteInput,
 ): Promise<BlockedTaskWriteResult> {
   assertReason(input);
+  const withdrawn = await withdrawInsteadOfBlocking(tx, input);
+  if (withdrawn) return withdrawn;
   const { taskId, data = {}, expected = {} } = input;
   const current = await tx.task.findUnique({
     where: { id: taskId },
@@ -192,7 +197,45 @@ export async function writeBlockedTaskWithReason(
   input: BlockedTaskWriteInput,
 ): Promise<BlockedTaskWriteResult> {
   assertReason(input);
-  return db.$transaction((tx) => writeBlockedTaskWithReasonInTx(tx, input));
+  const result = await db.$transaction((tx) => writeBlockedTaskWithReasonInTx(tx, input));
+  if (result.shortcutWithdrawn) {
+    const { finishWithdraw } = await import('./no-change-shortcut/withdraw');
+    await finishWithdraw(input.taskId);
+  }
+  return result;
+}
+
+/**
+ * Task 2023: inside the "no change needed" shortcut a failed verification is not a stop — the
+ * shortcut is withdrawn and the planner takes over. A person's own stop is kept.
+ */
+async function withdrawInsteadOfBlocking(
+  tx: BlockTx,
+  input: BlockedTaskWriteInput,
+): Promise<BlockedTaskWriteResult | null> {
+  if (input.actor === 'user') return null;
+  if (!(await readShortcutState(tx, input.taskId))) return null;
+  const task = await tx.task.findUnique({
+    where: { id: input.taskId },
+    select: { id: true, title: true, status: true, workflowStatus: true, updatedAt: true },
+  });
+  const running = ['in_progress', 'verify_done', 'plan_approved'];
+  if (!task || !running.includes(task.workflowStatus ?? '')) return null;
+  const { expected = {} } = input;
+  const changed =
+    (expected.status !== undefined && expected.status !== task.status) ||
+    (expected.workflowStatus !== undefined && expected.workflowStatus !== task.workflowStatus) ||
+    (expected.updatedAt !== undefined && expected.updatedAt.getTime() !== task.updatedAt.getTime());
+  const { withdrawShortcutInTx } = await import('./no-change-shortcut/withdraw');
+  const trigger = `block:${input.cause}`;
+  if (changed || !(await withdrawShortcutInTx(tx, { taskId: input.taskId, trigger }))) {
+    rethrowConflict(Object.assign(new Error('Task changed before the hold'), { code: 'P2025' }));
+  }
+  return {
+    task: { id: task.id, title: task.title, status: 'in-progress' },
+    transitionWritten: true,
+    shortcutWithdrawn: true,
+  };
 }
 
 /**

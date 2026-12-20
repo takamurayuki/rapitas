@@ -5,12 +5,14 @@
  * Runs every 30 minutes by default to remove worktrees from completed/failed sessions
  * and orphaned filesystem directories that git no longer tracks, idle named
  * worktrees whose work is preserved, and old workflow scratch files, then
- * prunes local branches whose work is provably preserved (#1403).
+ * prunes local branches whose work is provably preserved (#1403), and finally the
+ * remote branches left behind by closed or merged pull requests.
  */
 
 import { createLogger } from '../../config/logger';
 import { cleanupOrphanedWorktrees } from '../agents/orchestrator/git-operations/worktree/worktree-ops';
 import {
+  pruneClosedPrRemoteBranches,
   pruneMergedLocalBranches,
   sweepIdleWorktrees,
   sweepScratchFiles,
@@ -145,6 +147,16 @@ export class WorktreeCleanupScheduler {
       );
     } catch (error) {
       logger.error({ err: error }, '[WorktreeCleanupScheduler] Local branch prune failed');
+    }
+
+    try {
+      const pruned = await pruneClosedPrRemoteBranches(baseDir);
+      logger.info(
+        { examined: pruned.examined, deleted: pruned.deleted.length, skipped: pruned.skipped },
+        '[WorktreeCleanupScheduler] Remote branch prune completed',
+      );
+    } catch (error) {
+      logger.error({ err: error }, '[WorktreeCleanupScheduler] Remote branch prune failed');
     }
   }
 }

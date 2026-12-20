@@ -14,6 +14,8 @@ import { createStage1Db, type Stage1Db } from '../../tests/helpers/notes-stage1-
 
 let db: Stage1Db = createStage1Db();
 const prismaProxy = new Proxy({}, { get: (_t, key) => db.prisma[key as string] });
+// The completion's outcome evaluation is out of scope here; keep the real one off.
+mock.module('./completion-outcome', () => ({ recordCompletionOutcome: async () => {} }));
 mock.module('../../config/database', () => ({
   prisma: prismaProxy,
   ensureDatabaseConnection: async () => {},

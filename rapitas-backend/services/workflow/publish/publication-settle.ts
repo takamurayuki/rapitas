@@ -12,6 +12,7 @@
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { recordTransition } from '../transition-recorder';
+import { recordCompletionOutcome } from '../completion-outcome';
 import { holdForHumanReview, type ReviewHoldDetails } from '../review-hold';
 import { verifierConfirmedForCompletion } from '../verifier-completion-check';
 import { blockTaskOrRecordReason } from '../blocked-write-support';
@@ -23,6 +24,11 @@ import {
 } from '../verify-settle-artifact-recovery';
 import { holdPublishWait, publicationStateAfter } from '../github-outage/publish-wait';
 import { publicationFailureMetadata } from './publication-failure-metadata';
+import {
+  shortcutConfirmsNoChange,
+  withdrawIfWorktreeChanged,
+} from '../no-change-shortcut/completion';
+import { beginNoChangeClosure, closeConcernsForNoChangeTask } from '../../memory/concern-no-change';
 import type { PublishBinding } from './workflow-auto-commit-binding';
 import type { AutoCommitPRResult } from './workflow-auto-commit-types';
 import type { OverridePublisher } from './override-publisher';
@@ -103,6 +109,9 @@ export async function settlePublication(p: {
     return 'gate_blocked';
   }
 
+  // Task 2023: the diff can change while publishing; a changed worktree never completes.
+  if (await withdrawIfWorktreeChanged(taskId)) return 'already_moved';
+
   // Task 1732: a push/PR failure during a GitHub outage waits instead of failing.
   const publication = await publicationStateAfter(prisma, taskId, acpr);
   if (publication === 'waiting') {
@@ -123,13 +132,16 @@ export async function settlePublication(p: {
   // failed PR step (auth, network) still means work was never published. It
   // is passed only to veto (a commit that changed files is never "no change").
   const filesChanged = acpr.autoCommitResult?.filesChanged;
-  const noChange =
+  const classified =
     publication === 'normal' &&
     ((prRequested && !prSatisfied) || !commitSatisfied) &&
     isNoChangeCompletion({
       errorBlob: `${acpr.autoPRResult?.error ?? ''} ${acpr.autoCommitResult?.error ?? ''} ${acpr.error ?? ''}`,
       filesChanged: typeof filesChanged === 'number' && filesChanged > 0 ? filesChanged : undefined,
     });
+  // Task 2023: inside the shortcut a confirmation holds whatever the PR setting.
+  const noChange =
+    classified || (await shortcutConfirmsNoChange(taskId, publication, filesChanged));
 
   const hold = (cause: string, reason: string, invariantMessage: string) =>
     blockTaskOrRecordReason(
@@ -216,22 +228,30 @@ export async function settlePublication(p: {
   if (!(await verifierConfirmedForCompletion(taskId, 'override_publish'))) {
     return 'verifier_unconfirmed';
   }
-  const completed = await prisma.task
-    .updateMany({
-      where: { id: taskId, workflowStatus: 'verify_done' },
-      data: { status: 'done', workflowStatus: 'completed', completedAt: new Date() },
-    })
-    .catch(() => ({ count: 0 }));
-  if (completed.count === 0) return 'already_moved';
-  await recordTransition({
-    taskId,
-    fromStatus: 'verify_done',
-    toStatus: 'completed',
-    actor: 'system',
-    cause,
-    phase: 'verify',
-    metadata,
-  }).catch(() => {});
+  // Announced before the write so a promotion cycle waits for the concern closure.
+  const release = noChange ? beginNoChangeClosure() : undefined;
+  try {
+    const completed = await prisma.task
+      .updateMany({
+        where: { id: taskId, workflowStatus: 'verify_done' },
+        data: { status: 'done', workflowStatus: 'completed', completedAt: new Date() },
+      })
+      .catch(() => ({ count: 0 }));
+    if (completed.count === 0) return 'already_moved';
+    void recordCompletionOutcome(taskId);
+    await recordTransition({
+      taskId,
+      fromStatus: 'verify_done',
+      toStatus: 'completed',
+      actor: 'system',
+      cause,
+      phase: 'verify',
+      metadata,
+    }).catch(() => {});
+    if (noChange) await closeConcernsForNoChangeTask(prisma, taskId);
+  } finally {
+    release?.();
+  }
   log.info({ taskId, cause }, '[review-hold] Overridden review published and completed');
   return 'completed';
 }

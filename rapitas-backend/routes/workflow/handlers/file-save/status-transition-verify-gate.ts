@@ -40,6 +40,8 @@ export async function runVerifySaveGate(params: {
   currentStatus: string | null | undefined;
   savedContent: string;
   assertOwnership?: () => void;
+  /** Test hook: shortens the fail-round review wait (default 5 min). */
+  failRoundReviewTimeoutMs?: number;
 }): Promise<VerifySaveGateResult> {
   const { taskId, currentStatus, savedContent, assertOwnership } = params;
   let newStatus: string | undefined;
@@ -142,13 +144,23 @@ export async function runVerifySaveGate(params: {
       // the failure as feedback so the runner re-runs implement → verify,
       // instead of dead-ending at `blocked`. Only block once the bounded
       // repair attempts are exhausted.
-      const { attemptVerifyRepair } =
-        await import('../../../../services/workflow/verify-self-repair');
+      const { attemptVerifyRepairOrWithdraw } =
+        await import('../../../../services/workflow/no-change-shortcut/repair-or-withdraw');
+      // NOTE: Task 1955 — review the diff now so its blocker/major findings ride on this bounce
+      // instead of costing a second round. Skipped where the bounce would not happen.
+      const { wouldCutOffThisRound, reviewFailRound } = await import('./verify-fail-round-review');
+      const reviewSection = (await wouldCutOffThisRound(
+        taskId,
+        verifyValidation.summary,
+        savedContent,
+      ))
+        ? ''
+        : await reviewFailRound(taskId, params.failRoundReviewTimeoutMs);
       assertOwnership?.();
-      const repair = await attemptVerifyRepair(
+      const repair = await attemptVerifyRepairOrWithdraw(
         taskId,
         currentStatus ?? null,
-        verifyValidation.summary,
+        `${verifyValidation.summary}${reviewSection}`,
         savedContent,
       );
 
@@ -158,7 +170,7 @@ export async function runVerifySaveGate(params: {
           '[Workflow] verify.md failed validation — re-running implement→verify (self-repair)',
         );
         // Bounce: the runner re-runs the implementer from this status.
-        // attemptVerifyRepair() already persisted task.status/workflowStatus
+        // attemptVerifyRepairOrWithdraw() already persisted task.status/workflowStatus
         // and recorded its own `verify_repair` transition — newStatus is set
         // only so the HTTP response reports the real status; the generic
         // save-transition block below must NOT repeat that work.

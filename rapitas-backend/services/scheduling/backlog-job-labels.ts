@@ -24,4 +24,6 @@ export const BACKLOG_JOB_LABELS: Record<BacklogJobKind, string> = {
   outage_simulation: '障害影響判定シミュレーション',
   requirement_intake: '要件定義からのタスク起票',
   bounce_weekly: '差し戻し週次レポート',
+  security_alert_tasks: 'セキュリティ警告からのタスク起票',
+  dependency_pr_fix_tasks: '失敗した依存 PR を直すタスクの起票',
 };

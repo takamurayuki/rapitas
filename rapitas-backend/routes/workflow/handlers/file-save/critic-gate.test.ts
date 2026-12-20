@@ -11,7 +11,7 @@
  * ここで固定するのは、判定されずに保存された research/plan が必ず痕跡を残すこと
  * と、その理由（lightweight か、status が前進していないか）が区別できること。
  */
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 
 const warnings: Array<{ fields: Record<string, unknown>; msg: string }> = [];
 mock.module('../../../../config/logger', () => {
@@ -57,6 +57,46 @@ describe('the gate runs when it should', () => {
     expect(applyPhaseCriticGate).toHaveBeenCalledTimes(1);
     // Nothing was bypassed, so there is nothing to report.
     expect(skipWarning()).toBeUndefined();
+  });
+});
+
+describe('the time limit', () => {
+  const timeoutWarnings = () => warnings.filter((w) => w.msg.includes('timed out'));
+  const save = () =>
+    runPhaseCriticGate({
+      taskId: 3,
+      fileType: 'plan',
+      newStatus: 'plan_created',
+      savedContent: '# plan',
+      workflowMode: 'standard',
+    });
+
+  beforeEach(() => {
+    process.env.RAPITAS_PHASE_CRITIC_TIMEOUT_MS = '20';
+  });
+  afterEach(() => {
+    delete process.env.RAPITAS_PHASE_CRITIC_TIMEOUT_MS;
+  });
+
+  test.each([
+    ['answered', async () => ({ bounced: false })],
+    [
+      'threw',
+      async () => {
+        throw new Error('critic down');
+      },
+    ],
+  ])('a gate that %s in time is never reported as timed out', async (_name, judge) => {
+    applyPhaseCriticGate.mockImplementationOnce(judge);
+    await save();
+    await Bun.sleep(60);
+    expect(timeoutWarnings()).toHaveLength(0);
+  });
+
+  test('a gate that does not answer is reported once and the save goes on', async () => {
+    applyPhaseCriticGate.mockImplementationOnce(() => new Promise(() => {}));
+    expect(await save()).toEqual({ newStatus: 'plan_created', criticRejection: null });
+    expect(timeoutWarnings()).toHaveLength(1);
   });
 });
 

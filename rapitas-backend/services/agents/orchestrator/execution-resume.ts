@@ -25,7 +25,7 @@ import {
   emitResultEvent,
   handleExecutionError,
 } from './execution-helpers';
-import { buildResumePrompt, resolveAgentConfig } from './resume-helpers';
+import { buildLogSummary, buildResumePrompt, resolveAgentConfig } from './resume-helpers';
 import { classifySessionFailureReason } from '../claude-code/failure-reason-markers';
 import { buildShutdownErrorMessage } from './shutdown-error';
 import { ExecutionCancelledError } from '../execution-cancelled-error';
@@ -145,10 +145,7 @@ export async function resumeInterruptedExecution(
 
     const previousOutput = execution.output || '';
     const lastOutput = previousOutput.slice(-3000);
-    const logSummary = execution.executionLogs
-      .slice(-50)
-      .map((log: { logChunk: string }) => log.logChunk)
-      .join('');
+    const logSummary = buildLogSummary(execution.executionLogs);
 
     const resumePrompt = buildResumePrompt(
       task,

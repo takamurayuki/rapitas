@@ -122,6 +122,7 @@ export {
  * @param themeSuccessRate - Recent theme success rate for the learnable-band tiebreak (null = legacy ordering). / 直近成功率
  * @param scopeOverlap - Open-PR file context for overlap deferral; omitted = legacy behavior (task 573 B). / スコープ重複コンテキスト
  * @param parallelFilter - Parallel-safety filter; omitted = legacy behavior (task 1552). / 並列安全フィルタ
+ * @param options - `readOnly` judges without writing marks, waits or records (task 2098). / 読み取り専用の指定
  * @returns SelectionResult with taskId or reason why none was found / 選択結果
  */
 export async function selectNextTask(
@@ -133,6 +134,7 @@ export async function selectNextTask(
   themeSuccessRate: number | null = null,
   scopeOverlap?: ScopeOverlapContext,
   parallelFilter?: ParallelFilter,
+  options: { readOnly?: boolean } = {},
 ): Promise<SelectionResult> {
   const { limit } = await resolveAutoRunMaxConcurrency(prisma);
   if (globalActiveCount >= limit) {
@@ -192,7 +194,7 @@ export async function selectNextTask(
 
   // Task 1820: urgent/high candidates waiting past the threshold are evaluated first, ahead of a
   // task returning from a park. Both head and companion selection pass through here.
-  noteCandidatesSeen(themeId, eligible);
+  if (!options.readOnly) noteCandidatesSeen(themeId, eligible);
   const aged = promoteAged(themeId, eligible);
   const agedIds = aged.agedIds;
   // The supervisor's pick outranks priority and aging; the filters below still apply.
@@ -204,7 +206,9 @@ export async function selectNextTask(
     parallelFilter,
     scopeOverlap,
     agedIds,
+    readOnly: options.readOnly,
   });
+  if (options.readOnly) return result;
   if (agedIds.length > 0) {
     recordAgedOutcome(themeId, agedIds, result.found ? result.taskId : null, result.rejected);
   }

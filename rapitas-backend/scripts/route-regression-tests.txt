@@ -102,3 +102,8 @@ routes/agents/supervision/supervision-bounce-weekly-handler.test.ts
 # Task 1654: auto-answer of unanswered questions
 routes/system/settings/settings-question-timeout.test.ts
 routes/workflow/handlers/workflow-handlers-resume-question-version.test.ts
+routes/workflow/screen-result-image.routes.test.ts
+# Task 2119: POST /tasks tells an agent which spec items its task is missing.
+routes/tasks/task-create-filing-gaps.test.ts
+# Task 2120: originTaskId records which task filed a task.
+routes/tasks/task-create-origin.test.ts

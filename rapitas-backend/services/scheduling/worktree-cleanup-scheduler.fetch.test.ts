@@ -6,9 +6,18 @@
  * starts: one for the whole cycle, and none that deletes anything when the fetch fails.
  * Only the DB-bound task cleanup and the scratch sweep are replaced.
  */
-import { afterEach, beforeEach, describe, expect, mock, setDefaultTimeout, test } from 'bun:test';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setDefaultTimeout,
+  setSystemTime,
+  test,
+} from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -56,6 +65,7 @@ mock.module('../agents/orchestrator/git-operations/branch-hygiene', () => ({
     return r;
   },
   sweepScratchFiles: async () => ({ removed: [] }),
+  pruneClosedPrRemoteBranches: async () => ({ examined: 0, deleted: [] }),
   isWorkPreserved: realWork.isWorkPreserved,
 }));
 
@@ -91,7 +101,10 @@ beforeEach(() => {
     }
   };
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  setSystemTime();
+  rmSync(root, { recursive: true, force: true });
+});
 
 /** Start the scheduler and wait until its first cycle finished the prune. */
 async function firstCycle(): Promise<void> {
@@ -119,5 +132,23 @@ describe('WorktreeCleanupScheduler.start → runCleanup fetch count', () => {
     // A failure is not cached, so each of the two callers may try once; never more.
     expect(fetches.length).toBeLessThanOrEqual(2);
     expect(sh(work, 'branch', '--list', 'feature/leftover')).toContain('feature/leftover');
+  });
+});
+
+describe('WorktreeCleanupScheduler.start → runCleanup interrupted worktree', () => {
+  test('the cycle removes an interrupted initializing worktree', async () => {
+    writeFileSync(join(work, 'README.md'), 'x\n');
+    sh(work, 'add', 'README.md');
+    sh(work, 'commit', '-m', 'a file');
+    sh(work, 'push', 'origin', 'HEAD:develop');
+    const dir = join(work, '.worktrees', 'triage-a');
+    sh(work, 'worktree', 'add', '--no-checkout', '--detach', dir, 'origin/develop');
+    sh(work, 'worktree', 'lock', '--reason', 'initializing', dir);
+    setSystemTime(new Date(Date.now() + 25 * 60 * 60 * 1000));
+
+    await firstCycle();
+
+    expect(existsSync(dir)).toBe(false);
+    expect(sh(work, 'worktree', 'list', '--porcelain')).not.toContain('triage-a');
   });
 });

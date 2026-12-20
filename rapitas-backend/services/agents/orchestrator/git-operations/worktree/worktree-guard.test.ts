@@ -7,9 +7,12 @@
  */
 import { describe, test, expect } from 'bun:test';
 import { execSync } from 'child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { commitChanges, createCommit } from '../core/core-ops';
+import { createBranch } from '../pr/branch-ops';
+import { revertChanges } from '../pr/revert-ops';
 
 // initRepoWithUnresolvedMerge/Cherry run 9 synchronous real-git subprocesses
 // each; under Windows suite load this exceeded Bun's 5s default.
@@ -157,7 +160,93 @@ describe('isBackendPrimaryCheckout', () => {
     if (!primaryPath) return; // skip when git is unavailable
     await expect(isBackendPrimaryCheckout(primaryPath)).resolves.toBe(true);
   });
+
+  // The entry of gitCommonDir: from a subdirectory git answers `../.git`, which
+  // only matches the root's `.git` once the shared helper has resolved it.
+  test(
+    "true from a subdirectory of the backend's repository, false for another repository",
+    async () => {
+      const own = mkdtempSync(join(tmpdir(), 'wt-guard-own-'));
+      const other = mkdtempSync(join(tmpdir(), 'wt-guard-other-'));
+      const previousCwd = process.cwd();
+      try {
+        for (const dir of [own, other]) execSync('git init -q', { cwd: dir, stdio: 'pipe' });
+        mkdirSync(join(own, 'sub'));
+        process.chdir(own);
+        await expect(isBackendPrimaryCheckout(join(own, 'sub'))).resolves.toBe(true);
+        await expect(isBackendPrimaryCheckout(other)).resolves.toBe(false);
+      } finally {
+        process.chdir(previousCwd);
+        for (const dir of [own, other]) rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    GIT_TEST_TIMEOUT_MS,
+  );
+
+  const caseTest = test.skipIf(process.platform !== 'win32');
+  caseTest(
+    'win32: path case does not change the primary verdict',
+    () =>
+      withCaseRepo(async (_repo, upper, lower) => {
+        expect(lower).not.toBe(upper);
+        process.chdir(upper);
+        await expect(isBackendPrimaryCheckout(lower)).resolves.toBe(true);
+        await expect(isPrimaryWorkTree(lower)).resolves.toBe(true);
+        const refusal = /PRIMARY git working tree/;
+        await expect(ensureNotPrimaryWorkTree(lower, 'commit')).rejects.toThrow(refusal);
+        expect((await commitChanges(lower, 'msg')).error).toMatch(refusal);
+        await expect(createCommit(lower, 'msg')).rejects.toThrow(refusal);
+        await expect(createBranch(lower, 'feature/case')).resolves.toBe(false);
+        await expect(revertChanges(lower)).resolves.toBe(false);
+        await expect(isBackendPrimaryCheckout(upper.toUpperCase())).resolves.toBe(true);
+        process.chdir(lower);
+        await expect(isBackendPrimaryCheckout(upper)).resolves.toBe(true);
+      }),
+    GIT_TEST_TIMEOUT_MS,
+  );
+
+  caseTest(
+    'win32: a linked worktree stays allowed when its path case differs',
+    () =>
+      withCaseRepo(async (repo, upper) => {
+        execSync('git worktree add -q linked -b linked', { cwd: repo, stdio: 'pipe' });
+        process.chdir(upper);
+        const path = join(upper, 'linked').toLowerCase();
+        await expect(isPrimaryWorkTree(path)).resolves.toBe(false);
+        await expect(isBackendPrimaryCheckout(path)).resolves.toBe(false);
+      }),
+    GIT_TEST_TIMEOUT_MS,
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'non-win32: repositories differing only in case stay distinct',
+    () =>
+      withCaseRepo(async (repo) => {
+        execSync('git init -q sub', { cwd: repo, stdio: 'pipe' });
+        if (existsSync(join(repo, 'SUB'))) return; // case-insensitive volume: one directory
+        execSync('git init -q SUB', { cwd: repo, stdio: 'pipe' });
+        process.chdir(join(repo, 'sub'));
+        await expect(isBackendPrimaryCheckout(join(repo, 'SUB'))).resolves.toBe(false);
+      }),
+    GIT_TEST_TIMEOUT_MS,
+  );
 });
+
+/** Run `body` on a committed temp repo (so an unrefused git mutation succeeds); restores cwd. */
+async function withCaseRepo(body: (...paths: string[]) => Promise<void>): Promise<void> {
+  const repo = mkdtempSync(join(tmpdir(), 'wt-guard-case-'));
+  const previousCwd = process.cwd();
+  try {
+    writeFileSync(join(repo, 'f.txt'), 'base\n');
+    const id = '-c user.email=t@example.com -c user.name=t';
+    execSync(`git init -q && git add f.txt && git ${id} commit -q -m base`, { cwd: repo });
+    const tail = repo.slice(1);
+    await body(repo, repo[0].toUpperCase() + tail, repo[0].toLowerCase() + tail);
+  } finally {
+    process.chdir(previousCwd);
+    cleanupDir(repo);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // findConflictingWorktreeForBranch

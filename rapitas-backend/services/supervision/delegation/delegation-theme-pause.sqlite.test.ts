@@ -27,8 +27,16 @@ const raw = new PrismaClient({
 });
 /** Set to make every later theme read fail. */
 let failThemeRead = false;
+/** Set to make the criteria version read fail. */
+let failCriteriaRead = false;
 const db = raw.$extends({
   query: {
+    task: {
+      async findUnique({ args, query }) {
+        if (failCriteriaRead && args.select?.goals) throw Error('完了条件を読み取れない');
+        return query(args);
+      },
+    },
     themeAutoRun: {
       async findFirst({ args, query }) {
         if (failThemeRead) throw Error('テーマ状態を読み取れない');
@@ -77,6 +85,7 @@ mock.module('../../communication/notification-service', () => ({
 }));
 
 const files = await import('../../workflow/workflow-file-utils');
+const { computeCriteriaRevision } = await import('../../task/task-criteria-revision');
 const { reviewQuestion } = await import('../../workflow/research-criteria-question');
 const { applyQuestionAnswerByKind } =
   await import('../../../routes/workflow/handlers/workflow-handlers-resume-dispatch');
@@ -100,6 +109,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   failThemeRead = false;
+  failCriteriaRead = false;
   await raw.assistantAction.deleteMany();
   await raw.activityLog.deleteMany();
   await raw.workflowTransition.deleteMany();
@@ -177,7 +187,7 @@ const criteriaContent = () =>
   reviewQuestion('委任のテスト', ['動く', '速い'], {
     verdict: 'revise',
     findings: [{ index: 0, kind: 'unverifiable', problem: '作業中に確かめられない' }],
-    proposed: ['テストが通る', '速い'],
+    proposed: ['動く', '速い', 'テストが通る'],
   } as Parameters<typeof reviewQuestion>[2]);
 
 const designContent = () => {
@@ -240,7 +250,14 @@ async function waitingTask(shape: Shape) {
     task.id,
     s.cause,
     'awaiting_question',
-    { previousStatus: s.previousStatus, kind: 'execution_continuation' },
+    {
+      previousStatus: s.previousStatus,
+      kind: 'execution_continuation',
+      ...(shape === 'criteria' && {
+        proposedCriteria: ['動く', '速い', 'テストが通る'],
+        criteriaRevision: computeCriteriaRevision(task),
+      }),
+    },
     new Date(),
   );
   const stored = await raw.workflowFile.findFirstOrThrow({
@@ -407,4 +424,14 @@ describe('a theme paused between the choice and the confirmation', () => {
       'awaiting_question',
     );
   });
+});
+
+test('完了条件の版を読み取れなければ代理回答せず何も書かない', async () => {
+  const { taskId, themeId, before } = await waitingTask('criteria');
+  failCriteriaRead = true;
+  const { result, seen } = await passWith('criteria', async () => {}, themeId);
+  expect(result).toMatchObject({ applied: 0, skipped: { criteria_changed: 1 } });
+  expect(seen).toEqual([]);
+  expect(await written(taskId)).toEqual({ resolved: 0, criteriaChanged: 0, audits: 0 });
+  expect(await raw.task.findUniqueOrThrow({ where: { id: taskId } })).toEqual(before);
 });

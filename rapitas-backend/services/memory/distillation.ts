@@ -9,6 +9,7 @@ import { createLogger } from '../../config/logger';
 import { sendAIMessage } from '../../utils/ai-client';
 import { appendEvent } from './timeline';
 import { createContentHash } from './utils';
+import { NOT_TOOL_USAGE } from '../agents/tool-usage-log';
 
 const log = createLogger('memory:distillation');
 
@@ -32,6 +33,7 @@ export async function distillFromExecution(executionId: number): Promise<number 
         },
       },
       executionLogs: {
+        where: NOT_TOOL_USAGE,
         orderBy: { sequenceNumber: 'asc' },
         take: 50, // Latest 50 chunks only
       },

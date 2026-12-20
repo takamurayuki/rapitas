@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import type { Task } from '@/types';
 import type { WorkflowStatus } from '@/types';
 import WorkflowViewer from '@/components/workflow/WorkflowViewer';
-import WorkflowStatusIndicator from '@/components/workflow/WorkflowStatusIndicator';
-import type { VerifyReviewState } from '@/components/workflow/viewer/verify-review';
+import type {
+  VerifyReviewState,
+  VerifyStopState,
+} from '@/components/workflow/viewer/verify-review';
 import { GitBranch } from 'lucide-react';
 import { Toggle } from '@/components/ui/Toggle';
 import { useTranslations } from 'next-intl';
@@ -22,6 +24,7 @@ import CriticRejectionBanner from './workflow-section/CriticRejectionBanner';
 import CiRepairRoundPanel from './workflow-section/CiRepairRoundPanel';
 import ProtectedPrApprovalBanner from './workflow-section/ProtectedPrApprovalBanner';
 import WorkflowModeChip from './workflow-section/WorkflowModeChip';
+import WorkflowHeaderStatus from './workflow-section/WorkflowHeaderStatus';
 
 // Statuses where a worktree is likely to exist — DryRunPanel is not shown
 // before this (it would just 404). See workflow-handlers-dry-run.ts.
@@ -78,7 +81,7 @@ export default function TaskWorkflowSection({
   // Reported by the viewer, which owns the files fetch (task 1688).
   const [verifyReview, setVerifyReview] = useState<VerifyReviewState | null>(null);
   const [postVerify, setPostVerify] = useState<string | null>(null);
-  const [hasVerifyStop, setHasVerifyStop] = useState(false);
+  const [verifyStop, setVerifyStop] = useState<VerifyStopState | null>(null);
 
   // Compute the *effective* auto-approve state by OR-ing the task-level flag
   // with the global UserSettings entries — matches the backend rule in
@@ -138,13 +141,10 @@ export default function TaskWorkflowSection({
           <div className="flex items-center space-x-3">
             <GitBranch className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
             <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">{t('title')}</h3>
-            <WorkflowStatusIndicator
+            <WorkflowHeaderStatus
               status={isBlocked ? 'blocked' : currentWorkflowStatus}
-              size="sm"
-              workflowMode={task?.workflowMode}
               blockedCause={isBlocked ? blockedCause : undefined}
-              verifyReview={verifyReview}
-              {...{ postVerify, hasVerifyStop, taskStatus: task?.status }}
+              {...{ taskId, task, verifyReview, postVerify, verifyStop }}
             />
             {/* Loading spinner lives on the left so the right chips end flush
                 with the card padding (matching the title's left inset). */}
@@ -153,8 +153,9 @@ export default function TaskWorkflowSection({
             )}
           </div>
           <div className="flex items-center gap-2">
+            <CiRepairRoundPanel key={`ci-repair-${taskId}`} {...{ taskId, task, onTaskUpdated }} />
             <WorkflowStatusChange
-              key={taskId}
+              key={`status-change-${taskId}`}
               taskId={taskId}
               currentStatus={currentWorkflowStatus}
               onChanged={(newStatus) => {
@@ -235,7 +236,6 @@ export default function TaskWorkflowSection({
         </div>
       </div>
 
-      <CiRepairRoundPanel key={taskId} taskId={taskId} task={task} onTaskUpdated={onTaskUpdated} />
       <ProtectedPrApprovalBanner key={`pr-approval-${taskId}`} taskId={taskId} />
 
       <WorkflowViewer
@@ -271,7 +271,7 @@ export default function TaskWorkflowSection({
         criticRejectionPhase={criticRejection?.phase ?? null}
         workflowDisabled={effectiveWorkflowDisabled}
         onVerifyReviewChange={setVerifyReview}
-        {...{ onPostVerifyChange: setPostVerify, onVerifyStopChange: setHasVerifyStop }}
+        {...{ onPostVerifyChange: setPostVerify, onVerifyStopChange: setVerifyStop }}
       />
 
       {criticRejection && <CriticRejectionBanner criticRejection={criticRejection} />}

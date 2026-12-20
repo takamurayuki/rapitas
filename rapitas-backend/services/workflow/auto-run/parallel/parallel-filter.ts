@@ -12,11 +12,13 @@ import { logCycleEvent } from '../../../observability';
 import {
   judgePair,
   collectPlanFiles,
-  extractDependencyRefs,
   isEmptyPlanFileSet,
   type PairSide,
 } from './parallel-safety-rules';
+import { dependencyRefsOf } from './dependency-refs';
+import { dropRefsWaitingOnSelf } from './dependency-refs-table';
 import { isPlanlessCandidate } from './recheck/recheck-state';
+import { isResearchStage } from './recheck/recheck-planning-active';
 import { createBroadDirectoryCheck } from './shared-directories';
 import { findImportRelation } from './import-relation';
 import type { ParallelFilter, ParallelRejection } from './parallel-types';
@@ -54,6 +56,8 @@ export interface ParallelFilterDeps {
 export interface PlanlessAdmission {
   planless: boolean;
   workflowStatus: string | null;
+  /** Researching tasks without a plan the planned candidate was admitted next to. / 後で照合する相手 */
+  planningOpponentIds?: number[];
 }
 
 const defaultFilterDeps: ParallelFilterDeps = {
@@ -99,7 +103,7 @@ export function buildParallelFilter(
         return broad;
       }
     : undefined;
-  const sides = new Map<number, Promise<PairSide & { workflowStatus: string | null }>>();
+  const sides = new Map<number, Promise<PairSide>>();
   const side = (taskId: number) => {
     if (!sides.has(taskId)) {
       sides.set(
@@ -110,7 +114,7 @@ export function buildParallelFilter(
             prisma.task
               .findUnique({
                 where: { id: taskId },
-                select: { description: true, workflowStatus: true },
+                select: { description: true, workflowStatus: true, workflowMode: true },
               })
               .catch(() => degrade(null)),
           ]);
@@ -119,7 +123,9 @@ export function buildParallelFilter(
             taskId,
             plan,
             description: task?.description ?? null,
-            workflowStatus: task?.workflowStatus ?? null,
+            // Kept undefined when unread: null means "not started", which judgePair lets pass.
+            workflowStatus: task?.workflowStatus,
+            workflowMode: task?.workflowMode ?? null,
           };
         }),
       );
@@ -129,10 +135,7 @@ export function buildParallelFilter(
 
   const filter: ReusableFilter = async (candidate) => {
     const cand = await side(candidate.id);
-    const refs = [
-      ...extractDependencyRefs(cand.description, cand.taskId),
-      ...extractDependencyRefs(cand.plan, cand.taskId),
-    ];
+    const refs = await dropRefsWaitingOnSelf(prisma, cand.taskId, dependencyRefsOf(cand));
     const incomplete = new Set<number>();
     if (refs.length > 0) {
       const rows = await prisma.task
@@ -148,10 +151,9 @@ export function buildParallelFilter(
     // Task 1572: a candidate that has not planned yet (and changes no files
     // before its implementer) is compared on dependencies only; the
     // implementer re-check compares its files once the plan exists.
-    const planless = isPlanlessCandidate(
-      cand.workflowStatus,
-      !isEmptyPlanFileSet(collectPlanFiles(cand.plan)),
-    );
+    const hasFiles = !isEmptyPlanFileSet(collectPlanFiles(cand.plan));
+    const planless = isPlanlessCandidate(cand.workflowStatus, hasFiles);
+    const planningOpponentIds: number[] = [];
     for (const o of opponents) {
       if (o.taskId === candidate.id) continue;
       const act = await side(o.taskId);
@@ -177,6 +179,13 @@ export function buildParallelFilter(
       };
       const verdict = timeStageSync('overlap_judge', () => judgePair(cand, act, ctx));
       if (!verdict.ok) return { ...verdict, detail: `vs task ${o.taskId}: ${verdict.detail}` };
+      if (
+        hasFiles &&
+        isEmptyPlanFileSet(collectPlanFiles(act.plan)) &&
+        isResearchStage(act.workflowStatus, act.workflowMode)
+      ) {
+        planningOpponentIds.push(o.taskId);
+      }
       const a = collectPlanFiles(cand.plan).files;
       const b = collectPlanFiles(act.plan).files;
       if (cwd && a.length > 0 && b.length > 0) {
@@ -193,7 +202,11 @@ export function buildParallelFilter(
         }
       }
     }
-    d.onAdmit?.(candidate.id, { planless, workflowStatus: cand.workflowStatus });
+    d.onAdmit?.(candidate.id, {
+      planless,
+      workflowStatus: cand.workflowStatus ?? null,
+      ...(planningOpponentIds.length > 0 ? { planningOpponentIds } : {}),
+    });
     return { ok: true };
   };
   // An injected plan reader (tests) reads plans the fingerprint cannot see,

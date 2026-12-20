@@ -229,6 +229,14 @@ export async function settleItemError(
   await stopFailedPhaseAgents(item.taskId, errorMsg);
 
   try {
+    // Task 2023: a throw inside the "no change" shortcut hands the task to the planner.
+    const { requeueShortcutFailure } = await import('./no-change-shortcut/withdraw');
+    const phase = execution.currentPhase;
+    const requeued = () =>
+      deps.broadcastItemUpdate(item.id, item.taskId, 'execution_requeued', 'research_done');
+    const held = () => deps.broadcastItemUpdate(item.id, item.taskId, 'execution_failed', phase);
+    if (await requeueShortcutFailure(queue, item, phase, requeued, held)) return;
+
     // Task 1715: the runner's phase timeout arrives here, not as a failed result.
     if (isWallClockTimeoutError(errorMsg)) {
       const startedAt = item.startedAt ? new Date(item.startedAt).getTime() : null;

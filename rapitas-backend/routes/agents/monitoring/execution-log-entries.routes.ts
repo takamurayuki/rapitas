@@ -10,6 +10,7 @@ import { Elysia } from 'elysia';
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import { isValidEntityId } from '../../../utils/common/id-validation';
+import { NOT_TOOL_USAGE } from '../../../services/agents/tool-usage-log';
 
 const log = createLogger('routes:execution-log-entries');
 
@@ -34,9 +35,9 @@ const executionLogEntriesRoutes = new Elysia({ prefix: '/agents' }).get(
 
     try {
       const [total, rows] = await Promise.all([
-        prisma.agentExecutionLog.count({ where: { executionId } }),
+        prisma.agentExecutionLog.count({ where: { executionId, ...NOT_TOOL_USAGE } }),
         prisma.agentExecutionLog.findMany({
-          where: { executionId },
+          where: { executionId, ...NOT_TOOL_USAGE },
           orderBy: { sequenceNumber: 'asc' },
           skip: offset,
           take: limit,

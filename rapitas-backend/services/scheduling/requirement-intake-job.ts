@@ -10,24 +10,10 @@
  * services/organization/requirements-task-{plan,payload}.ts and
  * services/organization/spec-drift.ts.
  */
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { createTask } from '../task/task-mutations';
 import { parseRequirementTasks, outOfScopeItems } from '../organization/requirements-task-plan';
 import { toTaskPayload } from '../organization/requirements-task-payload';
-import { getDisabledThemeIds } from './theme-backlog-override-service';
-import {
-  readRequirementsFile,
-  readDesignFile,
-  hasProjectRootFile,
-} from './requirements-document-reader';
-import {
-  needsEnvironmentBootstrap,
-  RUNTIME_CONFIG_FILE,
-  BOOTSTRAP_TASK_PREFIX,
-} from '../organization/project-bootstrap-task';
+import { needsEnvironmentBootstrap } from '../organization/project-bootstrap-task';
 import {
   fileBootstrapTask,
   fileDriftTask,
@@ -38,7 +24,8 @@ import {
 } from './requirement-intake-filers';
 import { parseScreenTasks } from '../organization/screen-task-plan';
 import { checkSpecConsistency, specIsImplementable } from '../organization/spec-consistency';
-import { reportIntakeOutcome, type IntakeOutcome } from './requirement-intake-outcome';
+import type { IntakeOutcome } from './requirement-intake-outcome';
+import { defaultRequirementIntakeDeps } from './requirement-intake-defaults';
 import type { IntakeTheme, RequirementIntakeDeps } from './requirement-intake-types';
 
 const log = createLogger('scheduling:requirement-intake');
@@ -49,9 +36,6 @@ const log = createLogger('scheduling:requirement-intake');
  * picked up next run because the title match makes filing idempotent.
  */
 export const MAX_FILES_PER_THEME_RUN = 30;
-/** Upper bound on themes scanned per run. */
-const MAX_THEMES = 50;
-
 /**
  * Outstanding un-started tasks a theme may hold before filing pauses.
  *
@@ -66,91 +50,24 @@ const MAX_THEMES = 50;
  */
 export const MAX_UNSTARTED_PER_THEME = 3;
 
-/** Statuses that mean a filed task has not been worked yet. */
-const UNSTARTED_STATUSES = ['todo', 'draft'] as const;
-
-/**
- * The tasks that count against {@link MAX_UNSTARTED_PER_THEME}.
- *
- * `autoRunExcluded` is left out because the cap keeps filing proportional to
- * THROUGHPUT, and a task auto-run will never select is not in the pipeline —
- * counting it only removes headroom that never comes back. Measured
- * 2026-10-17, the first run after screens began gating features: all six of
- * ContextFlow's unstarted tasks were excluded, so its headroom was
- * permanently zero and its eight screen tasks could never be filed. The theme
- * filed nothing at all, with no exit that did not involve a human.
- *
- * @param themeId - Theme being scanned / 対象テーマ
- * @returns The Prisma `where` for the count / 件数クエリの where
- */
-export function unstartedTaskFilter(themeId: number): {
-  themeId: number;
-  status: { in: string[] };
-  autoRunExcluded: false;
-} {
-  return { themeId, status: { in: [...UNSTARTED_STATUSES] }, autoRunExcluded: false };
-}
-
-/**
- * Root files whose presence means dependencies can be installed here.
- *
- * A project scaffolded as documents-only has none of these, which is the state
- * the environment-setup task exists to leave behind.
- */
-const MANIFEST_FILES = [
-  'package.json',
-  'pnpm-workspace.yaml',
-  'Cargo.toml',
-  'pyproject.toml',
-  'go.mod',
-] as const;
-
+export { unstartedTaskFilter } from './requirement-intake-defaults';
 export type { IntakeTheme, RequirementIntakeDeps } from './requirement-intake-types';
 
-function defaultDeps(): RequirementIntakeDeps {
-  return {
-    reportOutcome: reportIntakeOutcome,
-    listThemes: async () => {
-      const disabled = await getDisabledThemeIds('requirement_intake');
-      return prisma.theme.findMany({
-        where: {
-          workingDirectory: { not: null },
-          ...(disabled.size > 0 ? { id: { notIn: [...disabled] } } : {}),
-        },
-        select: {
-          id: true,
-          workingDirectory: true,
-          defaultBranch: true,
-          runtimeConfigJson: true,
-        },
-        take: MAX_THEMES,
-      });
-    },
-    readRequirements: readRequirementsFile,
-    readDesign: readDesignFile,
-    // Checked on the real filesystem rather than through git: the question is
-    // whether an install can run HERE, which only the working tree answers.
-    hasProjectManifest: (dir) => MANIFEST_FILES.some((f) => existsSync(join(dir, f))),
-    hasRuntimeConfigFile: (dir, branch) => hasProjectRootFile(dir, RUNTIME_CONFIG_FILE, branch),
-    listExistingTitles: async (themeId) => {
-      const rows = await prisma.task.findMany({ where: { themeId }, select: { title: true } });
-      return rows.map((r) => r.title);
-    },
-    countUnstartedTasks: (themeId) => prisma.task.count({ where: unstartedTaskFilter(themeId) }),
-    // An unfinished setup task means the theme is legitimately waiting; zero
-    // unfinished ones mean the wait has no exit (see requirement-intake-outcome).
-    isBootstrapTaskFinished: async (themeId) =>
-      (await prisma.task.count({
-        where: {
-          themeId,
-          title: { startsWith: BOOTSTRAP_TASK_PREFIX },
-          status: { in: [...UNSTARTED_STATUSES] },
-        },
-      })) === 0,
-    // NOTE: markAutoCreated is deliberately not called — flagging these as
-    // backlog-created would make the auto-run exhaustion check ignore them.
-    createTask: (payload) => createTask(prisma, { ...payload, status: 'todo' }),
-  };
+/** Tail of each theme's running intake, so two entries never file the same title twice. */
+const themeChains = new Map<number, Promise<unknown>>();
+
+/** Runs `run` after any intake already in flight for the theme. */
+function serializeByTheme<T>(themeId: number, run: () => Promise<T>): Promise<T> {
+  const next = (themeChains.get(themeId) ?? Promise.resolve()).then(run);
+  const tail = next.then(
+    () => {},
+    () => {},
+  );
+  themeChains.set(themeId, tail);
+  void tail.then(() => {
+    if (themeChains.get(themeId) === tail) themeChains.delete(themeId);
+  });
+  return next;
 }
 
 /**
@@ -160,15 +77,29 @@ function defaultDeps(): RequirementIntakeDeps {
  * @returns Number of tasks created / 起票したタスク数
  */
 export async function runRequirementIntakeJob(
-  deps: RequirementIntakeDeps = defaultDeps(),
+  deps: RequirementIntakeDeps = defaultRequirementIntakeDeps(),
 ): Promise<number> {
   const themes = await deps.listThemes();
   let total = 0;
 
   for (const theme of themes) {
-    if (!theme.workingDirectory) continue;
+    const { workingDirectory } = theme;
+    if (!workingDirectory) continue;
     try {
-      const outcome = await intakeTheme(theme, theme.workingDirectory, deps);
+      const outcome = await serializeByTheme(theme.id, async () => {
+        // Out here, not inside intakeTheme: its early returns (screens, the
+        // throttle) and a failure partway still leave tasks the [DOC]
+        // follow-up has to wait for.
+        try {
+          return await intakeTheme(theme, workingDirectory, deps);
+        } finally {
+          try {
+            await deps.syncDriftDependencies?.(theme.id);
+          } catch (err) {
+            log.warn({ err, themeId: theme.id }, 'Failed to sync [DOC] prerequisites (non-fatal)');
+          }
+        }
+      });
       total += outcome.filed;
       // A bare count cannot distinguish "nothing left to file" from "this theme
       // can never file again" — reporting that difference is the point (F1).
@@ -269,6 +200,14 @@ async function intakeTheme(
   const headroom = Math.max(0, MAX_UNSTARTED_PER_THEME - unstarted);
   const limit = Math.min(headroom, MAX_FILES_PER_THEME_RUN);
 
+  // NOTE: A failed lookup files without the criterion; the preflight adds it before research.
+  let visualRules = false;
+  try {
+    visualRules = (await deps.hasVisualRules?.(workingDirectory, defaultBranch)) ?? false;
+  } catch (err) {
+    log.warn({ err, themeId }, 'Failed to look up visual rules (non-fatal)');
+  }
+
   // Screens before features. A feature whose 画面導線 names a screen that does
   // not exist has to build it as a side effect, and every feature's design
   // legitimately puts the UI outside its own scope — TempoRaid's design.md:159
@@ -278,14 +217,21 @@ async function intakeTheme(
   // screens and takes the unchanged path.
   const screensToFile = unfiledScreens(parseScreenTasks(markdown), existing);
   if (screensToFile.length > 0) {
-    const filed = await fileScreenTasks(themeId, screensToFile, outOfScope, limit, deps);
+    const filed = await fileScreenTasks(
+      themeId,
+      screensToFile,
+      outOfScope,
+      limit,
+      deps,
+      visualRules,
+    );
     return { themeId, kind: 'screens_pending', filed, pending: screensToFile.length };
   }
 
   // A reworded heading must not re-file the feature, so an existing title that
   // starts with the same `[F-NN]` label counts as filed.
   const pending = specs
-    .map((spec) => ({ spec, payload: toTaskPayload(spec, { themeId, outOfScope }) }))
+    .map((spec) => ({ spec, payload: toTaskPayload(spec, { themeId, outOfScope, visualRules }) }))
     .filter(({ spec, payload }) => {
       if (existingSet.has(payload.title)) return false;
       const label = `[${spec.id}]`;

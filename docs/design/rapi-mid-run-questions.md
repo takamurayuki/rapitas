@@ -29,18 +29,18 @@ sequenceDiagram
 | 4    | 担当は `GET /workflow/tasks/:id/ask-rapi/:askId` を10秒ごとに最大13回取りに行く                                                   |
 | 5    | `answered` なら選択に従って続け、最終サマリに `askId` と選択を書く。それ以外は question.md を書く                                 |
 
-コードは `rapitas-backend/services/supervision/ask-rapi/` にあります。統合テストは同じ場所の `ask-rapi-service`・`ask-rapi-limits`・`ask-rapi-races` の `.sqlite.test.ts` で、共通部品は `ask-rapi-service.fixture.ts` です。
+コードは `rapitas-backend/services/supervision/ask-rapi/` にあります。統合テストは同じ場所の `ask-rapi-service`・`ask-rapi-limits`・`ask-rapi-races` の `.sqlite.test.ts` で、共通部品は `ask-rapi-service.fixture.ts` です。状態と役割の判定を受け付けの入口から確かめるテストは `rapitas-backend/routes/workflow/handlers/ask-rapi/ask-rapi-phase.sqlite.test.ts` です。
 
 ## 適格判定
 
 委任（#1746）と同じ条件を同じ順で調べ、最初に当たった理由で断ります。停止と影の回答に関わる条件は、実行中の質問には無いので外しています。
 
-| 順    | 条件                                                                                                                                       | 断る理由                           |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
-| 1〜10 | 委任と同じ（種類、起動時の設定と状態、`execution_continuation`、推奨、印、人が要る質問、除外・テーマの停止・停止中、計画への回付、除外語） | `kind_disabled` など委任と同じ名前 |
-| 11    | タスクが `in_progress`（実装担当が動いている）                                                                                             | `not_implementer_phase`            |
-| 12    | 最新の実行が `running`                                                                                                                     | `no_running_execution`             |
-| 13    | その実行で受け付けた質問が3件未満                                                                                                          | `ask_limit_reached`                |
+| 順    | 条件                                                                                                                                            | 断る理由                           |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| 1〜10 | 委任と同じ（種類、起動時の設定と状態、`execution_continuation`、推奨、印、人が要る質問、除外・テーマの停止・停止中、計画への回付、除外語）      | `kind_disabled` など委任と同じ名前 |
+| 11    | タスクが `research_done`・`plan_approved`・`in_progress` のどれか。12 の後で、実行中の担当の役割が `workflow-implementer`（役割が無ければ断る） | `not_implementer_phase`            |
+| 12    | 最新の実行が `running`                                                                                                                          | `no_running_execution`             |
+| 13    | その実行で受け付けた質問が3件未満                                                                                                               | `ask_limit_reached`                |
 
 タスクの状態を読めないときは、上の条件を調べずに `state_unreadable` で断り、記録してラピには聞きません。記録も書けなければ `record_failed` です。
 

@@ -29,6 +29,7 @@ import { observeGithubOutageAndResume } from './github-outage/tick';
 import { processCandidate, type Verdict } from './auto-merge/process-candidate';
 import { runCandidate } from './auto-merge/run-candidate';
 import { settleTerminalPr } from './auto-merge/settle-closed-pr';
+import { handleMergeConflict, markConflictResolved, mark } from './auto-merge-steps';
 import { memoKey, pruneMemo } from './auto-merge/candidate-memo';
 
 const log = createLogger('workflow:auto-merge-watcher');
@@ -110,9 +111,15 @@ export class AutoMergeWatcher {
           // process() may run: no ci_repair, budget, give-up, CI timeout or merge.
           if (await outageHoldsCandidate(c).catch(() => false)) continue;
           handled.push(c);
+          // Before runCandidate, whose memo can skip an unchanged PR: a resolved conflict must still
+          // be recorded so the CI-wait readers see the task as waiting again (task 1975).
+          await markConflictResolved(c).catch(() => false);
           await runCandidate(c, blocking, {
             process: (cand, set) => this.process(cand, set),
             settle: (cand, state, baseRef) => settleTerminalPr(cand, state, {}, baseRef),
+            onDirtyHold: async (cand) => {
+              await handleMergeConflict(cand, 'held PR is DIRTY', mark);
+            },
           });
         } catch (err) {
           log.warn({ err, taskId: c.taskId }, '[auto-merge] Candidate failed');

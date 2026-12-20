@@ -201,3 +201,17 @@ describe('the decision table', () => {
     expect(decideTaskFitSplit(fitOf([purpose('a', files('a', 15))]), fresh).action).toBe('pass');
   });
 });
+
+describe('boundaryRows of a purpose (#1936)', () => {
+  it('parsePurposes keeps numeric boundaryRows only', () => {
+    const base = { title: 't', files: ['a.ts'], acceptanceCriteria: ['c'] };
+    const [a, b, c] = parsePurposes([
+      { ...base, id: 'a', boundaryRows: [1, 2.5, 'x', null, 3] },
+      { ...base, id: 'b', boundaryRows: 'all' },
+      { ...base, id: 'c', boundaryRows: [] },
+    ]);
+    expect(a.boundaryRows).toEqual([1, 3]);
+    expect(b.boundaryRows).toBeUndefined();
+    expect(c.boundaryRows).toBeUndefined();
+  });
+});

@@ -25,6 +25,7 @@ mock.module('./auto-merge-notify', () => ({ notify: mockNotify }));
 mock.module('./auto-merge-steps', () => ({
   handleGreenPr: async () => 'hold',
   handleMergeConflict: async () => true,
+  markConflictResolved: async () => false,
   mark: mockMark,
 }));
 

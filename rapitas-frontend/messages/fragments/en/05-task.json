@@ -57,6 +57,7 @@
     "statusTodo": "To Do",
     "statusInProgress": "In Progress",
     "statusDone": "Done",
+    "statusCancelled": "Cancelled",
     "complexitySimple": "Simple",
     "complexityStandard": "Standard",
     "complexityComplex": "Complex",

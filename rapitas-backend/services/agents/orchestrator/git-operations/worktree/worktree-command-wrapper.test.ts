@@ -9,22 +9,37 @@
  * never be committed into the generated app's repository.
  */
 
-import { describe, expect, test, beforeEach, afterEach } from 'bun:test';
+import { describe, expect, test, beforeEach, afterEach, mock } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
+
+const warnCalls: unknown[][] = [];
+mock.module('../../../../../config/logger', () => ({
+  createLogger: () => ({
+    info: () => {},
+    warn: (...args: unknown[]) => {
+      warnCalls.push(args);
+    },
+    error: () => {},
+    debug: () => {},
+  }),
+}));
+
+const {
   ensureRunCheckedWrapper,
   defaultWrapperSource,
   WRAPPER_RELATIVE_PATH,
   VERIFICATION_LOGS_PATTERN,
   WORKFLOW_ARTIFACT_PATTERNS,
-} from './worktree-command-wrapper';
+} = await import('./worktree-command-wrapper');
 
 let root: string;
 let source: string;
 
 beforeEach(() => {
+  warnCalls.length = 0;
   root = mkdtempSync(join(tmpdir(), 'wcw-'));
   source = join(root, 'rapitas-scripts', 'run-checked.cjs');
   mkdirSync(join(root, 'rapitas-scripts'), { recursive: true });
@@ -140,6 +155,103 @@ describe('ensureRunCheckedWrapper', () => {
 
     expect(await ensureRunCheckedWrapper(wt, source)).toBe('copied');
     expect(existsSync(join(wt, WRAPPER_RELATIVE_PATH))).toBe(true);
+  });
+});
+
+describe('ensureRunCheckedWrapper dependencies', () => {
+  const DEP = 'scripts/lib/dep.cjs';
+
+  /** A wrapper with a chain of requires: body → lib/dep.cjs → lib/leaf.cjs. */
+  const withDependencies = () => {
+    mkdirSync(join(root, 'rapitas-scripts', 'lib'), { recursive: true });
+    writeFileSync(source, "require('./lib/dep.cjs');\n", 'utf8');
+    writeFileSync(join(root, 'rapitas-scripts/lib/dep.cjs'), 'require("./leaf.cjs");\n', 'utf8');
+    writeFileSync(join(root, 'rapitas-scripts/lib/leaf.cjs'), '// leaf\n', 'utf8');
+  };
+  const excludeLines = (repo: string) =>
+    readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8').split(/\r?\n/);
+
+  test('the placed wrapper starts and keeps the exit code', async () => {
+    const wt = makeWorktree(makeRepo('real'), 'task-1');
+    await ensureRunCheckedWrapper(wt, defaultWrapperSource(import.meta.dir));
+
+    const result = spawnSync('node', [WRAPPER_RELATIVE_PATH, '--', 'node -e "process.exit(3)"'], {
+      cwd: wt,
+      encoding: 'utf8',
+      env: { ...process.env, RAPITAS_KILL_AUDIT_DIR: join(root, 'audit') },
+    });
+
+    expect(result.stderr).not.toContain('MODULE_NOT_FOUND');
+    expect(result.status).toBe(3);
+  }, 60_000);
+
+  test('excludes every placed dependency with forward slashes', async () => {
+    withDependencies();
+    const repo = makeRepo('slashes');
+    await ensureRunCheckedWrapper(makeWorktree(repo, 'task-1'), source);
+
+    expect(excludeLines(repo)).toContain(DEP);
+    expect(excludeLines(repo)).toContain('scripts/lib/leaf.cjs');
+  });
+
+  test('skips a dependency missing from the source', async () => {
+    withDependencies();
+    rmSync(join(root, 'rapitas-scripts/lib/leaf.cjs'));
+    const wt = makeWorktree(makeRepo('missing'), 'task-1');
+
+    expect(await ensureRunCheckedWrapper(wt, source)).toBe('copied');
+    expect(existsSync(join(wt, DEP))).toBe(true);
+    expect(existsSync(join(wt, 'scripts/lib/leaf.cjs'))).toBe(false);
+    expect(warnCalls.length).toBeGreaterThan(0);
+  });
+
+  test('re-registers copies left out of the exclude list', async () => {
+    withDependencies();
+    const repo = makeRepo('crashed');
+    const wt = makeWorktree(repo, 'task-1');
+    await ensureRunCheckedWrapper(wt, source);
+    rmSync(join(repo, '.git', 'info', 'exclude'));
+
+    expect(await ensureRunCheckedWrapper(wt, source)).toBe('present');
+    expect(excludeLines(repo)).toContain(WRAPPER_RELATIVE_PATH);
+    expect(excludeLines(repo)).toContain(DEP);
+    expect(warnCalls).toEqual([]);
+  });
+
+  test("adds no dependencies beside a project's own wrapper", async () => {
+    withDependencies();
+    const wt = makeWorktree(makeRepo('own'), 'task-1');
+    mkdirSync(join(wt, 'scripts'), { recursive: true });
+    writeFileSync(join(wt, WRAPPER_RELATIVE_PATH), '// the project own\n', 'utf8');
+
+    expect(await ensureRunCheckedWrapper(wt, source)).toBe('present');
+    expect(existsSync(join(wt, DEP))).toBe(false);
+  });
+
+  test('warns instead of throwing when a dependency cannot be written', async () => {
+    withDependencies();
+    const wt = makeWorktree(makeRepo('blocked'), 'task-1');
+    mkdirSync(join(wt, 'scripts'), { recursive: true });
+    writeFileSync(join(wt, 'scripts/lib'), 'a file where a directory is needed', 'utf8');
+
+    expect(await ensureRunCheckedWrapper(wt, source)).toBe('copied');
+    expect(warnCalls.some((c) => JSON.stringify(c).includes('dep.cjs'))).toBe(true);
+  });
+
+  test('two concurrent calls both succeed', async () => {
+    withDependencies();
+    const wt = makeWorktree(makeRepo('twice'), 'task-1');
+
+    const results = await Promise.all([
+      ensureRunCheckedWrapper(wt, source),
+      ensureRunCheckedWrapper(wt, source),
+    ]);
+
+    expect(results).toContain('copied');
+    expect(readFileSync(join(wt, DEP), 'utf8')).toBe(
+      '/* eslint-disable */\nrequire("./leaf.cjs");\n',
+    );
+    expect(existsSync(join(wt, 'scripts/lib/leaf.cjs'))).toBe(true);
   });
 });
 

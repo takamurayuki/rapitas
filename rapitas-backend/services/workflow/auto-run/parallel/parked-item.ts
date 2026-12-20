@@ -227,6 +227,13 @@ export async function loadParkHoldInputs(
       inputs.decisionPending = deps.decisionPending
         ? await deps.decisionPending(item.taskId)
         : await isTaskDecisionPending(prisma, item.taskId);
+    } else if (item.mark.kind === 'visual_direction') {
+      const { isVisualQuestionPending } =
+        await import('../../visual-direction/visual-direction-store');
+      inputs.visualQuestionPending = await isVisualQuestionPending(
+        prisma,
+        item.mark.peerTaskIds[0],
+      );
     }
   } catch {
     // Unreadable input: the field stays unset and the item keeps waiting.

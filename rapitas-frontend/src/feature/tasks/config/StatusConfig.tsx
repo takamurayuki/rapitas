@@ -36,6 +36,14 @@ export const statusConfig = {
     borderColor: 'border-l-blue-500 dark:border-l-blue-400',
     labelKey: 'statusInProgress',
   },
+  // NOTE: Colours and glyph are the mock the user picked. Without this entry a
+  // cancelled task fell back to `todo` and could not be told apart from it.
+  cancelled: {
+    color: 'text-zinc-600 dark:text-zinc-400',
+    bgColor: 'bg-zinc-100 dark:bg-indigo-dark-800',
+    borderColor: 'border-l-zinc-600 dark:border-l-zinc-400',
+    labelKey: 'statusCancelled',
+  },
 };
 
 /**
@@ -120,6 +128,13 @@ export const renderStatusIcon = (status: string) => {
       return (
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+        </svg>
+      );
+    case 'cancelled':
+      return (
+        <svg className="w-4 h-4" fill="none" viewBox="0 0 16 16">
+          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" />
+          <line x1="3.05" y1="3.05" x2="12.95" y2="12.95" stroke="currentColor" strokeWidth="2" />
         </svg>
       );
     default:

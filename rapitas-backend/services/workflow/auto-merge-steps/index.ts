@@ -5,3 +5,4 @@
  */
 export { handleMergeConflict } from './conflict';
 export { handleGreenPr, mark } from './merge-step';
+export { markConflictResolved } from './conflict-resolved';

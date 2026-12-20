@@ -40,8 +40,6 @@
     "rapitas-backend/services/local-llm/index.ts -> rapitas-backend/services/local-llm/rag-enhanced-caller.ts -> rapitas-backend/utils/ai-client/index.ts -> rapitas-backend/services/local-llm/index.ts",
     "rapitas-backend/services/local-llm/index.ts -> rapitas-backend/services/local-llm/teacher-student.ts -> rapitas-backend/utils/ai-client/index.ts -> rapitas-backend/services/local-llm/index.ts",
     "rapitas-backend/services/task/task-create-helpers.ts -> rapitas-backend/services/task/task-mutations.ts -> rapitas-backend/services/task/task-create-helpers.ts",
-    "rapitas-backend/services/workflow/auto-run/auto-run-idle-timer.ts -> rapitas-backend/services/workflow/auto-run/backlog-promoter-eligibility.ts -> rapitas-backend/services/workflow/auto-run/auto-run-idle-timer.ts",
-    "rapitas-backend/services/workflow/auto-run/auto-run-idle-timer.ts -> rapitas-backend/services/workflow/auto-run/backlog-promoter-execute.ts -> rapitas-backend/services/workflow/auto-run/backlog-promoter-eligibility.ts -> rapitas-backend/services/workflow/auto-run/auto-run-idle-timer.ts",
     "rapitas-frontend/src/components/voice/VoiceInputBar.tsx -> rapitas-frontend/src/components/voice/VoiceInputProvider.tsx -> rapitas-frontend/src/components/voice/VoiceInputBar.tsx",
     "rapitas-frontend/src/components/voice/VoiceInputProvider.tsx -> rapitas-frontend/src/components/voice/WakeWordDetector.tsx -> rapitas-frontend/src/components/voice/VoiceInputProvider.tsx"
   ]

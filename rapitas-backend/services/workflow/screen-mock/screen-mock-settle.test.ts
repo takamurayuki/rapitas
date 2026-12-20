@@ -8,7 +8,10 @@
  * NOTE: Inputs are inline so the file also runs against the code before the
  * change: there the import of the entry still works and the verdicts differ.
  */
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 type Row = Record<string, unknown>;
 let row: Row = {};
@@ -18,6 +21,8 @@ let chosenRow: Row | null = null;
 let failCreate = false;
 let holdReady: { reached: () => void; wait: Promise<void> } | null = null;
 let findUniqueError: Error | null = null;
+let splitRow: Row | null = null;
+let researchFile: string | null = null;
 const transitions: { cause: string; toStatus: string; metadata: Row }[] = [];
 const updateMany = mock(async (_a: { data: Row }) => ({ count: claimCount }));
 mock.module('../../../config', () => ({
@@ -32,6 +37,7 @@ mock.module('../../../config', () => ({
     },
     workflowTransition: {
       findFirst: async (a: { where: { cause?: string } }) => {
+        if (a.where.cause === 'task_fit_split_applied') return splitRow;
         if (a.where.cause) return chosenRow;
         if (latestPauseCause) return { cause: latestPauseCause, metadata: '{}' };
         const last = [...transitions].reverse().find((t) => t.toStatus === 'awaiting_question');
@@ -60,7 +66,7 @@ mock.module('../../../config/logger', () => ({
 const written: string[] = [];
 mock.module('../workflow-file-utils', () => ({
   writeWorkflowFile: async (_id: number, _type: string, body: string) => void written.push(body),
-  readWorkflowFile: async () => null,
+  readWorkflowFile: async () => researchFile,
 }));
 mock.module('../transition-recorder', () => ({ recordTransition: async () => undefined }));
 const notify = mock(async () => undefined);
@@ -80,6 +86,7 @@ mock.module('../../../utils/ai-client', () => ({ sendAIMessage }));
 
 const { settleCriteriaFromResearch } = await import('../research-criteria-review');
 const { parseQuestionOptionsBlock } = await import('../question-options-parser');
+const { keptPartHasScreen } = await import('./screen-mock-split-scope');
 
 const fitBlock = (extra: string) =>
   `調査\n\`\`\`json task-fit\n{"plannedFiles":["rapitas-frontend/src/a.tsx"],"kinds":["screen"]${extra}}\n\`\`\``;
@@ -106,6 +113,8 @@ beforeEach(() => {
   failCreate = false;
   holdReady = null;
   findUniqueError = null;
+  splitRow = null;
+  researchFile = null;
   written.length = 0;
   transitions.length = 0;
   for (const m of [updateMany, notify, sendAIMessage]) m.mockClear();
@@ -127,6 +136,73 @@ describe('settleCriteriaFromResearch — screen mocks', () => {
     expect(options.map((o) => o.key)).toEqual(['mock-1', 'mock-2', 'mock-3', 'none']);
     expect(options.every((o) => o.requiresOperatorAction === true)).toBe(true);
     expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the screen as it is today and the task constraints to the model', async () => {
+    // A real screen of this repository, so the read goes through the real path.
+    const screen = 'rapitas-frontend/src/app/spec-generator/_components/result-phase.tsx';
+    row.constraints = ['画面の配置・色・部品の追加はしない'];
+    const md = `調査\n\`\`\`json task-fit\n{"plannedFiles":["${screen}"],"kinds":["screen"],"changesScreen":true}\n\`\`\``;
+    expect(await settleCriteriaFromResearch(1913, md)).toBe(true);
+    const sent = sendAIMessage.mock.calls.map(
+      (c) => (c[0] as { messages: { content: string }[] }).messages[0].content,
+    );
+    expect(sent).toHaveLength(3);
+    for (const prompt of sent) {
+      expect(prompt).toContain(screen);
+      expect(prompt).toContain('AGENT_TARGETS');
+      expect(prompt).toContain('画面の配置・色・部品の追加はしない');
+    }
+  });
+
+  // The research still says the whole task changes a screen after a split by purpose; the
+  // part kept here decides (task 1965: the receiving half was asked for mocks, 2026-12-17).
+  describe('after a split by purpose', () => {
+    const kept = (files: unknown) => ({ metadata: JSON.stringify({ kept: { files }, moved: [] }) });
+    const screenResearch = fitBlock(',"changesScreen":true');
+
+    it('asks for no mocks when the kept part has no screen file', async () => {
+      splitRow = kept(['rapitas-backend/services/workflow/screen-mock/screen-mock-answer.ts']);
+      expect(await settleCriteriaFromResearch(1913, screenResearch)).toBe(false);
+      expect(sendAIMessage).not.toHaveBeenCalled();
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it('asks for no mocks after an answer either', async () => {
+      const { raiseScreenMockAfterAnswer } = await import('./screen-mock-settle');
+      researchFile = screenResearch;
+      splitRow = kept(['rapitas-backend/routes/workflow/handlers/resume/answer-params.ts']);
+      expect(await raiseScreenMockAfterAnswer(1913)).toBe(false);
+      expect(sendAIMessage).not.toHaveBeenCalled();
+      splitRow = null;
+      expect(await raiseScreenMockAfterAnswer(1913)).toBe(true);
+    });
+
+    it('split part with src tsx raises mocks', async () => {
+      splitRow = kept(['src/store/subjects.ts', 'src\\pages\\SubjectDetailPage.tsx']);
+      expect(await settleCriteriaFromResearch(1913, screenResearch)).toBe(true);
+      expect(sendAIMessage).toHaveBeenCalledTimes(3);
+      // The entry that decides it: src/ screen files count outside rapitas-frontend/ too.
+      expect(await keptPartHasScreen(1913)).toBe(true);
+      splitRow = kept(['src/store/subjects.ts', 'src/pages/SubjectDetailPage.test.tsx']);
+      expect(await keptPartHasScreen(1913)).toBe(false);
+    });
+
+    it.each([
+      ['a screen file is kept', ['rapitas-backend/a.ts', 'rapitas-frontend/src/app/x/page.tsx']],
+      ['the kept files are missing', undefined],
+      ['the kept files are empty', []],
+    ])('still asks when %s', async (_name, files) => {
+      splitRow = kept(files);
+      expect(await settleCriteriaFromResearch(1913, screenResearch)).toBe(true);
+      expect(sendAIMessage).toHaveBeenCalledTimes(3);
+    });
+
+    it('still asks when the split record cannot be read', async () => {
+      splitRow = { metadata: '{not json' };
+      expect(await settleCriteriaFromResearch(1913, screenResearch)).toBe(true);
+      expect(sendAIMessage).toHaveBeenCalledTimes(3);
+    });
   });
 
   it('changesScreen false or missing goes on without mocks', async () => {
@@ -181,17 +257,32 @@ describe('settleCriteriaFromResearch — screen mocks', () => {
   });
 
   it('two valid mocks is a failure', async () => {
-    aiBehavior = async (n) => ({ content: n === 3 ? 'no fence' : goodMock(n) });
+    // The refused mock alone is asked for again, as the fourth call, and refused again.
+    aiBehavior = async (n) => ({ content: n >= 3 ? 'no fence' : goodMock(n) });
     expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
     const last = transitions.filter((t) => t.cause === 'screen_mock_question').pop();
     expect(last?.metadata.state).toBe('failed');
     expect(last?.metadata.failureReason).toBe('invalid_mock');
     expect(last?.metadata.mocks).toEqual([]);
+    expect(sendAIMessage).toHaveBeenCalledTimes(4);
+  });
+
+  it('one refused mock is written again and the round keeps the two good ones', async () => {
+    aiBehavior = async (n) => ({ content: n === 2 ? 'no fence' : goodMock(n) });
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+    const last = transitions.filter((t) => t.cause === 'screen_mock_question').pop();
+    expect(last?.metadata.state).toBe('ready');
+    expect((last?.metadata.mocks as { summary: string }[]).map((m) => m.summary)).toEqual([
+      '案1の狙い',
+      '案4の狙い',
+      '案3の狙い',
+    ]);
   });
 
   it('an unsafe mock is a failure', async () => {
     aiBehavior = async (n) => ({
-      content: n === 1 ? goodMock(n).replace('<p>', '<script>x</script><p>') : goodMock(n),
+      content:
+        n === 1 || n === 4 ? goodMock(n).replace('<p>', '<script>x</script><p>') : goodMock(n),
     });
     await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'));
     expect(
@@ -275,5 +366,65 @@ describe('settleCriteriaFromResearch — screen mocks', () => {
     const last = transitions[transitions.length - 1];
     expect([last.metadata.round, last.metadata.state]).toEqual([2, 'ready']);
     expect(written[written.length - 1]).toContain('screen-mock-r2');
+  });
+});
+
+// The design rules follow the repository the task works in (#2060).
+describe('design rules of the three mocks', () => {
+  const RAPITAS_RULE = 'AI-generated look';
+  const projects: string[] = [];
+  const project = (visual?: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mock-project-'));
+    projects.push(dir);
+    if (visual) {
+      mkdirSync(join(dir, 'docs', 'design'), { recursive: true });
+      writeFileSync(join(dir, 'docs', 'design', 'visual.md'), visual);
+    }
+    return dir;
+  };
+  afterEach(() => {
+    for (const dir of projects.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  const sentPrompts = async () => {
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+    const sent = sendAIMessage.mock.calls.map(
+      (c) => (c[0] as { messages: { content: string }[] }).messages[0].content,
+    );
+    expect(sent).toHaveLength(3);
+    return sent;
+  };
+
+  it('passes the rapitas rules to the three mocks of a rapitas task', async () => {
+    row.workingDirectory = join(import.meta.dir, '../../../..');
+    for (const prompt of await sentPrompts()) expect(prompt).toContain(RAPITAS_RULE);
+  });
+
+  it('passes the project visual.md to the three mocks', async () => {
+    row.workingDirectory = project('PROJECT-VISUAL-RULE');
+    for (const prompt of await sentPrompts()) {
+      expect(prompt).toContain('PROJECT-VISUAL-RULE');
+      expect(prompt).not.toContain(RAPITAS_RULE);
+    }
+  });
+
+  it('asks to follow the existing screen style without visual.md', async () => {
+    row.workingDirectory = project();
+    for (const prompt of await sentPrompts()) {
+      expect(prompt).toContain('このプロジェクトの既存の画面のスタイル（CSS）に合わせる');
+      expect(prompt).not.toContain('## デザインの決まり');
+      expect(prompt).not.toContain(RAPITAS_RULE);
+    }
+  });
+
+  it('does not fall back to the rapitas rules when the task cannot be read', async () => {
+    findUniqueError = new Error('db down');
+    const { askScreenMock } = await import('./screen-mock-settle');
+    await askScreenMock(
+      { id: 1913, title: '画面を変える' },
+      { round: 1, fromStatus: 'awaiting_question', rejections: [], previous: [], researchMd: '' },
+    );
+    const last = transitions.filter((t) => t.cause === 'screen_mock_question').pop();
+    expect(last?.metadata.failureReason).toBe('generation_failed');
+    expect(sendAIMessage).not.toHaveBeenCalled();
   });
 });

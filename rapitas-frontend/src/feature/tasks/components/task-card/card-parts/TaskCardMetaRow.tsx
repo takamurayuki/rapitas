@@ -40,6 +40,13 @@ export function TaskCardMetaRow({ task, tc }: TaskCardMetaRowProps) {
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400 min-w-0">
       {/* NOTE: The ID leads this secondary row, not the title, so titles stay left-aligned and read first. */}
       <TaskIdChip id={task.id} className="-ml-1" />
+      {/* NOTE: Compared as string — the Status type has no 'cancelled'. In this row
+          (not the status chip) so it survives selection mode. */}
+      {(task.status as string) === 'cancelled' && (
+        <span className="shrink-0 whitespace-nowrap rounded border border-zinc-500 bg-zinc-100 px-1.5 font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+          {t('statusCancelled')}
+        </span>
+      )}
       {/* Elapsed time for a running/waiting agent — the #1 operator blind
           spot: a spinner alone doesn't say whether an agent has been
           stuck for 30s or 30min. */}

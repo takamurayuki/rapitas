@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { WorkflowQuestionContent } from './WorkflowQuestionContent';
+import { addComment } from '../screen-mock-comment-test-helpers';
 
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string, values?: Record<string, string | number>) =>
@@ -74,18 +75,22 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('renders three mock iframes for a screen-mock question via WorkflowQuestionContent', () => {
+  it('renders each mock, one at a time, for a screen-mock question via WorkflowQuestionContent', () => {
     const { container } = renderContent(mockQuestion());
-    const frames = container.querySelectorAll('iframe');
-    expect(frames).toHaveLength(3);
-    expect(frames[0].getAttribute('sandbox')).toBe('');
-    expect(frames[2].getAttribute('srcdoc')).toBe('<p>案3</p>');
+    for (const n of [1, 2, 3]) {
+      fireEvent.click(screen.getByTestId(`screen-mock-viewer-tab-mock-${n}`));
+      const frames = container.querySelectorAll('iframe');
+      expect(frames).toHaveLength(1);
+      // Scripts only, never the page's origin.
+      expect(frames[0].getAttribute('sandbox')).toBe('allow-scripts');
+      expect(frames[0].getAttribute('srcdoc')).toContain(`<p>案${n}</p>`);
+    }
   });
 
   it('strips the screen-mocks block from the body', () => {
     // Entry: renderIntake's branch decision and block removal, via the rendered component.
     const { container } = renderContent(mockQuestion());
-    expect(container.querySelectorAll('iframe')).toHaveLength(3);
+    expect(container.querySelectorAll('iframe')).toHaveLength(1);
     const body = screen.getByTestId('screen-mock-body').textContent ?? '';
     expect(body).toContain('本文の説明');
     expect(document.body.textContent).not.toContain(b64('<p>案1</p>'));
@@ -95,8 +100,8 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
   it('posts the chosen mock as a selection to answer-question', async () => {
     renderContent(mockQuestion(2));
     await ready();
-    fireEvent.click(screen.getByTestId('screen-mock-choice-mock-3'));
-    fireEvent.click(screen.getByTestId('screen-mock-submit'));
+    fireEvent.click(screen.getByTestId('screen-mock-viewer-tab-mock-3'));
+    fireEvent.click(screen.getByTestId('screen-mock-viewer-select'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('http://api.test/workflow/tasks/1916/answer-question');
@@ -109,9 +114,10 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
   it('posts none with the reason alone as the answer', async () => {
     renderContent(mockQuestion());
     await ready();
-    fireEvent.click(screen.getByTestId('screen-mock-choice-none'));
-    fireEvent.change(screen.getByTestId('screen-mock-reason'), { target: { value: ' 違う ' } });
-    fireEvent.click(screen.getByTestId('screen-mock-submit'));
+    fireEvent.change(screen.getByTestId('screen-mock-viewer-reason'), {
+      target: { value: ' 違う ' },
+    });
+    fireEvent.click(screen.getByTestId('screen-mock-viewer-reject'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
       answer: '違う',
@@ -124,7 +130,7 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
     const { container } = renderContent(mockQuestion(1, two));
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(container.querySelectorAll('iframe')).toHaveLength(0);
-    expect(screen.queryByTestId('screen-mock-submit')).toBeNull();
+    expect(screen.queryByTestId('screen-mock-viewer-select')).toBeNull();
     expect(screen.queryByTestId('structured-question-body')).toBeNull();
   });
 
@@ -140,7 +146,7 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
       const { container, unmount } = renderContent(md);
       expect(screen.getByRole('alert')).toBeTruthy();
       expect(container.querySelectorAll('iframe')).toHaveLength(0);
-      expect(screen.queryByTestId('screen-mock-submit')).toBeNull();
+      expect(screen.queryByTestId('screen-mock-viewer-select')).toBeNull();
       expect(screen.queryByTestId('structured-question-body')).toBeNull();
       expect(document.body.textContent).not.toContain('htmlBase64');
       unmount();
@@ -182,9 +188,55 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
       const { container, unmount } = renderContent(mockQuestion(1, mocks));
       expect(screen.getByRole('alert')).toBeTruthy();
       expect(container.querySelectorAll('iframe')).toHaveLength(0);
-      expect(screen.queryByTestId('screen-mock-submit')).toBeNull();
+      expect(screen.queryByTestId('screen-mock-viewer-select')).toBeNull();
       expect(fetchMock).not.toHaveBeenCalled();
       unmount();
     }
+  });
+
+  it('posts the comments as their own item, and nothing extra without them', async () => {
+    renderContent(mockQuestion(2));
+    await ready();
+    await addComment('ここを直す');
+    fireEvent.click(screen.getByTestId('screen-mock-viewer-select'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.selections).toEqual([{ questionId: 'screen-mock-r2', selectedKey: 'mock-1' }]);
+    expect(sent.comments).toHaveLength(1);
+    expect(sent.comments[0].text).toBe('ここを直す');
+    expect(sent.comments[0].target.elements[0].tag).toBe('div');
+    // The answer text is never where the comments live.
+    expect(sent.answer).not.toContain('ここを直す');
+  });
+
+  it('shows the check of one re-drawn mock and answers it', async () => {
+    const prior = {
+      comments: [
+        {
+          text: '前の指摘',
+          target: {
+            rect: { x: 1, y: 2, w: 3, h: 4 },
+            doc: { w: 10, h: 20 },
+            partial: false,
+            more: 0,
+            elements: [{ path: [0], tag: 'div', text: 't', outer: '<div>' }],
+          },
+        },
+      ],
+    };
+    const md =
+      mockQuestion(3, [{ id: 'mock-1', summary: '作り直し', htmlBase64: b64('<p>一枚</p>') }]) +
+      `\n\`\`\`json:screen-mock-comments\n${JSON.stringify(prior)}\n\`\`\`\n`;
+    const { container } = renderContent(md);
+    await ready();
+    expect(container.querySelectorAll('iframe')).toHaveLength(1);
+    expect(screen.getByTestId('screen-mock-prior-comments').textContent).toContain('前の指摘');
+    expect(document.body.textContent).not.toContain('"comments"');
+    fireEvent.click(screen.getByTestId('screen-mock-viewer-select'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      answer: 'singleAnswerProceed',
+      selections: [{ questionId: 'screen-mock-r3', selectedKey: 'proceed' }],
+    });
   });
 });

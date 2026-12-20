@@ -21,6 +21,8 @@ mock.module('../auto-run-concurrency', () => ({
 }));
 let held = false;
 mock.module('../auto-run-advance-gates', () => ({
+  peekCalendarHold: async () => false,
+  peekMergeBarrierHold: () => false,
   checkResourceContentionGate: async () => held,
 }));
 mock.module('./companion-selection', () => ({ selectCompanionTask: async () => ({}) }));

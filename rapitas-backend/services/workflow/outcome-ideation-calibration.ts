@@ -31,6 +31,8 @@ export async function recordIdeationCalibration(
       where: {
         OR: [
           { sourceType: 'concern', sourceId: `task_${taskId}` },
+          // A concern closed as "no change needed" keeps its origin task only in this tag.
+          { sourceType: 'concern', tags: { contains: `"no-change-origin:${taskId}"` } },
           { sourceType: 'idea_box', sourceId: `used_task_${taskId}` },
         ],
       },

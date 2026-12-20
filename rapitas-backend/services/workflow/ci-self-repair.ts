@@ -55,17 +55,14 @@ async function countPriorRepairs(taskId: number): Promise<number> {
 }
 
 /**
- * The implementer's ENTRY status: `plan_approved` when a plan.md exists, else
- * `research_done` (lightweight). Setting workflowStatus here makes the runner
- * re-run implement → verify.
+ * The implementer's ENTRY status (implement-entry-status.ts); `research_done` when it
+ * cannot be read. Setting workflowStatus here makes the runner re-run implement → verify.
  */
 async function resolveImplementEntryStatus(
   taskId: number,
 ): Promise<'plan_approved' | 'research_done'> {
-  const plan = await prisma.workflowFile
-    .findFirst({ where: { taskId, fileType: 'plan' }, select: { id: true } })
-    .catch(() => null);
-  return plan ? 'plan_approved' : 'research_done';
+  const { resolveImplementEntryFromDb } = await import('./implement-entry-status');
+  return resolveImplementEntryFromDb(taskId).catch(() => 'research_done' as const);
 }
 
 /**

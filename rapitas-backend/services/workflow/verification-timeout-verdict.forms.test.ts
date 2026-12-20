@@ -41,8 +41,8 @@ mock.module('../agents/verification/runtime-smoke/playwright-worker-client', () 
 const { withCommandEvidence } = await import('../agents/verification/command-evidence');
 const { createCheckTimingLog, timeCheck, withCheckTimingLog } =
   await import('../agents/verification/check-timing');
-const { formatProject, lintProject, mergeChecks } =
-  await import('../agents/verification/verifier-project-lint');
+const { formatProject } = await import('../agents/verification/verifier-project-format');
+const { lintProject, mergeChecks } = await import('../agents/verification/verifier-project-lint');
 const { testProject, typecheckProject } =
   await import('../agents/verification/verifier-project-typecheck-test');
 const { waitForHealthy } = await import('../agents/verification/runtime-smoke/app-launcher');

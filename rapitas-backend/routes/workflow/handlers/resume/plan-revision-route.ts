@@ -45,6 +45,7 @@ export function composePlanRevisionInstruction(
  * @param reason - Routing reason recorded on the transition. / 振り分け理由
  * @param answer - The raw answer body, if any. / 回答本文
  * @param sourceLabel - Label describing who/what answered. / 回答元ラベル
+ * @param audit - Extra fields recorded on the transition. / 遷移に残す追加情報
  * @returns 改訂への遷移結果。
  * @throws {NotFoundError} タスクが無い場合。
  * @throws {ConflictError} 質問が回答済みの場合。
@@ -55,6 +56,7 @@ export async function tryRoutePlanRevision(
   reason: AnswerRoutingReason,
   answer: string | undefined,
   sourceLabel: string | undefined,
+  audit: Record<string, unknown> = {},
 ): Promise<{ taskId: number; ok: true; toStatus: WorkflowStatus; kind: 'plan_revision' }> {
   const task = await prisma.task.findUnique({
     where: { id: taskId },
@@ -73,7 +75,7 @@ export async function tryRoutePlanRevision(
       expectedWorkflowStatus: task.workflowStatus,
       instruction,
       source,
-      extraMetadata: { routing: 'revision', routingReason: reason },
+      extraMetadata: { routing: 'revision', routingReason: reason, ...audit },
     });
   } catch (err) {
     if (err instanceof Error && 'code' in err && err.code === 'P2025')

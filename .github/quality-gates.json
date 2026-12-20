@@ -216,9 +216,8 @@
       "name": "Browser E2E",
       "workflow": "browser-e2e.yml",
       "job": "browser-e2e",
-      "mode": "advisory",
-      "reason": "New 2026-11-04 (#1410): real Chromium against the built frontend and an isolated backend (create/update a task, failed stop, failed save). Runs on every PR with no paths filter and reports red honestly (not continue-on-error); advisory only while its flake rate is watched, then promote to required. Re-justified 2026-11-20: 100 of 100 runs since 2026-11-04 passed, so it is ready to promote; promotion needs the branch-protection change applied by a maintainer, so the date moves two weeks to make that decision. Re-justified 2026-12-03: 98 of 98 completed runs since 2026-11-20 passed (1 cancelled); the promotion still waits for the maintainer to add the context to branch protection, and the lapse on 2026-12-02 failed every PR's gate check, so the date moves two more weeks.",
-      "expires": "2026-12-17"
+      "mode": "required",
+      "reason": "Real Chromium against the built frontend and an isolated backend (create/update a task, failed stop, failed save); runs on every PR with no paths filter and reports red honestly (not continue-on-error). Required in branch protection on develop and main (verified 2026-12-18 against the live required_status_checks); this entry had stayed advisory after the promotion, so its expiry turned every PR red on 2026-12-17. 422 of 427 runs passed between 2026-12-03 and 2026-12-18; the 4 failures were a lockfile mismatch on develop and one 403 from a package mirror, not flakiness."
     },
     {
       "name": "Knip (frontend)",
@@ -275,6 +274,13 @@
       "job": "auto-merge",
       "mode": "advisory",
       "reason": "The job that merges Dependabot updates, not a check of the change; blocking on it would wait on itself."
+    },
+    {
+      "name": "Merge the dependency fix",
+      "workflow": "dependency-security-fix-merge.yml",
+      "job": "merge",
+      "mode": "advisory",
+      "reason": "The job that merges the daily dependency-fix PR, not a check of the change; blocking on it would wait on itself."
     }
   ]
 }

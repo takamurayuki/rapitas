@@ -31,6 +31,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const vk = require('./process-kill/verified-kill.cjs');
+const { shouldStopForIdle, idleTickMs } = require('./run-checked/idle.cjs');
+const { deferIdentityRead } = require('./run-checked/deferred-identity.cjs');
 
 const {
   parseArgs,
@@ -159,14 +161,17 @@ function main() {
       windowsHide: true,
       detached: process.platform !== 'win32',
     });
-    // Exact identity, read in the background while our handle pins the PID.
-    vk.recordSpawnIdentity(child);
   } catch {
     process.stderr.write('[RUN-CHECKED] failed to spawn command\n');
     fs.closeSync(logFd);
     process.exitCode = 127;
     return;
   }
+
+  // NOTE: Was read right after spawn for every command. Each read launches a PowerShell, and
+  // most commands end in under a second, so it is now read only for one that keeps running. A
+  // stop that comes first reads it itself (stopChild → rereadIdentity).
+  const identityRead = deferIdentityRead(child, (c) => vk.recordSpawnIdentity(c));
 
   let consoleTail = '';
   const appendTail = (text) => {
@@ -200,6 +205,8 @@ function main() {
   let timedOut = false;
   let idledOut = false;
   const stopChild = async () => {
+    // A read not yet started must not replace the record the stop is about to make.
+    identityRead.cancel();
     const waited = await vk.awaitSpawnIdentity(child, STOP_BUDGET_MS).catch(() => null);
     const deadlineMs = Date.now() + STOP_BUDGET_MS;
     if (!waited?.identity) rereadIdentity(child, deadlineMs);
@@ -209,18 +216,20 @@ function main() {
   };
   const idleTimer =
     opts.idleTimeoutMs > 0
-      ? setInterval(
-          () => {
-            if (timedOut || idledOut || Date.now() - lastOutputAt < opts.idleTimeoutMs) return;
-            idledOut = true;
-            const line = `[RUN-CHECKED] no output for ${opts.idleTimeoutMs}ms — stopping the command
+      ? setInterval(() => {
+          if (
+            timedOut ||
+            idledOut ||
+            !shouldStopForIdle(Date.now(), lastOutputAt, opts.idleTimeoutMs)
+          )
+            return;
+          idledOut = true;
+          const line = `[RUN-CHECKED] no output for ${opts.idleTimeoutMs}ms — stopping the command
 `;
-            write(line);
-            process.stdout.write(line);
-            void stopChild();
-          },
-          Math.min(1000, Math.max(50, Math.floor(opts.idleTimeoutMs / 4))),
-        )
+          write(line);
+          process.stdout.write(line);
+          void stopChild();
+        }, idleTickMs(opts.idleTimeoutMs))
       : null;
   const timeoutTimer =
     opts.timeoutMs > 0
@@ -240,6 +249,7 @@ function main() {
       child.stderr?.destroy();
       child.unref();
     }
+    identityRead.cancel();
     if (heartbeat) clearInterval(heartbeat);
     if (timeoutTimer) clearTimeout(timeoutTimer);
     if (idleTimer) clearInterval(idleTimer);

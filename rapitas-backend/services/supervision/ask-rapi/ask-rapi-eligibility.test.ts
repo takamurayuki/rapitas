@@ -56,6 +56,7 @@ const input = (over: Partial<AskEligibilityInput> = {}): AskEligibilityInput => 
     stopping: false,
   },
   runningExecutionId: 7,
+  runningExecutionRole: 'workflow-implementer',
   askCount: 0,
   ...over,
 });
@@ -122,9 +123,23 @@ describe('judgeAskEligibility — the 13 rows in order', () => {
       }),
       'revision_route',
     ],
+    ...[[{ from: '速い', to: '1秒以内' }], null].map(
+      (criteriaChanges): [string, AskEligibilityInput, string] => [
+        `9 revision_route: criteriaChanges ${JSON.stringify(criteriaChanges)}`,
+        input({
+          content: question({
+            options: [
+              { key: 'A', label: '短いポーリング', planImpact: 'none', criteriaChanges },
+              { key: 'B', label: '長い要求' },
+            ],
+          }),
+        }),
+        'revision_route',
+      ],
+    ),
     [
       '11 not_implementer_phase',
-      input({ task: task({ workflowStatus: 'plan_approved' }) }),
+      input({ task: task({ workflowStatus: 'awaiting_question' }) }),
       'not_implementer_phase',
     ],
     ['12 no_running_execution', input({ runningExecutionId: null }), 'no_running_execution'],
@@ -148,6 +163,23 @@ describe('judgeAskEligibility — the 13 rows in order', () => {
   test('7 needs_human: a security intake-style question', () => {
     const content = question({ body: '## 質問1\n認証の扱いを決めたい。' });
     expect(reason(input({ content }))).toBe('needs_human');
+  });
+
+  test.each(['plan_approved', 'research_done'])('a running implementer at %s is allowed', (s) => {
+    expect(reason(input({ task: task({ workflowStatus: s }) }))).toBe('ok');
+  });
+
+  test.each(['awaiting_question', 'completed', null])('表に無い状態は実装役でも断る: %s', (s) => {
+    expect(reason(input({ task: task({ workflowStatus: s }) }))).toBe('not_implementer_phase');
+  });
+
+  test('表に無い状態は実行の有無より先に断る', () => {
+    const i = input({ task: task({ workflowStatus: 'completed' }), runningExecutionId: null });
+    expect(reason(i)).toBe('not_implementer_phase');
+  });
+
+  test('a running execution without a role is refused', () => {
+    expect(reason(input({ runningExecutionRole: null }))).toBe('not_implementer_phase');
   });
 
   test('one below the limit is still allowed', () => {

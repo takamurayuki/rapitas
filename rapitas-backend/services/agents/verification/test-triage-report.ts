@@ -27,6 +27,8 @@ export interface TriagedTestCheckInput {
   maxDetailChars: number;
   /** Worst exit code of the bulk commands; kept in `bulkRun`, never on a passing record. */
   bulkExitCode?: number;
+  /** Files that failed one by one; listed instead of the whole scope when triage is null. */
+  failingFiles?: string[];
 }
 
 /**
@@ -34,7 +36,8 @@ export interface TriagedTestCheckInput {
  * INDETERMINATE, not "all new": the gate stays open (ok:true, errorCount:0)
  * and the unattributed files are surfaced via `indeterminateFailures` so the
  * caller can file a concern instead of blocking the task (task 659). A genuine
- * classification keeps the existing behaviour — only `newFailures` count.
+ * classification keeps the existing behaviour — only `newFailures` count. Files a
+ * classification leaves `unattributed` are surfaced the same way as a null triage.
  *
  * @param input - Triage outcome plus the raw run evidence / トリアージ結果と生の実行証跡
  * @returns The `test` verification check / test チェック結果
@@ -56,6 +59,7 @@ export function buildTriagedTestCheck(input: TriagedTestCheckInput): Verificatio
           },
         };
   if (triage === null) {
+    const unattributed = input.failingFiles ?? scopedFiles;
     return {
       name: 'test',
       ran: true,
@@ -65,14 +69,14 @@ export function buildTriagedTestCheck(input: TriagedTestCheckInput): Verificatio
         `${commandCount} test command(s) failed, but the baseline comparison was indeterminate`,
         '(merge-base / baseline worktree unavailable after retries), so the failures could not be',
         'attributed to this change. Skipped as a hard gate; reported to the concern backlog.',
-        `Unattributed scoped test files: ${scopedFiles.join(', ')}`,
+        `Unattributed scoped test files: ${unattributed.join(', ')}`,
         '',
         rawDetail,
       ]
         .join('\n')
         .slice(0, maxDetailChars),
       indeterminate: true,
-      indeterminateFailures: scopedFiles,
+      indeterminateFailures: unattributed,
       ...bulk(false),
     };
   }
@@ -100,6 +104,17 @@ export function buildTriagedTestCheck(input: TriagedTestCheckInput): Verificatio
   const base = newOk
     ? `${commandCount} test command(s): passed (${preExisting.length} pre-existing failure(s) excluded)`
     : rawDetail.slice(0, maxDetailChars);
+  // NOTE: Without a baseline the file names go first: `details` is cut at the tail.
+  const { unattributed } = triage;
+  const attribution =
+    unattributed === undefined
+      ? ''
+      : [
+          `Failing test files added by this change: ${newFailures.join(', ')}`,
+          `Unattributed (baseline unavailable): ${unattributed.join(', ') || 'none'}`,
+          '',
+          '',
+        ].join('\n');
   return {
     name: 'test',
     ran: true,
@@ -108,7 +123,10 @@ export function buildTriagedTestCheck(input: TriagedTestCheckInput): Verificatio
     ...(newOk && triage.passedCount !== undefined ? { passedCount: triage.passedCount } : {}),
     details: unstable
       ? `${base}\nThe bulk run failed but every file passed alone (see bulkRun).`
-      : base,
+      : attribution
+        ? `${attribution}${base}`.slice(0, maxDetailChars)
+        : base,
+    ...(unattributed?.length ? { indeterminate: true, indeterminateFailures: unattributed } : {}),
     preExistingFailures: preExisting.length > 0 ? preExisting : undefined,
     ...bulk(unstable),
   };

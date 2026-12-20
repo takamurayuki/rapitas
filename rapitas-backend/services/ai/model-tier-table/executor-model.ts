@@ -22,6 +22,8 @@ const log = createLogger('model-tier-table:executor-model');
 
 /** Session mode of the implementer phase (workflow-cli-executor / execute-route). */
 const IMPLEMENTER_SESSION_MODE = 'workflow-implementer';
+/** Whose conclusion is being checked inside the "no change" shortcut (task 2023). */
+const RESEARCHER_SESSION_MODE = 'workflow-researcher';
 
 /**
  * The executor of a task's implementation, from what its runs reported.
@@ -49,14 +51,22 @@ export async function resolveExecutor(taskId: number | null | undefined): Promis
     // NOTE: No modelName filter and no row cap — both used to drop runs that
     // may have contributed (an unreported repair run, an older retry), letting
     // the remaining known runs decide a LOWER floor (G2 routing1 item 3).
-    const ofTask = await taskExecutionFilter(prisma, taskId, { mode: IMPLEMENTER_SESSION_MODE });
-    const runs = ofTask
-      ? await prisma.agentExecution.findMany({
-          where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
-          select: { modelName: true },
-          orderBy: { createdAt: 'desc' },
-        })
-      : [];
+    const runsOf = async (mode: string) => {
+      const ofTask = await taskExecutionFilter(prisma, taskId, { mode });
+      return ofTask
+        ? await prisma.agentExecution.findMany({
+            where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+            select: { modelName: true },
+            orderBy: { createdAt: 'desc' },
+          })
+        : [];
+    };
+    let runs = await runsOf(IMPLEMENTER_SESSION_MODE);
+    // Task 2023: with no implementer at all, the verifier checks the researcher's conclusion.
+    if (!runs?.length) {
+      const { readShortcutState } = await import('../../workflow/no-change-shortcut/state');
+      if (await readShortcutState(prisma, taskId)) runs = await runsOf(RESEARCHER_SESSION_MODE);
+    }
     let best: ExecutorRef | null = null;
     for (const run of runs ?? []) {
       const ref = executorRefOf(run.modelName);

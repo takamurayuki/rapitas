@@ -106,6 +106,19 @@ describe('adoptRecommendedAnswer', () => {
     expect(await adoptRecommendedAnswer(1347)).toBe(true);
   });
 
+  // Task 2065: a rewrite of the criteria is a person's decision, whether or not it would apply.
+  test.each([
+    ['from が在る', { criteriaChanges: [{ from: 'a', to: 'b' }] }],
+    ['planImpact が none', { planImpact: 'none', criteriaChanges: [{ from: 'a', to: 'b' }] }],
+    ['不正な形の', { criteriaChanges: [] }],
+    ['criteria で criteriaChanges が無い', { planImpact: 'criteria' }],
+  ])('%s 推奨は人に残す', async (_, option) => {
+    questionContent = questionMd(option);
+    expect(await adoptRecommendedAnswer(2065)).toBe(false);
+    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockWrite).not.toHaveBeenCalled();
+  });
+
   test('does nothing when question.md is gone', async () => {
     expect(await adoptRecommendedAnswer(1347)).toBe(false);
     expect(mockApply).not.toHaveBeenCalled();

@@ -1,0 +1,232 @@
+/**
+ * lockfile-security-floors
+ *
+ * Fails when one of the three npm lockfiles resolves semver, glob, terser or
+ * minimatch below the release that fixes its advisory (tasks 2033 and 2030). It
+ * does not scan for new advisories; osv-scanner does that.
+ */
+import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** Lowest fixed version per package, keyed by major. A major without an entry is not judged. */
+type Floors = Record<string, Record<string, string>>;
+
+/** One resolved `name@version` found in a lockfile. */
+interface Resolved {
+  name: string;
+  version: string;
+}
+
+const FRONTEND_FLOORS: Floors = {
+  semver: { '6': '6.3.2', '7': '7.8.6' },
+  glob: { '14': '14.0.6' },
+  terser: { '5': '5.51.3' },
+  // 3.x is outside both advisory ranges (they start at 7.0.0), so it has no floor.
+  minimatch: { '7': '11.0.8', '8': '11.0.8', '9': '11.0.8', '10': '11.0.8', '11': '11.0.8' },
+};
+const SEMVER_FLOORS: Floors = { semver: { '7': '7.8.6' } };
+
+// terser is absent here: it is only an optional peer of vite, so zero entries is legitimate.
+const FRONTEND_REQUIRED = ['semver', 'glob', 'minimatch'];
+
+const ROOT = join(import.meta.dir, '..', '..');
+const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
+
+/**
+ * Reads resolved entries from the `packages:` / `snapshots:` keys of a pnpm lockfile.
+ *
+ * @param text - Lockfile content / ロックファイルの内容
+ * @returns Resolved entries / 解決済みの項目
+ */
+function fromPnpmLock(text: string): Resolved[] {
+  const key =
+    /^ {2}['"]?(semver|glob|terser|minimatch)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?['"]?:/;
+  return text.split(/\r?\n/).flatMap((line) => {
+    const match = key.exec(line);
+    return match ? [{ name: match[1], version: match[2] }] : [];
+  });
+}
+
+/**
+ * Lists minimatch dependency references of a pnpm lockfile that point at no entry.
+ * A hand-edited lockfile can keep such a reference after its entry is deleted.
+ *
+ * @param text - Lockfile content / ロックファイルの内容
+ * @returns One message per violation / 違反ごとの説明
+ */
+function danglingMinimatchRefs(text: string): string[] {
+  const ref = /^ {6}minimatch: (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?$/;
+  const refs = text.split(/\r?\n/).flatMap((line) => ref.exec(line)?.[1] ?? []);
+  // Finding no reference at all means the pattern stopped matching, not that all is well.
+  if (refs.length === 0) return ['minimatch: no reference found'];
+  const entries = new Set(
+    fromPnpmLock(text)
+      .filter((e) => e.name === 'minimatch')
+      .map((e) => e.version),
+  );
+  return refs.filter((v) => !entries.has(v)).map((v) => `minimatch: ${v} has no entry`);
+}
+
+/**
+ * Reads resolved semver entries from a bun.lock, including nested ones.
+ *
+ * @param text - Lockfile content / ロックファイルの内容
+ * @returns Resolved entries / 解決済みの項目
+ */
+function fromBunLock(text: string): Resolved[] {
+  return [...text.matchAll(/\["semver@([^"]+)"/g)].map((m) => ({ name: 'semver', version: m[1] }));
+}
+
+/**
+ * Reads resolved semver entries from an npm package-lock.json, including nested ones.
+ *
+ * @param text - Lockfile content / ロックファイルの内容
+ * @returns Resolved entries / 解決済みの項目
+ * @throws {SyntaxError} When the content is not JSON / JSON でない場合
+ */
+function fromPackageLock(text: string): Resolved[] {
+  const { packages = {} } = JSON.parse(text) as {
+    packages?: Record<string, { version?: string }>;
+  };
+  return Object.entries(packages).flatMap(([path, entry]) =>
+    /(^|\/)node_modules\/semver$/.test(path) && entry.version
+      ? [{ name: 'semver', version: entry.version }]
+      : [],
+  );
+}
+
+/** Numeric comparison against a floor; a prerelease of the floor itself counts as below it. */
+function isBelow(version: string, floor: string): boolean {
+  const [core, ...prerelease] = version.split('-');
+  const have = core.split('.').map(Number);
+  const need = floor.split('.').map(Number);
+  const first = need.findIndex((n, i) => have[i] !== n);
+  return first === -1 ? prerelease.length > 0 : have[first] < need[first];
+}
+
+/**
+ * Lists what is wrong with the entries of one lockfile.
+ *
+ * @param entries - Resolved entries / 解決済みの項目
+ * @param floors - Lowest fixed versions / 修正版の下限
+ * @param required - Packages that must appear at least once / 1件以上必要なパッケージ
+ * @returns One message per violation / 違反ごとの説明
+ */
+function violations(entries: Resolved[], floors: Floors, required: string[]): string[] {
+  // An extractor that stops matching must not turn into a silent pass.
+  const missing = required
+    .filter((name) => !entries.some((e) => e.name === name))
+    .map((name) => `${name}: no entry found`);
+  const low = entries.flatMap(({ name, version }) => {
+    const floor = floors[name]?.[version.split('.')[0]];
+    return floor && isBelow(version, floor) ? [`${name}@${version} < ${floor}`] : [];
+  });
+  return [...missing, ...low];
+}
+
+const judgePnpm = (text: string): string[] =>
+  violations(fromPnpmLock(text), FRONTEND_FLOORS, FRONTEND_REQUIRED);
+
+describe('lockfile security floors', () => {
+  it('frontend のロックに下限未満の版が無い', () => {
+    expect(judgePnpm(read('rapitas-frontend/pnpm-lock.yaml'))).toEqual([]);
+  });
+
+  it('bun.lock の semver に下限未満の版が無い', () => {
+    const entries = fromBunLock(read('rapitas-backend/bun.lock'));
+    expect(violations(entries, SEMVER_FLOORS, ['semver'])).toEqual([]);
+  });
+
+  it('package-lock.json の semver に下限未満の版が無い', () => {
+    const entries = fromPackageLock(read('package-lock.json'));
+    expect(violations(entries, SEMVER_FLOORS, ['semver'])).toEqual([]);
+  });
+
+  it('下限ちょうどは合格し1つ下は不合格', () => {
+    for (const [floor, lower] of [
+      ['6.3.2', '6.3.1'],
+      ['7.8.6', '7.8.5'],
+      ['14.0.6', '14.0.5'],
+      ['5.51.3', '5.51.2'],
+      ['11.0.8', '11.0.7'],
+    ]) {
+      expect(isBelow(floor, floor)).toBe(false);
+      expect(isBelow(lower, floor)).toBe(true);
+    }
+    expect(isBelow('7.8.6-beta', '7.8.6')).toBe(true);
+    expect(isBelow('7.10.0', '7.8.6')).toBe(false);
+  });
+
+  it('項目が無い terser は違反にしない', () => {
+    const lock = [
+      '  semver@7.8.6:',
+      '  glob@14.0.6:',
+      '  minimatch@11.0.8:',
+      '      terser: ^5.16.0',
+      '  terser@>=5.0.0 <5.51.3: ^5.51.3',
+    ].join('\n');
+    expect(judgePnpm(lock)).toEqual([]);
+  });
+
+  it('抽出が0件のロックは不合格', () => {
+    expect(judgePnpm('')).toEqual([
+      'semver: no entry found',
+      'glob: no entry found',
+      'minimatch: no entry found',
+    ]);
+    expect(violations(fromBunLock(''), SEMVER_FLOORS, ['semver'])).toHaveLength(1);
+    expect(violations(fromPackageLock('{}'), SEMVER_FLOORS, ['semver'])).toHaveLength(1);
+    expect(() => fromPackageLock('')).toThrow();
+    expect(() => read('no-such-lockfile')).toThrow();
+  });
+
+  it('CRLF と引用符と接尾辞のある行も読む', () => {
+    const lock = [
+      "  '@types/semver@7.5.0':",
+      "  'semver@7.7.4':",
+      '  "glob@14.0.4":',
+      '  terser@5.46.2(acorn@8.16.0(x@1.0.0)):',
+      "  'minimatch@10.2.5':",
+    ].join('\r\n');
+    expect(judgePnpm(lock)).toEqual([
+      'semver@7.7.4 < 7.8.6',
+      'glob@14.0.4 < 14.0.6',
+      'terser@5.46.2 < 5.51.3',
+      'minimatch@10.2.5 < 11.0.8',
+    ]);
+    expect(fromBunLock('["@types/semver@7.5.0", ""]\r\n')).toEqual([]);
+    expect(
+      fromPackageLock(
+        JSON.stringify({
+          packages: {
+            'node_modules/@types/semver': { version: '7.5.0' },
+            'node_modules/a/node_modules/semver': { version: '7.7.4' },
+          },
+        }),
+      ),
+    ).toEqual([{ name: 'semver', version: '7.7.4' }]);
+  });
+
+  it('minimatch は 11.0.8 未満の 7〜11 系を不合格にし 3 系は判定しない', () => {
+    const lock = ['3.1.5', '7.0.0', '8.0.4', '9.0.9', '10.2.5', '11.0.7', '11.0.8']
+      .map((v) => `  minimatch@${v}:`)
+      .join('\n');
+    expect(violations(fromPnpmLock(lock), FRONTEND_FLOORS, [])).toEqual([
+      'minimatch@7.0.0 < 11.0.8',
+      'minimatch@8.0.4 < 11.0.8',
+      'minimatch@9.0.9 < 11.0.8',
+      'minimatch@10.2.5 < 11.0.8',
+      'minimatch@11.0.7 < 11.0.8',
+    ]);
+  });
+
+  it('minimatch の参照がすべて解決済みの項目を指す', () => {
+    expect(danglingMinimatchRefs(read('rapitas-frontend/pnpm-lock.yaml'))).toEqual([]);
+    const lock = ['  minimatch@11.0.10:', '      minimatch: 11.0.10', '      minimatch: 10.2.5'];
+    expect(danglingMinimatchRefs(lock.join('\r\n'))).toEqual(['minimatch: 10.2.5 has no entry']);
+    expect(danglingMinimatchRefs(lock.slice(0, 1).join('\n'))).toEqual([
+      'minimatch: no reference found',
+    ]);
+  });
+});

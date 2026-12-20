@@ -46,10 +46,10 @@ export function isTamperOnlyVerdict(reason: string): boolean {
 }
 
 /**
- * Resolve the implementer's ENTRY status for a task: `plan_approved` when a
- * plan.md exists (standard/comprehensive), else `research_done` (lightweight) —
- * matching buildTransitions(). Setting workflowStatus to this makes the runner
- * re-run implement → verify.
+ * Resolve the implementer's ENTRY status for a task: `plan_approved` when the task's
+ * mode has a plan phase and a plan.md exists, else `research_done` — matching
+ * buildTransitions() (see implement-entry-status.ts). Setting workflowStatus to this
+ * makes the runner re-run implement → verify.
  *
  * @param taskId - Task id / タスクID
  * @returns The status to bounce to / 戻す先のstatus
@@ -57,11 +57,8 @@ export function isTamperOnlyVerdict(reason: string): boolean {
 export async function resolveImplementEntryStatus(
   taskId: number,
 ): Promise<'plan_approved' | 'research_done'> {
-  const plan = await prisma.workflowFile.findFirst({
-    where: { taskId, fileType: 'plan' },
-    select: { id: true },
-  });
-  return plan ? 'plan_approved' : 'research_done';
+  const { resolveImplementEntryFromDb } = await import('./implement-entry-status');
+  return resolveImplementEntryFromDb(taskId);
 }
 
 /**

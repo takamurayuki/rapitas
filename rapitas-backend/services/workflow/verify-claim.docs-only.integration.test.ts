@@ -17,6 +17,7 @@ import {
   createRepoPool,
   makeDocsClaimRepo,
   useUntrackedSpawn,
+  type DocScripts,
   type DocsClaimRepo,
 } from './claim-repo.test-support';
 
@@ -204,6 +205,89 @@ describe('a documentation-only job, measured for real', () => {
       expect(find(m, 'docs-only')).toBeUndefined();
       expect(find(m, 'docs-no-named-tests')).toBeUndefined();
       expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
+    },
+    LIMIT_MS,
+  );
+});
+
+describe('a project without the documentation checks, measured for real', () => {
+  const RED_TEST = { 't/bad.test.cjs': `${NODE_TEST}test('r', () => a.ok(false));\n` };
+
+  async function measureIn(
+    docScripts: DocScripts,
+    files: Record<string, string>,
+    planContent: string = NO_NAMES,
+    extraBase: Record<string, string> = {},
+  ): Promise<MeasuredVerification> {
+    const repo = makeDocsClaimRepo(extraBase, { docScripts });
+    try {
+      repo.add(files);
+      const r = await runAutomatedVerification(repo.dir, { planContent, acceptanceCriteria: [] });
+      return job({ ok: r.ok, unverifiable: r.unverifiable, checks: r.checks });
+    } finally {
+      repo.cleanup();
+    }
+  }
+
+  test.concurrent(
+    '文書だけの作業ツリーで不在を記録し一式を実行する',
+    async () => {
+      const m = await measureIn('none', DOC);
+      expect(find(m, 'docs-style')).toMatchObject({ ran: false, noMeans: true });
+      expect(find(m, 'docs-drift')).toMatchObject({ ran: false, noMeans: true });
+      expect(find(m, 'test')).toMatchObject({ ran: true, ok: true, passedCount: 2 });
+      // 文書検査の無いプロジェクトは一式の通過で受理する
+      expect(checkVerifyClaim(ranClaim(2), m)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
+      expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
+    },
+    LIMIT_MS,
+  );
+
+  test.concurrent.each([
+    ['style-only', 'docs-style', 'docs-drift'],
+    ['drift-only', 'docs-drift', 'docs-style'],
+  ] as const)(
+    '%s runs the script it has and the whole suite',
+    async (which, present, absent) => {
+      const m = await measureIn(which, DOC);
+      expect(find(m, present)).toMatchObject({ ran: true, ok: true });
+      expect(find(m, present)).not.toHaveProperty('noMeans');
+      expect(find(m, absent)).toMatchObject({ ran: false, noMeans: true });
+      expect(find(m, 'test')).toMatchObject({ ran: true, passedCount: 2 });
+      expect(checkVerifyClaim(ranClaim(2), m)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
+    },
+    LIMIT_MS,
+  );
+
+  test.concurrent(
+    '不在でも解決できない名指しは失敗にする',
+    async () => {
+      const m = await measureIn('none', DOC, 't/nope.test.cjs を実行する');
+      expect(find(m, 'test')).toMatchObject({ ran: false, ok: false });
+      expect(checkVerifyClaim(ranClaim(2), m)).toMatchObject({ code: 'job-not-ok' });
+    },
+    LIMIT_MS,
+  );
+
+  test.concurrent(
+    '名指しがあっても一式の赤いテストで差し戻す',
+    async () => {
+      const m = await measureIn('none', DOC, 't/ok.test.cjs を実行する', RED_TEST);
+      expect(find(m, 'test')).toMatchObject({ ran: true, ok: false });
+      expect(checkVerifyClaim(ranClaim(2), m)).toMatchObject({ code: 'job-not-ok' });
+    },
+    LIMIT_MS,
+  );
+
+  test.concurrent.each([
+    ['コードを含む差分では判定しない', { ...DOC, 'src/c.js': 'module.exports = 1;\n' }],
+    ['変更0件では一式を走らせない', {}],
+  ] as Array<[string, Record<string, string>]>)(
+    '%s',
+    async (_label, files) => {
+      const m = await measureIn('none', files);
+      expect(m.job!.checks!.some((c) => c.noMeans)).toBe(false);
+      expect(find(m, 'test')).toMatchObject({ ran: false });
     },
     LIMIT_MS,
   );

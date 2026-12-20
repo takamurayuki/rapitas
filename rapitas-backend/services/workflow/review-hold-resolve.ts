@@ -35,8 +35,8 @@ export type ReviewHoldResolution =
   | {
       ok: true;
       action: ReviewHoldAction;
-      /** bounced = sent to repair; blocked = repairs exhausted; publishing = commit/PR started; stale = the task moved meanwhile. */
-      outcome: 'bounced' | 'blocked' | 'publishing' | 'stale';
+      /** bounced = sent to repair; blocked = repairs exhausted; publishing = commit/PR started; result_check = the finished-screen check was asked or held, no PR yet; stale = the task moved meanwhile. */
+      outcome: 'bounced' | 'blocked' | 'publishing' | 'stale' | 'result_check';
       workflowStatus?: string;
     }
   /**
@@ -135,9 +135,12 @@ export async function resolveReviewHold(p: {
     }
 
     const verifyContent = (await readWorkflowFile(p.taskId, 'verify').catch(() => null)) ?? '';
-    return bound
+    const done = bound
       ? await overrideHold(p.taskId, verifyContent, p.resolvedBy, bound, hold, publisher)
       : await acceptHold(p.taskId, hold, verifyContent);
+    // The publication was not started, so nothing owns the claim (a held verifier epilogue must not wait on it).
+    if (done.ok && done.outcome === 'result_check') claim?.cancel();
+    return done;
   } catch (err) {
     // Nothing after the publication starts can throw here, so no publication owns the mark.
     claim?.cancel();
@@ -172,10 +175,10 @@ async function acceptHold(
 ): Promise<ReviewHoldResolution> {
   const reason = acceptedHoldReason(hold);
   const heldAt = hold.heldAt ?? 'verify_done';
-  const { attemptVerifyRepair } = await import('./verify-self-repair');
+  const { attemptVerifyRepairOrWithdraw } = await import('./no-change-shortcut/repair-or-withdraw');
   // The bounce starts where the hold sat (task 1687: in_progress for a review never passed).
-  const repair = await attemptVerifyRepair(taskId, heldAt, reason, verifyContent).catch(
-    () => ({ bounced: false }) as Awaited<ReturnType<typeof attemptVerifyRepair>>,
+  const repair = await attemptVerifyRepairOrWithdraw(taskId, heldAt, reason, verifyContent).catch(
+    () => ({ bounced: false }) as Awaited<ReturnType<typeof attemptVerifyRepairOrWithdraw>>,
   );
   if (repair.stale) return { ok: true, action: 'accept', outcome: 'stale' };
 
@@ -247,6 +250,28 @@ async function overrideHold(
     outcome: 'passed',
     source: 'human_override',
   });
+
+  // NOTE: Same gate as the ordinary path (verify-commit-pr-pipeline): a screen-changing task's PR is
+  // not made before a person has confirmed the finished screen. A failed read throws, so no PR is made.
+  const { gateScreenMockResult } = await import('./screen-mock/screen-mock-result-question');
+  const gate = await gateScreenMockResult({
+    taskId,
+    fromStatus: 'verify_done',
+    override: {
+      binding,
+      hold: { ...hold, findings: capFindingsForStorage(hold.findings) },
+      resolvedBy,
+    },
+  });
+  if (gate !== 'pass') {
+    log.info({ taskId, gate }, '[review-hold] Hold overridden — finished-screen check first');
+    return {
+      ok: true,
+      action: 'override',
+      outcome: 'result_check',
+      workflowStatus: gate === 'asked' ? 'awaiting_question' : 'verify_done',
+    };
+  }
 
   const [{ publishAfterReviewOverride }, { registerVerifyCompletion }] = await Promise.all([
     import('./review-hold-publish'),

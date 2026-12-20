@@ -25,10 +25,6 @@ function countedStore() {
       { id: 1, title: '費用停止', haltReason: 'budget_cost_exceeded' },
       { id: 2, title: '時間停止', haltReason: 'budget_time_exceeded' },
     ],
-    findSecurityTitledTasks: async () => [
-      { id: 3, title: '[Security] 認証' },
-      { id: 4, title: '[security] 対象外' },
-    ],
     findAwaitingQuestions: async () => [
       {
         taskId: 5,
@@ -75,7 +71,7 @@ describe('分類した元レコードの DB count', () => {
     expect(list.counts).toEqual({
       protectedPathPr: 1,
       specDecision: 2,
-      securitySpec: 2,
+      securitySpec: 1,
       budgetHalt: 1,
     });
     expect(questionCount.mock.calls).toEqual([
@@ -85,10 +81,7 @@ describe('分類した元レコードの DB count', () => {
     expect(prCount).toHaveBeenCalledWith({
       where: { state: 'open', OR: [{ integrationId: 1, prNumber: 10 }] },
     });
-    expect(taskCount.mock.calls).toEqual([
-      [{ where: { id: { in: [3] } } }],
-      [{ where: { id: { in: [1] } } }],
-    ]);
+    expect(taskCount.mock.calls).toEqual([[{ where: { id: { in: [1] } } }]]);
     expect(unexpectedRead).not.toHaveBeenCalled();
   });
 

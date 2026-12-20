@@ -22,6 +22,11 @@ import {
 
 installPublishHarness();
 
+// Without a mock the diff decides (#2056); the task here changes no screen file.
+mock.module('../../screen-mock/screen-diff-check', () => ({
+  checkScreenDiff: async () => ({ kind: 'none' }),
+}));
+
 const receipt = { taskId: TASK_ID };
 const completeReview = mock(async () => ({ committed: true, reason: 'verify_passed' }));
 mock.module('../../requirement-replan-commit', () => ({

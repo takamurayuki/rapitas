@@ -10,6 +10,16 @@ import type { RuntimeEnvCause } from './runtime-smoke/runtime-server-registry-ty
 /** Cap how much raw output a check keeps in its `details`. */
 export const MAX_DETAIL_CHARS = 2_000;
 
+/**
+ * Why a documentation-only change needs the existing tests instead of a docs check.
+ *
+ * @param checks - Names of the docs checks with no means to run / 実行する手段が無い検査名
+ * @returns One sentence for failure details and rejections / 失敗理由の一文
+ */
+export function docsAbsentReason(checks: readonly string[]): string {
+  return `このプロジェクトには文書の検査が無いので、既存のテストの実行が要る（${checks.join(', ')}）`;
+}
+
 /** Every check name the verifier can report. */
 export type VerificationCheckName =
   | 'lint'
@@ -38,12 +48,19 @@ export type VerificationCheckName =
   | 'unlisted-tests'
   // NOTE: task 1851 — CI's Markdownlint workflow, scoped to the changed .md files.
   | 'markdownlint'
+  // NOTE: task 2064 — only in a project with docs/design/visual.md: colors added outside the CSS variables.
+  | 'color-literal'
   // NOTE: task 1713 — present only when every changed file is documentation; the claim
   // reconciliation then asks for these instead of a test run (verify-claim.docs-only.ts).
   | 'docs-only'
   // NOTE: separate from docs-only: only this proves the plan and criteria name no test.
   | 'docs-no-named-tests'
   | 'docs-style'
+  // NOTE: task 2097 — present only when only dependency declarations changed; the claim
+  // reconciliation then asks for these instead of a test run (verify-claim.dependency-only.ts).
+  | 'dependency-only'
+  | 'dependency-versions'
+  | 'dependency-no-named-tests'
   // NOTE: task 1781 — present only when the plan declares no file AND the diff was read as
   // empty; the claim reconciliation then asks for no test run (verify-claim.no-change.ts).
   | 'no-change'
@@ -82,6 +99,11 @@ export interface VerificationCheck {
    * (task 1686). Distinct from "not applicable"; never counted as passed.
    */
   notExecuted?: boolean;
+  /**
+   * The project has no script for this docs check, in the worktree or at the
+   * diff base (task 2036). Distinct from "has it but did not run".
+   */
+  noMeans?: boolean;
   passedCount?: number;
   /** Failed test CASES measured from the runner report (not failed commands: see errorCount). */
   failedCount?: number;

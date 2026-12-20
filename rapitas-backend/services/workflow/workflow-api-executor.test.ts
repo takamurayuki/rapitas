@@ -6,7 +6,8 @@
  * directive (implementer-only) and error propagation. Persistence, the verify
  * gate and auto-advance live in workflow-api-executor.persistence.test.
  */
-import { describe, test, expect, beforeEach } from 'bun:test';
+import { describe, test, expect, beforeEach, mock } from 'bun:test';
+import { tmpdir } from 'node:os';
 import { ExecutionCancelledError } from '../agents/execution-cancelled-error';
 import {
   mockSessionUpdate,
@@ -21,6 +22,7 @@ import {
   mockSendAIMessage,
   mockCriticRejectedSince,
   mockAdvanceWorkflow,
+  mockSessionFindFirst,
   resetMocks,
   run,
 } from '../../tests/helpers/workflow-api-executor-fixtures';
@@ -212,5 +214,105 @@ describe('executeAPIAgent — theme working-directory directive', () => {
 
     const [, , prompt] = mockCallAnthropicAPI.mock.calls[0] as [string, string, string, string];
     expect(prompt).not.toContain('/work/project');
+  });
+});
+
+const mockGetDiff = mock(async (..._a: unknown[]): Promise<Array<Record<string, unknown>>> => []);
+// Mirrors every value export of the module.
+mock.module('../agents/orchestrator/git-operations/core/diff-structured', () => ({
+  getDiff: mockGetDiff,
+  resolveBaseRef: async () => null,
+}));
+
+describe('executeAPIAgent — verifier diff body', () => {
+  const record = {
+    filename: 'services/a.ts',
+    status: 'modified',
+    additions: 3,
+    deletions: 2,
+    patch: 'diff --git a/services/a.ts b/services/a.ts\n@@ -1 +1 @@\n-old\n+new',
+  };
+  const sentContext = () => (mockCallAnthropicAPI.mock.calls.at(-1) as unknown[])[3] as string;
+  const runRole = (role: 'verifier' | 'auto_verifier' | 'researcher' | 'implementer') =>
+    run({
+      transition:
+        role === 'researcher'
+          ? { role }
+          : role === 'implementer'
+            ? { role, outputFile: null, nextStatus: 'verify_done' }
+            : { role, outputFile: 'verify', nextStatus: 'verify_done' },
+    });
+
+  beforeEach(() => {
+    resetMocks();
+    mockSessionFindFirst.mockResolvedValue({ worktreePath: tmpdir(), branchName: null });
+    mockGetDiff.mockReset();
+    mockGetDiff.mockResolvedValue([record]);
+  });
+
+  test('task 2071: an API verifier receives the diff body', async () => {
+    for (const role of ['verifier', 'auto_verifier'] as const) {
+      await runRole(role);
+      expect(sentContext()).toStartWith('context\n\n# 差分の本文');
+      expect(sentContext()).toMatch(/^diff --git/m);
+      expect(sentContext()).toMatch(/^@@/m);
+    }
+  });
+
+  test('task 2071: a verifier diff without patches falls back to the counted list', async () => {
+    mockGetDiff.mockResolvedValue([{ ...record, patch: undefined }]);
+    await runRole('verifier');
+    expect(sentContext()).toContain('modified\tservices/a.ts (+3/-2)');
+  });
+
+  test('task 2071: other roles and a missing worktree get the context unchanged', async () => {
+    for (const role of ['researcher', 'implementer'] as const) {
+      await runRole(role);
+      expect(sentContext()).toBe('context');
+    }
+    expect(mockGetDiff).not.toHaveBeenCalled();
+    mockGetDiff.mockResolvedValue([]);
+    await runRole('verifier');
+    expect(sentContext()).toBe('context');
+    mockSessionFindFirst.mockResolvedValue(null);
+    await runRole('verifier');
+    expect(sentContext()).toBe('context');
+  });
+
+  // The header asks the verifier to judge from the body, so a body that stops early or
+  // leaves a file out must say so (review of #2202).
+  test('a cut body names the files whose changes are not fully shown', async () => {
+    const big = {
+      ...record,
+      filename: 'services/big.ts',
+      patch: `diff --git big\n${'+x\n'.repeat(20000)}`,
+    };
+    const late = { ...record, filename: 'services/late.ts', patch: 'diff --git late\n+late' };
+    const binary = { ...record, filename: 'assets/logo.png', patch: undefined };
+    mockGetDiff.mockResolvedValue([record, big, late, binary]);
+    await runRole('verifier');
+    const sent = sentContext();
+    // Boolean, so a failure does not print the 60k-character body.
+    expect(sent.includes('本文が載っていない変更')).toBe(true);
+    const note = sent.slice(sent.indexOf('本文が載っていない変更'));
+    expect(note.length).toBeLessThan(600);
+    expect(note).toContain('services/big.ts');
+    expect(note).toContain('services/late.ts');
+    expect(note).toContain('assets/logo.png');
+    expect(note).not.toContain('services/a.ts');
+    expect(note).toContain('未確認');
+  });
+
+  test('a body that shows every change carries no such note', async () => {
+    await runRole('verifier');
+    expect(sentContext()).not.toContain('本文が載っていない変更');
+  });
+
+  test('task 2071: an unreadable diff is reported to the API verifier', async () => {
+    mockGetDiff.mockRejectedValue(new Error('git failed'));
+    const result = await runRole('verifier');
+    expect(sentContext()).toContain('本文を取得できませんでした');
+    expect(mockGetDiff.mock.calls.at(-1)?.[3]).toEqual({ strict: true });
+    expect(result.success).toBe(true);
   });
 });

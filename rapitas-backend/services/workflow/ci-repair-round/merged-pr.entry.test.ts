@@ -9,6 +9,8 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { count, db, dispose, read, seedRound, world } from './merged-pr.test-support';
 
+// The completion's outcome evaluation is out of scope here; keep the real one off.
+mock.module('../completion-outcome', () => ({ recordCompletionOutcome: async () => {} }));
 mock.module('../../observability', () => ({
   logCycleEvent: () => {},
   getCycleLogFilePath: () => 'unused',

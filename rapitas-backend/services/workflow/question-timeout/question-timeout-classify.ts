@@ -12,6 +12,7 @@
  */
 import { questionNeedsHuman } from '../../supervision/decision-inbox-question';
 import { findProtectedPathMentions, findProtectedPlanPaths } from '../protected-plan-paths';
+import { judgeCriteriaAutoAdopt } from '../question-criteria-changes';
 import {
   parseQuestionOptionsBlock,
   type ParsedQuestionBlock,
@@ -19,6 +20,7 @@ import {
 } from '../question-options-parser';
 import type { QuestionHoldReason } from './question-hold-record';
 import { readQuestionMetadata } from '../question-kind-resolver';
+import { VERIFY_ROUNDS_QUESTION_CAUSE } from '../verify-rounds-causes';
 import {
   PLAN_DECISION_QUESTION_CAUSE,
   PLAN_DECISION_QUESTION_ID,
@@ -67,6 +69,11 @@ export interface ClassifyStaleQuestionInput {
   adoptedCount: number;
   /** A failing gate only a human override can clear. / 人の上書きでしか解けないゲートが落ちているか */
   overrideHold: boolean;
+  /**
+   * The task's current acceptance criteria, normalised. Not used by the decision
+   * since task 2065: a criteria rewrite always waits for a person. / 判定には使わない
+   */
+  acceptanceCriteria?: string[];
 }
 
 /** Recommended option of a question, when the key names one of its options. */
@@ -148,11 +155,21 @@ function protectedPathsOf(content: string, block: ParsedQuestionBlock | null): s
  */
 export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQuestionDecision {
   if (input.themeAutoRunStopped) return { action: 'notify', reason: 'theme_stopped' };
+  // Task 2061: the look of a project is only ever a person's choice — notify, never hold.
+  if (input.pause?.cause === 'visual_direction_question') {
+    return { action: 'notify', reason: 'marked' };
+  }
 
   // Protected paths and prisma/schema/ are decided by a human, even when the
   // question could not be adopted anyway (d3: such a question keeps waiting).
   const block = parseQuestionOptionsBlock(input.content);
-  const paths = protectedPathsOf(input.content, block);
+  // NOTE: task 1953 — the many-rounds question quotes earlier rejection reasons, which name files
+  // (often protected ones) the person is not being asked to approve; only its options are read.
+  const scanned =
+    input.pause?.cause === VERIFY_ROUNDS_QUESTION_CAUSE
+      ? input.content.slice(Math.max(0, input.content.indexOf('```json:options')))
+      : input.content;
+  const paths = protectedPathsOf(scanned, block);
   if (paths.length > 0) return { action: 'notify', reason: 'protected_path', paths };
 
   if (!block) return { action: 'hold', reason: 'unparsable' };
@@ -164,12 +181,13 @@ export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQ
   }
   // Task 1537: what the decision inbox leaves to a person (a marker on ANY option, a human
   // hold, a security intake question) is never closed by a timeout either.
-  if (
-    questionNeedsHuman(input.content) ||
-    block.questions.some((q) => isMarked(recommendedOption(q) as ParsedQuestionOption))
-  ) {
+  const recommended = block.questions.map((q) => recommendedOption(q) as ParsedQuestionOption);
+  if (questionNeedsHuman(scanned) || recommended.some(isMarked)) {
     return { action: 'notify', reason: 'marked' };
   }
+  // NOTE: Task 2065 — only a person rewrites the criteria. This also covers the heavy rewrites
+  // task 2059 refused here, so that separate check was removed.
+  if (!judgeCriteriaAutoAdopt(recommended)) return { action: 'notify', reason: 'marked' };
   let dedicated: DedicatedChoice | undefined;
   if (isFileSplitQuestion(block, input.pause)) {
     const choice = readTimeoutFileSplitChoice(block, input.pause);
@@ -181,8 +199,8 @@ export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQ
     dedicated = { kind: 'plan_decision', choice };
   }
   if (
-    block.questions.some((q) => {
-      const impact = recommendedOption(q)?.planImpact;
+    recommended.some((option) => {
+      const impact = option.planImpact;
       return (
         impact === 'criteria' ||
         (impact === 'approach' && (!dedicated || dedicated.choice === 'keep'))

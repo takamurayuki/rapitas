@@ -31,6 +31,22 @@ describe('shellExitCodeSafetyRule entry step (task 1263)', () => {
   );
 });
 
+describe('shellExitCodeSafetyRule cwd-preserving forms (task 2088)', () => {
+  test.each(['ja', 'en'] as const)(
+    '%s gives the subshell form in the exit-code rule',
+    (language) => {
+      const text = shellExitCodeSafetyRule(language);
+      const run = 'node ../scripts/run-checked.cjs -- "bun test --isolate <test-file>"';
+      expect(text).toContain(`(cd rapitas-backend && ${run})`);
+      expect(text).toContain(
+        `Push-Location rapitas-backend -ErrorAction Stop; try { ${run} } finally { Pop-Location }`,
+      );
+      expect(text).toContain('[RUN-CHECKED] exitCode=');
+      expect(text).not.toMatch(/(?<!\()cd rapitas-backend/);
+    },
+  );
+});
+
 // 2026-11-24: of the 79 repair bounces in the preceding 7 days, about 25 were
 // gaps the verifier found by trying inputs the implementer had not — empty or
 // zero rows, boundaries, a stale async response after a restart, a failure

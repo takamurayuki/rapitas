@@ -215,6 +215,9 @@ describe('mergePullRequest — selected repository and pre-merge decision', () =
       if (file === 'gh' && args[1] === 'merge')
         return new Error('GraphQL: Head branch was modified. Review and try the merge again.');
       if (file === 'gh' && args[1] === 'view' && args.includes('commits')) return { stdout: '1' };
+      // Task 1939: the head is re-read after the failure; it differs from the pinned 'old'.
+      if (file === 'gh' && args.includes('headRefOid,mergeStateStatus'))
+        return { stdout: JSON.stringify({ headRefOid: 'newer', mergeStateStatus: 'CLEAN' }) };
       if (file === 'gh' && args[1] === 'view') return { stdout: open };
       return { stdout: '' };
     };

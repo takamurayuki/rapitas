@@ -69,6 +69,10 @@ export type WorkerUserMessage = {
 export type WorkerToolResult = {
   toolUseId: string;
   isError: boolean;
+  /** Name of the tool that produced the result. */
+  toolName?: string;
+  /** Length of the result text; the text itself is never forwarded here. */
+  chars?: number;
 };
 
 export type WorkerResultEvent = {

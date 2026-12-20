@@ -5,7 +5,30 @@
  * messages. Extracted from automated-verifier.ts (file-size split); contains
  * no verification logic.
  */
-import type { VerificationResult } from './automated-verifier';
+import type { VerificationCheck, VerificationResult } from './verification-check-types';
+
+/**
+ * The one-line summary of a job's checks.
+ *
+ * @param checks - Every check of the job / ジョブの全検査
+ * @returns `自動検証: name=status / ...` / 要約文
+ */
+export function formatCheckSummary(checks: VerificationCheck[]): string {
+  const summary = checks
+    .map((c) =>
+      c.unverifiable
+        ? `${c.name}=UNVERIFIED`
+        : c.notExecuted
+          ? `${c.name}=CIで実行`
+          : !c.ran
+            ? `${c.name}=skip`
+            : c.ok
+              ? `${c.name}=ok`
+              : `${c.name}=NG(${c.errorCount})`,
+    )
+    .join(' / ');
+  return `自動検証: ${summary}`;
+}
 
 /**
  * Renders a verification result as a Markdown block for verify.md / reports.
@@ -29,7 +52,7 @@ export function renderVerificationMarkdown(result: VerificationResult): string {
           `➖ CI で実行（${c.details}）`
         : !c.ran
           ? '対象外'
-          : c.indeterminate
+          : c.indeterminate && c.ok
             ? '⚠️ 判定不能（ベースライン比較不可・ブロックせず）'
             : c.ok
               ? '✅ OK'

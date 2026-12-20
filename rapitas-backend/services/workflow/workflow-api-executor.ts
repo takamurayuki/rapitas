@@ -17,6 +17,7 @@ import { finalizeExecution } from './workflow-api-executor-finalize';
 import { runCriticRejectionGate } from './workflow-api-executor-gates';
 import { generateAgentOutput } from './workflow-api-executor-generate';
 import { inheritedWorktree, saveAPIVerify } from './workflow-api-executor-verify';
+import { buildApiVerifierDiffSection } from './verifier-api-diff-section';
 
 const log = createLogger('workflow-api-executor');
 
@@ -105,6 +106,9 @@ export async function executeAPIAgent(
       enhancedSystemPrompt += `\n\n## 作業ディレクトリ\nこのタスクの実装は以下のディレクトリで行ってください: ${themeWorkDir}\nrapitasプロジェクト内にファイルを作成しないでください。`;
     }
 
+    // Task 2071: added here, not at context build, so a CLI-to-API fallback gets it too.
+    const diffSection = await buildApiVerifierDiffSection(taskId, transition.role, language);
+
     const startTime = Date.now();
     const { output, modelName } = await generateAgentOutput({
       task,
@@ -112,7 +116,7 @@ export async function executeAPIAgent(
       agentConfig,
       apiKey,
       systemPrompt: enhancedSystemPrompt,
-      context,
+      context: context + diffSection,
       assertOwnership,
     });
 

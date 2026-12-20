@@ -5,9 +5,11 @@
  * (task 1572): the WorkflowTransition causes used as the durable mark and
  * reason log, the "planless candidate" predicate, the mark readers / writers,
  * the hold signature and the in-memory hold table the tenure wall reads.
- * Static imports are types only, so the tenure guard can import this without
- * pulling the DB client in. Not responsible for judging overlaps.
+ * Static imports never reach the DB client, so the tenure guard can import
+ * this without pulling it in. Not responsible for judging overlaps.
  */
+
+import { isPlanningActiveMark } from './recheck-planning-active';
 
 /** Written at companion selection: the task must be re-checked before implementing. */
 export const RECHECK_PENDING_CAUSE = 'parallel_recheck_pending';
@@ -74,7 +76,7 @@ const model = (prisma: unknown): TransitionModel =>
  */
 export async function writePendingMark(
   prisma: unknown,
-  input: { taskId: number; themeId: number; workflowStatus: string | null },
+  input: { taskId: number; themeId: number; workflowStatus: string | null; reason?: string },
 ): Promise<void> {
   const m = model(prisma);
   if (typeof m.create !== 'function') throw new Error('workflowTransition.create unavailable');
@@ -89,7 +91,7 @@ export async function writePendingMark(
       metadata: JSON.stringify({
         themeId: input.themeId,
         workflowStatus: input.workflowStatus,
-        reason: 'planless_companion',
+        reason: input.reason ?? 'planless_companion',
       }),
     },
   });
@@ -101,6 +103,8 @@ export interface RecheckMark {
   pending: boolean;
   /** createdAt of that pending row (ms), the queue order. / 印の時刻 */
   markAt: number | null;
+  /** Set only for a mark written while the task was researching (task 2052). / 調査中に付いた印 */
+  planningActive?: true;
 }
 
 /**
@@ -120,11 +124,12 @@ export async function readRecheckMark(prisma: unknown, taskId: number): Promise<
     where: { taskId, cause: { in: [RECHECK_PENDING_CAUSE, RECHECK_PASSED_CAUSE] } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: 1,
-    select: { cause: true, createdAt: true },
+    select: { cause: true, createdAt: true, metadata: true },
   });
   const latest = rows?.[0];
   if (!latest || latest.cause !== RECHECK_PENDING_CAUSE) return { pending: false, markAt: null };
-  return { pending: true, markAt: latest.createdAt.getTime() };
+  const mark: RecheckMark = { pending: true, markAt: latest.createdAt.getTime() };
+  return isPlanningActiveMark(latest.metadata) ? { ...mark, planningActive: true } : mark;
 }
 
 /**

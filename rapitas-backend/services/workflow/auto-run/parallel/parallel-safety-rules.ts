@@ -13,6 +13,8 @@ import type { ParallelVerdict } from './parallel-types';
 import { readNoRepoChange } from './no-repo-change';
 import { isLikelyFile, isWorkflowRecordName } from './plan-file-tokens';
 import { sharedDirectories } from './shared-directories';
+import { dependencyRefsOf, extractDependencyRefs } from './dependency-refs';
+import { isResearchStage } from './recheck/recheck-planning-active';
 import {
   CONFLICT_PRONE_FILE_RULES,
   MIN_PATTERN_PREFIX_SEGMENTS,
@@ -35,6 +37,8 @@ export interface ConflictProneHit {
 
 // Re-exported so callers and tests keep one import site for the pair rules.
 export { CONFLICT_PRONE_FILE_RULES, globToSuffixRegex };
+// NOTE: Moved to dependency-refs (file-size limit); re-exported for the existing importers.
+export { extractDependencyRefs };
 
 /** Files and glob patterns a plan names. */
 export interface PlanFileSet {
@@ -179,35 +183,15 @@ export function overlappingEntries(a: PlanFileSet, b: PlanFileSet): string[] {
   return [...out];
 }
 
-const JA_DEP_RE =
-  /(?<![\w/.:-])(?:タスク\s*)?#?(\d{2,6})\s*(?:番)?\s*(?:に依存|の完了後|の後|が完了してから|がマージされてから|のマージ後)/g;
-const EN_DEP_RE = /\b(?:depends on|after|blocked by)\s+(?:task\s*)?#(\d{2,6})\b/gi;
-
-/**
- * Task ids a text says it depends on. Only a dependency predicate right after
- * the number counts, so a passing mention (`#1543 で追加した`) is ignored.
- *
- * @param text - Description or plan / 説明や計画
- * @param selfId - The text's own task id (ignored) / 自身のタスクID
- * @returns Unique ids / 依存先ID
- */
-export function extractDependencyRefs(text: string | null | undefined, selfId: number): number[] {
-  if (!text) return [];
-  const out = new Set<number>();
-  for (const re of [JA_DEP_RE, EN_DEP_RE]) {
-    for (const m of text.matchAll(re)) {
-      const id = Number(m[1]);
-      if (Number.isSafeInteger(id) && id !== selfId) out.add(id);
-    }
-  }
-  return [...out];
-}
-
 /** One task of the pair. */
 export interface PairSide {
   taskId: number;
   plan: string | null;
   description: string | null;
+  /** Lets a plan sent back for rewriting be skipped as dependency text. / 書き直し待ちの計画を見分ける */
+  workflowStatus?: string | null;
+  /** Tells a lightweight implementer at research_done apart. / 軽量モードの判別 */
+  workflowMode?: string | null;
 }
 
 /** Facts about the pair gathered by the caller. */
@@ -243,14 +227,8 @@ export function judgePair(
   if (ctx.tableLinked) {
     return reject('dependency_link', `task ${candidate.taskId} and ${active.taskId} are linked`);
   }
-  const candRefs = [
-    ...extractDependencyRefs(candidate.description, candidate.taskId),
-    ...extractDependencyRefs(candidate.plan, candidate.taskId),
-  ];
-  const activeRefs = [
-    ...extractDependencyRefs(active.description, active.taskId),
-    ...extractDependencyRefs(active.plan, active.taskId),
-  ];
+  const candRefs = dependencyRefsOf(candidate);
+  const activeRefs = dependencyRefsOf(active);
   if (candRefs.includes(active.taskId) || activeRefs.includes(candidate.taskId)) {
     return reject(
       'dependency_text',
@@ -273,8 +251,12 @@ export function judgePair(
   const actMissing = isEmptyPlanFileSet(act);
   if (candMissing || actMissing) {
     if (!ctx.requirePlans) return { ok: true };
-    return candMissing
-      ? reject('candidate_plan_missing', `task ${candidate.taskId} has no plan files`)
+    if (candMissing) {
+      return reject('candidate_plan_missing', `task ${candidate.taskId} has no plan files`);
+    }
+    // Task 2052: a researching task writes no code yet, and is re-checked once it plans.
+    return isResearchStage(active.workflowStatus, active.workflowMode)
+      ? { ok: true }
       : reject('active_plan_missing', `running task ${active.taskId} has no plan files`);
   }
 

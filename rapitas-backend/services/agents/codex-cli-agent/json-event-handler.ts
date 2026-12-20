@@ -133,6 +133,15 @@ export function processJsonEvent(
         }
       } else if (item?.type === 'command_execution') {
         displayOutput += formatCompletedCommand(item, state, logPrefix);
+        // A re-sent item counts once; the prefix keeps it apart from message ids.
+        const usageKey = item.id ? `usage:${item.id}` : undefined;
+        if (
+          typeof item.aggregated_output === 'string' &&
+          !(usageKey && state.seenAgentMessageIds.has(usageKey))
+        ) {
+          if (usageKey) state.seenAgentMessageIds.add(usageKey);
+          callbacks.onToolResult?.('Bash', item.aggregated_output.length);
+        }
       } else {
         // NOTE: item.type shapes beyond agent_message/command_execution are
         // unconfirmed against primary source — record the type only.

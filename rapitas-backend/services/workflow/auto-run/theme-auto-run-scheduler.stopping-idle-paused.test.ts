@@ -25,7 +25,7 @@ import {
   mockRecordTransition,
   mockHasPromotableBacklog,
   mockPromoteBacklogForTheme,
-  mockStartAutoRun,
+  resumedThemes,
   mockGetThemeActiveQueueItems,
   mockQueueItemFindFirst,
   mockResumeAutoRun,
@@ -88,7 +88,7 @@ describe('processIdleThemes', () => {
   it('skips a user-stopped (enabled:false) theme entirely', async () => {
     await internal(scheduler).processIdleThemes([makeState({ enabled: false })]);
     expect(mockTaskCount).not.toHaveBeenCalled();
-    expect(mockStartAutoRun).not.toHaveBeenCalled();
+    expect(resumedThemes()).toEqual([]);
   });
 
   it('stays idle when there is no todo task and no promotable backlog', async () => {
@@ -97,7 +97,7 @@ describe('processIdleThemes', () => {
 
     await internal(scheduler).processIdleThemes([makeState({ enabled: true, themeId: 7 })]);
 
-    expect(mockStartAutoRun).not.toHaveBeenCalled();
+    expect(resumedThemes()).toEqual([]);
     // The eligibility fragment itself is pinned by auto-run-eligibility.test.ts
     // (it mirrors selectNextTask: todo + unfinished in-progress, #1088).
     expect(mockTaskCount).toHaveBeenCalledWith({
@@ -117,7 +117,7 @@ describe('processIdleThemes', () => {
 
     await internal(scheduler).processIdleThemes([makeState({ enabled: true, themeId: 7 })]);
 
-    expect(mockStartAutoRun).toHaveBeenCalledWith(7);
+    expect(resumedThemes()).toEqual([7]);
     expect(mockHasPromotableBacklog).not.toHaveBeenCalled();
   });
 
@@ -127,7 +127,7 @@ describe('processIdleThemes', () => {
 
     await internal(scheduler).processIdleThemes([makeState({ enabled: true, themeId: 7 })]);
 
-    expect(mockStartAutoRun).toHaveBeenCalledWith(7);
+    expect(resumedThemes()).toEqual([7]);
   });
 
   it('a rejection while checking one theme does not stop the next theme in the batch', async () => {
@@ -145,8 +145,8 @@ describe('processIdleThemes', () => {
       makeState({ enabled: true, themeId: 2 }),
     ]);
 
-    expect(mockStartAutoRun).not.toHaveBeenCalledWith(1);
-    expect(mockStartAutoRun).toHaveBeenCalledWith(2);
+    expect(resumedThemes()).not.toContain(1);
+    expect(resumedThemes()).toEqual([2]);
   });
 
   it('returns false when nothing timed out this pass', async () => {
@@ -166,7 +166,7 @@ describe('processIdleThemes — idle-stop timer (task 784)', () => {
       makeState({ enabled: true, themeId: 7, status: 'idle', idleSince: minutesAgo(10) }),
     ]);
 
-    expect(mockStartAutoRun).toHaveBeenCalledWith(7);
+    expect(resumedThemes()).toEqual([7]);
     expect(mockStopThemeForIdleTimeout).not.toHaveBeenCalled();
   });
 
@@ -179,7 +179,7 @@ describe('processIdleThemes — idle-stop timer (task 784)', () => {
       makeState({ enabled: true, themeId: 7, status: 'idle', idleSince: minutesAgo(10) }),
     ]);
 
-    expect(mockStartAutoRun).toHaveBeenCalledWith(7);
+    expect(resumedThemes()).toEqual([7]);
   });
 
   it('keeps waiting while the countdown has not expired and nothing bypasses it', async () => {
@@ -192,7 +192,7 @@ describe('processIdleThemes — idle-stop timer (task 784)', () => {
     ]);
 
     expect(timedOut).toBe(false);
-    expect(mockStartAutoRun).not.toHaveBeenCalled();
+    expect(resumedThemes()).toEqual([]);
     expect(mockStopThemeForIdleTimeout).not.toHaveBeenCalled();
   });
 
@@ -210,7 +210,7 @@ describe('processIdleThemes — idle-stop timer (task 784)', () => {
       'auto_run_update',
       expect.objectContaining({ themeId: 7 }),
     );
-    expect(mockStartAutoRun).not.toHaveBeenCalled();
+    expect(resumedThemes()).toEqual([]);
   });
 
   it('a legacy row with no idleSince yet checks for work, then starts the timer instead of stopping', async () => {
@@ -224,7 +224,7 @@ describe('processIdleThemes — idle-stop timer (task 784)', () => {
 
     expect(timedOut).toBe(false);
     expect(mockStopThemeForIdleTimeout).not.toHaveBeenCalled();
-    expect(mockStartAutoRun).not.toHaveBeenCalled();
+    expect(resumedThemes()).toEqual([]);
   });
 });
 
@@ -234,18 +234,18 @@ describe('processIdleThemes — re-arm after an idle-stop (task 784)', () => {
       makeState({ enabled: false, themeId: 7, idleStoppedAt: null }),
     ]);
     expect(mockTaskCount).not.toHaveBeenCalled();
-    expect(mockStartAutoRun).not.toHaveBeenCalled();
+    expect(resumedThemes()).toEqual([]);
     expect(mockShouldRefillBacklogNow).not.toHaveBeenCalled();
   });
 
-  it('re-arms (startAutoRun) when a manually-filed task appears after a timer stop', async () => {
+  it('re-arms (running write) when a manually-filed task appears after a timer stop', async () => {
     mockTaskCount.mockResolvedValue(1);
 
     await internal(scheduler).processIdleThemes([
       makeState({ enabled: false, themeId: 7, idleStoppedAt: minutesAgo(5) }),
     ]);
 
-    expect(mockStartAutoRun).toHaveBeenCalledWith(7);
+    expect(resumedThemes()).toEqual([7]);
     expect(mockTaskCount).toHaveBeenCalledWith({
       where: expect.objectContaining({
         themeId: 7,
@@ -274,7 +274,7 @@ describe('processIdleThemes — re-arm after an idle-stop (task 784)', () => {
       'backlog.refill_while_stopped',
       expect.objectContaining({ theme: 7, created: 1 }),
     );
-    expect(mockStartAutoRun).not.toHaveBeenCalled();
+    expect(resumedThemes()).toEqual([]);
   });
 
   it('does nothing when the window is closed and nothing was manually filed', async () => {
@@ -286,7 +286,7 @@ describe('processIdleThemes — re-arm after an idle-stop (task 784)', () => {
     ]);
 
     expect(mockPromoteBacklogForTheme).not.toHaveBeenCalled();
-    expect(mockStartAutoRun).not.toHaveBeenCalled();
+    expect(resumedThemes()).toEqual([]);
   });
 });
 

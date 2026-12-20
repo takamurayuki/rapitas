@@ -141,13 +141,44 @@ describe('updateTask — theme currentTaskId release (task 1009)', () => {
 
   test('uses one $transaction for the status update and the release when available', async () => {
     const { prisma, findUnique } = createPrisma(themeUpdateMany);
-    const $transaction = mock((ops: unknown[]) => Promise.all(ops));
-    (prisma as Record<string, unknown>).$transaction = $transaction;
+    // A separate tx object, so a write that bypasses the transaction is visible.
+    const tx = {
+      task: {
+        update: mock((_args: { where: { id: number } }) => Promise.resolve({})),
+        updateMany: mock(() => Promise.resolve({ count: 0 })),
+      },
+      themeAutoRun: {
+        findMany: mock(() => Promise.resolve([{ themeId: 1 }])),
+        findFirst: mock(() =>
+          Promise.resolve({ themeId: 1, currentTaskId: 1008, companionTasksJson: null }),
+        ),
+        updateMany: themeUpdateMany,
+      },
+    };
+    const outerThemeUpdateMany = mock(() => Promise.resolve({ count: 0 }));
+    const $transaction = mock((run: (client: typeof tx) => Promise<unknown>) => run(tx));
+    Object.assign(prisma, {
+      $transaction,
+      themeAutoRun: { findMany: tx.themeAutoRun.findMany, updateMany: outerThemeUpdateMany },
+    });
     seed(findUnique, 'cancelled');
     await updateTask(prisma as never, 1008, { status: 'cancelled' });
     expect($transaction).toHaveBeenCalledTimes(1);
-    expect((($transaction.mock.calls[0] as unknown[])[0] as unknown[]).length).toBe(2);
+    expect(tx.task.update).toHaveBeenCalledTimes(1);
+    expect(tx.task.update.mock.calls[0][0].where.id).toBe(1008);
     expect(themeUpdateMany).toHaveBeenCalledTimes(1);
+    expect(themeUpdateMany).toHaveBeenCalledWith({
+      where: { themeId: 1, currentTaskId: 1008, companionTasksJson: null },
+      data: expect.objectContaining({ currentTaskId: null }),
+    });
+    expect(tx.task.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.task.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 1008, status: 'cancelled', workflowStatus: 'awaiting_question' },
+      }),
+    );
+    expect(prisma.task.update).not.toHaveBeenCalled();
+    expect(outerThemeUpdateMany).not.toHaveBeenCalled();
   });
 
   test('$transaction path is atomic: a failing release rejects the whole update', async () => {

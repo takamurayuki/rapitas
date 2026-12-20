@@ -26,42 +26,29 @@ interface WorkflowQuestionPanelProps {
   submitting: boolean;
   /** Submit the chosen/typed answer. */
   onAnswer: (answer: string) => void;
-  /**
-   * Free-text-only mode: skip the synthesized yes/no quick-choices and render a
-   * multi-line textarea. Used for spec-clarification (intake) questions, whose
-   * answer is an open-ended bullet list of goals/constraints/acceptance — the
-   * default はい/いいえ buttons are meaningless and confusing there.
-   */
+  /** Free-text-only mode: no yes/no quick-choices, a multi-line textarea (intake questions). */
   freeTextOnly?: boolean;
   /** Submit-button label (e.g. "次の質問へ" / "送信"). Defaults to 送信. / 送信ボタン文言 */
   submitLabel?: string;
   /**
-   * Hide the always-on "その他（自由記述）" row entirely. Used by
-   * StructuredQuestionFlow for `json:options` questions whose
-   * `freeTextRequired` is false — per policy, free text is shown ONLY when the
-   * agent explicitly marked it required. Additive/optional: unset for every
-   * existing caller (live question, legacy intake), so their behavior is
-   * unchanged.
+   * Hide the always-on "その他（自由記述）" row. Used by StructuredQuestionFlow when
+   * `freeTextRequired` is false; unset for every other caller. / 自由記述行を隠す
    */
   hideFreeText?: boolean;
-  /**
-   * Reason free text is required for this question (only meaningful together
-   * with `freeTextOnly`). When set, rendered as an explicit notice above the
-   * textarea instead of the free-text row being silently always-available.
-   */
+  /** Why free text is required (with `freeTextOnly`); shown as a notice above the textarea. */
   freeTextReason?: string | null;
-  /**
-   * Label of the option the question author recommends (must match an entry
-   * in `question.options` verbatim). When set, that option's button is
-   * badged "(推奨)". Unset for live/legacy questions, which carry no
-   * recommendation.
-   */
+  /** Label of the recommended option (verbatim from `question.options`); gets a "(推奨)" badge. */
   recommendedLabel?: string | null;
   /**
    * 1-2 sentence rationale for `recommendedLabel`, rendered below the option
    * buttons. Only meaningful together with `recommendedLabel`.
    */
   recommendedReason?: string | null;
+  /**
+   * Pressing an option sends it at once (no select-then-submit step) and the submit button is
+   * hidden; options are disabled while `submitting`. / 選択肢の押下で即送信
+   */
+  submitOnSelect?: boolean;
 }
 
 // Neutral card + indigo accent: the panel used to be an amber block, which
@@ -88,6 +75,7 @@ export function WorkflowQuestionPanel({
   freeTextReason = null,
   recommendedLabel = null,
   recommendedReason = null,
+  submitOnSelect = false,
 }: WorkflowQuestionPanelProps) {
   const t = useTranslations('workflow');
   const tc = useTranslations('common');
@@ -185,7 +173,12 @@ export function WorkflowQuestionPanel({
               type="button"
               aria-label={option}
               aria-pressed={isSel}
+              disabled={submitOnSelect && submitting}
               onClick={() => {
+                if (submitOnSelect) {
+                  if (!submitting) onAnswer(option);
+                  return;
+                }
                 setSelected(option);
                 setFreeText('');
               }}
@@ -267,9 +260,11 @@ export function WorkflowQuestionPanel({
           </div>
         </div>
       ) : hideFreeText ? (
-        <div className="mt-3 flex justify-end">
-          {submitButton(submitLabel ?? t('questionPanel.submit'))}
-        </div>
+        !submitOnSelect && (
+          <div className="mt-3 flex justify-end">
+            {submitButton(submitLabel ?? t('questionPanel.submit'))}
+          </div>
+        )
       ) : (
         <div className="mt-3">
           {options.length > 0 && (

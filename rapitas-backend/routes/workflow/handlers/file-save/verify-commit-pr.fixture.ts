@@ -160,6 +160,11 @@ mock.module('../../../../services/workflow/required-merge-hold', () => ({
   AWAITING_REQUIRED_MERGE_CAUSE: 'verify_awaiting_required_merge',
 }));
 
+// Without a mock the diff decides (#2056); these tasks change no screen file.
+mock.module('../../../../services/workflow/screen-mock/screen-diff-check', () => ({
+  checkScreenDiff: async () => ({ kind: 'none' }),
+}));
+
 export const { runVerifyCommitPrCompletion } = await import('./verify-commit-pr');
 
 /** Builds the params for one completion invocation. / 1回分の完了処理パラメータを組み立てる。 */

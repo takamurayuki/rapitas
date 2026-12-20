@@ -73,6 +73,7 @@ utils/ai-client/error-handler.test.ts
 utils/ai-client/gemini-provider.test.ts
 utils/ai-client/ollama-provider.test.ts
 utils/ai-client/windows-job-native.test.ts
+utils/ai-client/windows-aux-job-binary.test.ts
 utils/llm-call-context.test.ts
 utils/log-parsers/custom-log-parsers.test.ts
 utils/log-parsers/http-log-parsers.test.ts
@@ -89,6 +90,12 @@ services/memory/rag/vector-index.test.ts
 services/memory/rag/embedding.test.ts
 services/local-llm/complexity-assessor.test.ts
 services/agents/verification/related-tests.test.ts
+services/agents/verification/existing-test-suite.test.ts
+services/agents/verification/project-docs-check.test.ts
+services/agents/verification/node-script-tests.test.ts
+services/agents/verification/format-baseline.test.ts
+tests/services/related-tests-map.test.ts
+services/agents/verification/test-triage-attribution.test.ts
 services/agents/verification/test-triage.test.ts
 services/local-llm/response-cache.test.ts
 utils/ai-client/index.test.ts
@@ -139,6 +146,7 @@ services/supervision/post-merge-defect-deadline.test.ts
 tests/schema/workspace-tenancy.test.ts
 tests/schema/prisma-unique-writes.test.ts
 services/usage-budget/usage-budget-schema-drift.test.ts
+services/usage-budget/usage-sample-cache.test.ts
 services/self-improvement/pr-risk/pr-risk-schema-drift.test.ts
 routes/system/auth/google-oauth.test.ts
 tests/routes/system/auth-routes.test.ts
@@ -196,8 +204,11 @@ tests/services/roadmap-draft-milestones.test.ts
 tests/services/roadmap-commit-milestones.test.ts
 routes/ai/assistant-roadmap.milestones.test.ts
 services/agents/orchestrator/git-operations/branch-hygiene/worktree-sweep.test.ts
+services/agents/orchestrator/git-operations/branch-hygiene/worktree-sweep.interrupted-content.test.ts
 services/agents/orchestrator/git-operations/branch-hygiene/scratch-sweep.test.ts
 services/scheduling/worktree-cleanup-scheduler.test.ts
+services/scheduling/worktree-cleanup-scheduler.remote-prune.test.ts
+services/agents/orchestrator/git-operations/branch-hygiene/remote-branch-prune.test.ts
 services/agents/orchestrator/git-operations/branch-hygiene/local-branch-prune.test.ts
 services/workflow/code-scanning/code-scanning-alerts.test.ts
 services/agents/verification/test-timing/test-file-timing.test.ts
@@ -220,8 +231,11 @@ services/agents/verification/adversarial-diff-review-prompt.boundary.test.ts
 services/workflow/entry-point-table.test.ts
 services/workflow/entry-point-guidance.test.ts
 services/workflow/workflow-planner-context.entry-point.test.ts
+services/workflow/workflow-planner-context.test-file-reference.test.ts
 services/workflow/workflow-implementer-context.entry-point.test.ts
+services/workflow/workflow-implementer-codeql-guidance.test.ts
 services/workflow/workflow-verifier-context.entry-point.test.ts
+services/workflow/workflow-verifier-context.filed-tasks.test.ts
 services/agents/verification/adversarial-diff-review-prompt.entry-point.test.ts
 services/agents/verification/adversarial-diff-review-prompt.report-body.test.ts
 services/agents/verification/adversarial-diff-review.report-wiring.test.ts
@@ -268,7 +282,6 @@ services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.no-repo-chan
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.no-repo-change.test.ts
 services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-change.test.ts
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts
-# Task 1840: periodic log of process-table reader launches and timeouts
 services/agents/process-snapshot/reader-stats-log.test.ts
 # Task 1843: task-scoped AgentExecution reads go through the sessionId index
 services/workflow/auto-run/task-execution-sessions.tx.test.ts
@@ -277,9 +290,7 @@ services/workflow/auto-run/task-execution-sessions.aggregate.test.ts
 # Task 1843: split from stale-execution-recovery.test.ts (500-line limit)
 services/agents/orchestrator/stale-execution-recovery.successor.test.ts
 services/agents/orchestrator/stale-execution-recovery.sessions.test.ts
-# Task 1831: a continuing parallel re-check hold is logged every five minutes
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts
-# A restart no longer waits on an aux CLI child older than the longest aux call
 services/scheduling/auto-restart-merged-code/aux-children.test.ts
 # The CLI epilogue does not judge again a verify.md changed only by the gate's own repair feedback
 services/workflow/verify-fallback-jury-gate.repair-feedback.test.ts
@@ -314,6 +325,10 @@ services/workflow/pr-failure-repeat.test.ts
 services/agents/verification/check-catalog/no-change-checks.test.ts
 services/workflow/verify-claim.no-change.integration.test.ts
 services/workflow/verify-claim.no-change.test.ts
+# Task 2097: dependency-only changes are verified by a static version check.
+services/agents/verification/check-catalog/dependency-checks.test.ts
+services/workflow/verify-claim.dependency-only.test.ts
+services/workflow/verify-claim.dependency-only.integration.test.ts
 # Task 1794: prefilled verify-claim template on the verification status API.
 services/workflow/verify-claim-template.test.ts
 # Task 1822: weekly bounce report.
@@ -329,7 +344,9 @@ services/workflow/question-timeout/question-hold-approval-pause.test.ts
 services/workflow/question-timeout/question-hold-record.test.ts
 services/workflow/question-timeout/question-hold-split-writer.test.ts
 services/workflow/question-timeout/question-hold.test.ts
+services/workflow/question-timeout/question-timeout-classify.exhaustive.test.ts
 services/workflow/question-timeout/question-timeout-classify.test.ts
+services/workflow/question-criteria-changes.test.ts
 services/workflow/question-timeout/question-timeout-notifications.test.ts
 services/workflow/question-timeout/question-timeout-settings-store.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-hold.test.ts
@@ -355,7 +372,8 @@ services/agents/verification/verifier-material/finding-references.test.ts
 services/agents/verification/verifier-material/excerpt.test.ts
 services/agents/verification/verifier-material/collect-verifier-material.test.ts
 services/agents/verification/verifier-material/verifier-material.wiring.test.ts
-
+services/agents/verification/verifier-material/related-tests-material.test.ts
+services/agents/verification/verifier-material/verifier-constraints.wiring.test.ts
 # Task 1877: stale CI repair reservations (decision table).
 services/workflow/auto-run/ci-wait/__tests__/ci-repair-stale-judge.test.ts
 # Task 1850: post-verify stage on the task card and the CI wait on the execution log header.
@@ -364,7 +382,6 @@ services/workflow/verify-stage/post-verify-state.test.ts
 services/workflow/verify-stage/post-verify-entry.test.ts
 routes/workflow/workflow-auto-commit.card-stage.test.ts
 routes/workflow/phase-timeline.awaiting-ci.test.ts
-
 # Task 1857: a task answered mid-implementation takes the slot before unstarted work.
 services/workflow/auto-run/auto-run-selection.answered.test.ts
 services/workflow/auto-run/answered-resume-priority.test.ts
@@ -401,6 +418,8 @@ services/workflow/auto-merge/__tests__/pr-snapshot.test.ts
 services/workflow/auto-merge/__tests__/settle-closed-pr.test.ts
 services/workflow/auto-merge/__tests__/watcher-memo.test.ts
 services/workflow/auto-merge/__tests__/watcher-tick.test.ts
+services/workflow/auto-merge/__tests__/project-checks.test.ts
+services/workflow/auto-merge/__tests__/project-required-checks.test.ts
 services/workflow/auto-run/parallel/__tests__/park-release.wake.test.ts
 services/workflow/auto-run/parallel/__tests__/theme-active-set.wake.test.ts
 services/workflow/auto-run/theme-auto-run-scheduler.advance-counts.test.ts
@@ -415,6 +434,7 @@ services/workflow/verify-claim.bulk-unstable.test.ts
 services/workflow/phase-output-validator.repair-reason.test.ts
 routes/workflow/handlers/file-save/status-transition.unverifiable-hold.test.ts
 services/workflow/workflow-cli-executor-verify-gate.infrastructure-hold.test.ts
+services/workflow/workflow-cli-executor-verify-gate.screen-mock.test.ts
 services/workflow/plan-declaration-add/__tests__/declaration-addition.test.ts
 routes/workflow/plan-declaration-files.routes.test.ts
 services/workflow/entry-point-check/entry-point-match.test.ts
@@ -422,6 +442,7 @@ services/workflow/entry-point-check/entry-point-hold.test.ts
 services/workflow/entry-point-check/entry-point-check.wiring.test.ts
 services/workflow/entry-point-check/entry-point-check.api-wiring.test.ts
 services/workflow/entry-point-check/entry-point-past-tasks.test.ts
+routes/workflow/handlers/self-check/self-check-handler.entry-point.test.ts
 utils/common/branch-name-generator.test.ts
 utils/common/cli-path-resolver.test.ts
 utils/common/error-messages.test.ts
@@ -447,6 +468,8 @@ services/intake/intake-gate.enrich-cap.test.ts
 services/intake/intake-gate.test.ts
 services/intake/intake-policy.test.ts
 services/intake/intake-question-template.test.ts
+services/intake/intake-selection-resolver.test.ts
+routes/workflow/handlers/workflow-handlers-resume-intake.selections.test.ts
 services/intake/intake-required-spec.test.ts
 services/intake/spec-coherence-checker.test.ts
 services/intake/spec-quality-checker.test.ts
@@ -460,11 +483,177 @@ services/workflow/auto-run/backlog-promoter-execute.stale-location.test.ts
 services/workflow/auto-run/concern-location-staleness.test.ts
 services/workflow/task-fit/open-decision-recommendation-rules.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-fast-lane.test.ts
+services/workflow/plan-decision/plan-decision-eval.test.ts
+services/workflow/plan-decision/plan-decision-held-entrances.test.ts
 services/workflow/screen-mock/screen-mock-answer.test.ts
+services/workflow/screen-mock/screen-mock-comments.test.ts
 services/workflow/screen-mock/screen-mock-context.test.ts
+services/workflow/screen-mock/screen-mock-result-context.test.ts
+services/workflow/screen-mock/screen-mock-result-dispatch.test.ts
+services/workflow/screen-mock/screen-mock-result-pipeline.test.ts
+services/workflow/screen-mock/screen-mock-result-question.test.ts
+services/workflow/screen-mock/screen-mock-result-timeout.test.ts
+services/workflow/screen-mock/screen-mock-reread.test.ts
 services/workflow/screen-mock/screen-mock-settle.test.ts
+services/workflow/screen-mock/screen-mock-single-flow.test.ts
+services/workflow/screen-mock/screen-mock-single-answer.test.ts
 services/workflow/screen-mock/screen-mock-timeout.test.ts
 services/workflow/screen-mock/screen-mock-validate.test.ts
 services/memory/concern-task-spec-fallback.test.ts
 services/workflow/plan-auto-approve.held-entrance.test.ts
 services/workflow/criteria-review.partial-rewrite.test.ts
+services/workflow/criteria-review.new-kinds.test.ts
+services/organization/scaffold-check-record.test.ts
+services/organization/scaffold-check-runner.test.ts
+routes/organization/theme-branches-route.test.ts
+routes/organization/themes.scaffold-check.test.ts
+services/organization/scaffold-check-exec.test.ts
+services/organization/project-bootstrap-task.scaffold-check.test.ts
+services/github-issues/issue-task-decision.test.ts
+services/github-issues/issue-task-body.test.ts
+services/github-issues/issue-task-sync.test.ts
+services/scheduling/issue-task-scheduler.test.ts
+services/self-improvement/security-alert-tasks.test.ts
+services/self-improvement/security-alert-task-job.test.ts
+services/self-improvement/security-alert-parse.test.ts
+services/self-improvement/security-alert-develop-fix.test.ts
+services/workflow/blocked-retry-dispatch.resume-condition.test.ts
+services/workflow/resume-condition/release-causes.test.ts
+services/agents/verification/verify-command-runner.kill-regression.test.ts
+services/workflow/screen-mock/screen-mock-validate.plain-html.test.ts
+services/workflow/protected-plan-paths.long-line.test.ts
+services/agents/orchestrator/git-operations/pr/merge-failure-classify.test.ts
+services/agents/orchestrator/git-operations/pr/pr-merge-ops-failure.test.ts
+services/workflow/auto-merge-steps/conflict-union.test.ts
+services/workflow/auto-merge/__tests__/watcher-tick-held-conflict.test.ts
+services/self-improvement/dependency-pr-fix-tasks.test.ts
+services/self-improvement/dependency-pr-fix-task-job.test.ts
+services/scheduling/backlog-scheduler.dependency-pr.test.ts
+services/self-improvement/repo-theme-selection.test.ts
+tests/services/verify-self-repair.rounds.test.ts
+tests/services/verify-rounds-count.test.ts
+tests/services/verify-rounds-question.test.ts
+tests/services/verify-rounds-answer.test.ts
+routes/workflow/handlers/workflow-handlers-resume-dispatch.verify-rounds.test.ts
+tests/services/verify-rounds-auto-adopt.test.ts
+services/spec-generator/spec-score.test.ts
+tests/services/blocked-task-causes.test.ts
+services/memory/concern-backlog-spec-seed.test.ts
+services/memory/concern-backlog-split.test.ts
+routes/workflow/handlers/file-save/status-transition.verify-fail-round-review.test.ts
+services/spec-generator/generate-document-package-stages.test.ts
+services/spec-generator/document-package-stage-prompts.test.ts
+services/spec-generator/generate-document-package-fixed-sections.test.ts
+services/supervision/shadow/shadow-deviation.test.ts
+scripts/supervisor-shadow-deviation-scoring.test.ts
+services/task/cancelled-question-close.test.ts
+services/task/cancelled-question-repair.test.ts
+services/task/task-status-write.cancelled-question.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-cancelled.test.ts
+services/system/startup-backfills.cancelled-question.test.ts
+services/system/startup-warmup.cancelled-question.test.ts
+services/workflow/task-fit/auto-split/inherit/boundary-table.test.ts
+services/workflow/task-fit/auto-split/task-fit-split-boundary-entry.test.ts
+services/workflow/subtask-splitter-boundary.test.ts
+services/assistant/evidence/recommendation-guard.test.ts
+services/assistant/operational-facts-source.test.ts
+services/task/cancelled-question-listings.test.ts
+services/workflow/auto-merge-env-rerun.signatures.test.ts
+services/agents/verification/viewpoint-shadow/viewpoint-shadow-prompt.test.ts
+services/agents/verification/viewpoint-shadow/viewpoint-shadow-run.test.ts
+services/agents/verification/viewpoint-shadow/viewpoint-shadow-wiring.test.ts
+services/workflow/auto-run/parallel/__tests__/dependency-refs.test.ts
+scripts/analysis/viewpoint-shadow-report.test.ts
+services/memory/recall/facet-index.test.ts
+services/memory/recall/hybrid-search.test.ts
+services/memory/recall/lexical-index.test.ts
+services/memory/recall/rank-fusion.test.ts
+services/memory/recall/recall-config.test.ts
+services/memory/recall/recall-eval-runner.test.ts
+services/memory/recall/recall-eval-scoring.test.ts
+services/memory/recall/recall-metrics.test.ts
+services/memory/sleep/nightly-merge-cursor.test.ts
+services/memory/sleep/outcome-reconsolidation.edge.test.ts
+services/memory/sleep/outcome-reconsolidation.test.ts
+services/memory/sleep/similar-merge-cursor.test.ts
+services/memory/sleep/similar-merge.test.ts
+services/memory/sleep/sleep-recovery.test.ts
+services/memory/sleep/stale-reference.test.ts
+services/workflow/auto-run/parallel/__tests__/dependency-refs-table.test.ts
+services/workflow/screen-mock/screen-mock-current-screen.test.ts
+services/workflow/auto-merge-steps/conflict-resolved.test.ts
+services/workflow/auto-merge/__tests__/watcher-tick-conflict-resolved.test.ts
+services/workflow/auto-merge-steps/index.barrel.test.ts
+services/workflow/workflow-role-prompts.spec-block.test.ts
+services/workflow/screen-mock/screen-mock-result-image.test.ts
+services/workflow/review-hold-resolve.screen-result.test.ts
+services/workflow/implement-entry-status.test.ts
+services/workflow/verify-tamper-verdict.entry.test.ts
+scripts/capture-jury-reply-1541-fixture.test.ts
+services/workflow/auto-run/auto-run-idle-stop.test.ts
+services/workflow/auto-run/auto-run-idle-themes.test.ts
+services/workflow/auto-run/theme-auto-run-scheduler.idle-hold.test.ts
+services/workflow/auto-run/auto-run-idle-resume-race.test.ts
+services/scheduling/requirement-intake-theme-trigger.test.ts
+services/workflow/workflow-reconciler-companion.test.ts
+# Task 1989: a generated project's worktree gets the root lockfile and harness excludes.
+services/agents/orchestrator/git-operations/worktree/project-worktree-format-check.test.ts
+services/agents/orchestrator/git-operations/worktree/project-worktree-prepare.test.ts
+# Task 2015: a question pause or a declared no-change plan is not a failed implementation.
+services/agents/claude-code/plan-pause-check.test.ts
+services/workflow/workflow-cli-executor-epilogue.question-pause.test.ts
+# Task 2003: optional private repository on theme setup, and cleanup of this call folder only.
+routes/organization/theme-setup-repository.test.ts
+services/workflow/no-change-shortcut/declaration.test.ts
+services/workflow/workflow-role-prompts.no-change.test.ts
+# Task 2052: a planned candidate starts next to a still-researching task.
+services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.planning-active.test.ts
+services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.planning-active.test.ts
+services/workflow/protected-bold-markers.test.ts
+# Task 2060: mock design rules follow the repository the task works in.
+services/workflow/screen-mock/screen-mock-design-rules.test.ts
+services/workflow/task-fit/task-fit.screen-instruction.test.ts
+services/workflow/screen-mock/screen-file-kinds.test.ts
+services/workflow/screen-mock/screen-mock-backstop.test.ts
+services/workflow/plan-auto-approve.screen-mock.test.ts
+services/workflow/screen-mock/screen-diff-check.test.ts
+services/workflow/screen-mock/screen-mock-result-nomock.test.ts
+services/workflow/visual-direction/visual-direction-answer.test.ts
+services/workflow/visual-direction/visual-direction-context.test.ts
+services/workflow/visual-direction/visual-direction-document.test.ts
+services/workflow/visual-direction/visual-direction-gate.test.ts
+services/workflow/visual-direction/visual-direction-generate.test.ts
+services/workflow/visual-direction/visual-direction-preflight.test.ts
+# Task 2072: tool result sizes are recorded and kept out of every log reader.
+workers/output-parser-handlers.tool-usage.test.ts
+services/agents/orchestrator/tool-usage-recorder.test.ts
+services/agents/codex-cli-agent/json-event-handler.tool-usage.test.ts
+services/agents/tool-usage-log-readers.test.ts
+routes/ai/spec-generator/generate-claude-md.routes.test.ts
+routes/ai/claude-md/spec-generator.routes.test.ts
+services/spec-generator/ai-call.test.ts
+services/spec-generator/candidates.test.ts
+services/spec-generator/context-rendering.test.ts
+services/spec-generator/fallback-package.test.ts
+services/spec-generator/generate-document-package.test.ts
+# Task 2064: visual rules of a generated project (criterion, instructions, color literals).
+services/workflow/visual-direction/visual-rules-project.test.ts
+services/workflow/visual-direction/visual-rules-task.test.ts
+services/workflow/workflow-orchestrator-preflight-intake.visual-rules.test.ts
+services/agents/verification/ci-only-checks/color-literal-scan.test.ts
+services/agents/verification/ci-only-checks/color-literal-check.test.ts
+services/memory/timeline.test.ts
+# Task 2080: updateTask tests split from task-service.test.ts (500-line limit)
+tests/services/task-service.update.test.ts
+# Task 2082: every open issue reaches the sync, not only the first 200.
+services/github-issues/issue-task-sync.fetch.test.ts
+# Task 2033: semver / glob / terser stay at or above their fixed releases.
+scripts/lockfile-security-floors.test.ts
+# Task 2095: the once-per-task rule of the completion outcome entrance.
+services/workflow/completion-outcome.test.ts
+# Task 2098: the last global slot is left to a headless theme, judged without writes.
+services/workflow/auto-run/parallel/__tests__/companion-selection.headless-yield.test.ts
+services/workflow/auto-run/auto-run-selection.read-only.test.ts
+services/workflow/awaiting-ci-display.test.ts
+routes/workflow/theme-auto-run.merge-wait.test.ts
+services/task/merge-wait-reason-status.test.ts

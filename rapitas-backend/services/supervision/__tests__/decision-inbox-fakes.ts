@@ -12,7 +12,6 @@ import type { InboxStore, PrCandidate, PrDecisionState } from '../decision-inbox
 export function fakeInboxStore(overrides: Partial<InboxStore> = {}): InboxStore {
   const store: InboxStore = {
     findHaltedTasks: async () => [],
-    findSecurityTitledTasks: async () => [],
     findAwaitingQuestions: async () => [],
     findOpenPrCandidates: async () => [],
     hasAppApproval: async () => false,

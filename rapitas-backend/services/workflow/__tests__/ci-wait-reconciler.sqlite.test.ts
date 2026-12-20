@@ -103,4 +103,17 @@ describe('orphan re-queue', () => {
     const task = await db.task.findUniqueOrThrow({ where: { id: taskId } });
     expect(task.status).toBe('todo');
   });
+
+  test('出来上がりの確認の後に途切れた公開は、todo に戻さず PR 作成のやり直しへ渡す', async () => {
+    const taskId = await seedHeldTask(themeId, 'screen_result_confirmed');
+
+    expect(await requeueOrphanTasks(Date.now())).toBe(1);
+    const task = await db.task.findUniqueOrThrow({ where: { id: taskId } });
+    expect([task.status, task.workflowStatus]).toEqual(['blocked', 'verify_done']);
+    const last = await db.workflowTransition.findFirst({
+      where: { taskId },
+      orderBy: { id: 'desc' },
+    });
+    expect(last?.cause).toBe('verify_pr_not_created');
+  });
 });

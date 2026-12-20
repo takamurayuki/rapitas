@@ -48,6 +48,11 @@ export interface RequirementIntakeDeps {
     workingDirectory: string,
     defaultBranch?: string | null,
   ) => Promise<boolean>;
+  /**
+   * Whether the project has visual rules its screens must follow. Optional so a
+   * test fixture without it files no extra criterion. / 見た目の決まりがあるか
+   */
+  hasVisualRules?: (workingDirectory: string, defaultBranch?: string | null) => Promise<boolean>;
   /** Titles of every task in the theme, regardless of status. */
   listExistingTitles: (themeId: number) => Promise<string[]>;
   /** How many filed tasks the theme has that nobody has started. */
@@ -68,6 +73,12 @@ export interface RequirementIntakeDeps {
    * / テーマごとの結果を通知する
    */
   reportOutcome?: (outcome: IntakeOutcome) => Promise<unknown>;
+  /**
+   * Makes the theme's not-yet-started [DOC] task wait for its feature and screen
+   * tasks. Optional so a test fixture without it never reaches the database.
+   * / [DOC] のタスクの依存を同期する
+   */
+  syncDriftDependencies?: (themeId: number) => Promise<unknown>;
   /** Files one task; a falsy result means nothing was created. */
   createTask: (
     payload:

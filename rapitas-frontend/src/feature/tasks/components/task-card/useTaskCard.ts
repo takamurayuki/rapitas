@@ -25,55 +25,9 @@ const logger = createLogger('TaskCard');
  */
 const CARD_SURFACE = 'bg-white dark:bg-indigo-dark-900';
 
-/**
- * CSS class bundle derived from the current agent execution status.
- */
-export interface ExecutionClasses {
-  borderColor: 'blue' | 'amber';
-  badgeClass: string;
-  dotClass: string;
-  label: string;
-}
-
-/**
- * Amber styling config used when a task is waiting for user input.
- */
-export interface WaitingAmberConfig {
-  color: string;
-  bgColor: string;
-  borderColor: string;
-  label: string;
-}
-
-/**
- * All values and handlers returned by useTaskCard.
- */
-export interface TaskCardHook {
-  cardRef: React.RefObject<HTMLDivElement | null>;
-  contextMenuRef: React.RefObject<HTMLDivElement | null>;
-  showContextMenu: boolean;
-  contextMenuPosition: { x: number; y: number };
-  setContextMenuPosition: React.Dispatch<React.SetStateAction<{ x: number; y: number }>>;
-  setShowContextMenu: React.Dispatch<React.SetStateAction<boolean>>;
-  expandedSubtasks: boolean;
-  setExpandedSubtasks: React.Dispatch<React.SetStateAction<boolean>>;
-  localSubtasks: Task[];
-  handleSubtaskStatusChange: (subtaskId: number, newStatus: string) => void;
-  currentStatus: ReturnType<typeof getStatusDisplay>;
-  executionStatus: string | null;
-  /** Live-ticking "M:SS" elapsed time since the agent started, or null when not running. */
-  executionElapsed: string | null;
-  executionClasses: ExecutionClasses | null;
-  isWaitingForInput: boolean;
-  waitingAmberConfig: WaitingAmberConfig;
-  cardBorderColor: string;
-  /** Card surface classes: amber while waiting for the user, else the status colour. */
-  cardBgColor: string;
-  sweepColors: ReturnType<typeof useProgressColors>;
-  handleMouseEnter: () => Promise<void>;
-  duplicateTask: () => Promise<void>;
-  deleteTask: () => Promise<void>;
-}
+// NOTE: ExecutionClasses / WaitingAmberConfig / TaskCardHook moved to useTaskCard.types.ts to keep this file under 300 lines; re-exported so existing imports keep working.
+import type { ExecutionClasses, WaitingAmberConfig, TaskCardHook } from './useTaskCard.types';
+export type { ExecutionClasses, WaitingAmberConfig, TaskCardHook };
 
 /**
  * Encapsulates TaskCard state, event handlers, and derived display values.
@@ -190,12 +144,12 @@ export function useTaskCard(
   };
 
   // A workflow paused on question.md (`awaiting_question`) has NO live
-  // execution row — the agent exited after writing the question — so the
-  // execution-store status alone never turned the card amber for the current
-  // file-based question flow (only the legacy in-CLI AskUserQuestion did).
-  // Treat both as "waiting for the user" so the card reads amber either way.
+  // execution row (the agent exited after writing the question), so the store status
+  // alone never turned the card amber. A cancelled/done task is not waiting.
   const isAwaitingQuestion =
-    task.workflowStatus === 'awaiting_question' && task.status !== 'done' && !executionStatus;
+    task.workflowStatus === 'awaiting_question' &&
+    !['done', 'cancelled'].includes(task.status) &&
+    !executionStatus;
   const executionClasses: ExecutionClasses | null = isAwaitingQuestion
     ? {
         borderColor: 'amber',

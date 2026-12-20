@@ -4,6 +4,7 @@
  */
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { REQUIREMENT_REPLAN_CAUSE } from './requirement-replan-commit';
+import { NO_CHANGE_SHORTCUT_WITHDRAWN_CAUSE } from './no-change-shortcut/state';
 
 /**
  * Transition cause recorded by POST /workflow/tasks/:id/revise-plan
@@ -32,6 +33,8 @@ const SUPERSEDING_CAUSES = [
   PLAN_REVISION_CAUSE,
   PLAN_SPLIT_ROLLBACK_CAUSE,
   PLAN_BREADTH_FAILED_CAUSE,
+  // Task 2023: a withdrawn shortcut discards the verifier run that was in it.
+  NO_CHANGE_SHORTCUT_WITHDRAWN_CAUSE,
 ];
 
 export async function requirementReplannedSince(

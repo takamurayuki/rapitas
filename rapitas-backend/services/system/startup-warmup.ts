@@ -25,6 +25,7 @@ import { startAutoRestartMergedCodeScheduler } from '../scheduling/auto-restart-
 import { startBacklogScheduler } from '../scheduling/backlog-scheduler';
 import { startDecisionTraceConsistencyScheduler } from '../scheduling/decision-trace-consistency-scheduler';
 import { startI18nIntegrityScheduler } from '../scheduling/i18n-integrity-scheduler';
+import { startIssueTaskScheduler } from '../scheduling/issue-task-scheduler';
 import { startWorktreeCleanupScheduler } from '../scheduling/worktree-cleanup-scheduler';
 import { runStartupBackfills } from './startup-backfills';
 import { startBackupScheduler } from './backup-scheduler';
@@ -80,6 +81,12 @@ const runStartupWarmup = async (): Promise<void> => {
       await import('../agents/verification/runtime-smoke/worktree-server-registry');
     await recoverRuntimeServerRegistry();
   };
+  // Rides the reconciler's ticks: files the next tasks of themes whose tasks reached done.
+  const intakeCompletedThemes = async () => {
+    const { runRequirementIntakeCompletionPass } =
+      await import('../scheduling/requirement-intake-completion-watch');
+    await runRequirementIntakeCompletionPass();
+  };
   await runWarmupTasks([
     ['runtime-server-registry-reconcile', recoverRuntimeServerRegistryTask],
     ['behavior-scheduler', () => BehaviorScheduler.start()],
@@ -99,7 +106,7 @@ const runStartupWarmup = async (): Promise<void> => {
     ['auto-restart-merged-code-scheduler', () => startAutoRestartMergedCodeScheduler()],
     ['worker-health-alert-scheduler', () => startWorkerHealthAlertScheduler()],
     ['auto-merge-watcher', () => AutoMergeWatcher.getInstance().start()],
-    ['workflow-reconciler', () => startWorkflowReconciler()],
+    ['workflow-reconciler', () => startWorkflowReconciler(intakeCompletedThemes)],
     // The process-tree snapshot (one CIM call) only runs while the gate could
     // hold at all: at parallelism 1 it never does (task 1553).
     [
@@ -114,6 +121,7 @@ const runStartupWarmup = async (): Promise<void> => {
     ['decision-inbox-scheduler', () => startDecisionInboxScheduler()],
     ['shadow-answer-scheduler', () => startShadowAnswerScheduler()],
     ['i18n-integrity-scheduler', () => startI18nIntegrityScheduler()],
+    ['issue-task-scheduler', () => startIssueTaskScheduler()],
     ['notes-jobs', () => startNotesJobsTask()],
     ['home-state-watcher', () => startHomeStateWatcher()],
     ['preference-candidate-scheduler', () => startPreferenceCandidateScheduler()],

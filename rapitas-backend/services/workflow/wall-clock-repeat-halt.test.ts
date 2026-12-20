@@ -362,10 +362,17 @@ describe('does not halt', () => {
 
   test('a failing record write falls back to the ordinary retry', async () => {
     const { calls, fail } = harness();
-    await db.$executeRawUnsafe('DROP TABLE WorkflowTransition');
+    // NOTE: Only the write fails. A missing table also breaks the no-change shortcut's marker
+    // read, which re-queues without spending a retry (task 2023) and never reaches this path.
+    await db.$executeRawUnsafe(
+      "CREATE TRIGGER deny_record BEFORE INSERT ON WorkflowTransition BEGIN SELECT RAISE(ABORT, 'write failed'); END",
+    );
     await fail('in_progress', TIMEOUT);
     await fail('in_progress', TIMEOUT);
     expect(calls.retry).toBe(2);
+    expect(await causes()).toEqual([]);
+    expect((await haltOf()).haltReason).toBeNull();
+    expect(calls.notices).toHaveLength(0);
   });
 });
 

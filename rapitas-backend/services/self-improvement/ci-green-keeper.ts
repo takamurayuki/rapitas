@@ -15,17 +15,30 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { submitConcern } from '../memory/concern-backlog-service';
+import { OSV_ADVISORY_LOCATION } from '../memory/concern-task-spec-osv';
 import { getDisabledThemeIds } from '../scheduling/theme-backlog-override-service';
 import {
   ADVISORY_JOBS,
   buildJobConcernBody,
   extractFailedTestNames,
-  jobDedupKey,
   pickAdvisoryFailures,
   pickLatestCompletedRuns,
   type CiJob,
 } from './ci-green-keeper-jobs';
+import {
+  buildRedBody,
+  describeJobs,
+  failedStepNames,
+  fileJobConcern,
+  fileWorkflowConcern,
+} from './ci-green-keeper-filing';
+import {
+  buildOsvConcernBody,
+  extractOsvAdvisories,
+  isLatestRunUnfinished,
+  OSV_JOB_NAME,
+  OSV_WORKFLOW,
+} from './ci-green-keeper-osv';
 
 const execAsync = promisify(exec);
 const log = createLogger('self-improvement:ci-green-keeper');
@@ -136,27 +149,6 @@ const REAL_DEPS: CiWatchDeps = {
   logFailed: logFailedViaGh,
 };
 
-const NO_DETAIL = '(失敗ジョブの詳細を取得できませんでした)';
-
-/** Summarize failing jobs+steps (workflow-level concern body). */
-function describeJobs(view: CiRunView | null, jobs: CiJob[] | null): string {
-  if (!view || !jobs) return NO_DETAIL;
-  const lines: string[] = [];
-  for (const job of jobs) {
-    const steps = failedStepNames(job).join(' / ');
-    lines.push(`- ジョブ「${job.name}」${steps ? ` — 失敗ステップ: ${steps}` : ''}`);
-  }
-  if (view.url) lines.push(`\n実行ログ: ${view.url}`);
-  return lines.join('\n') || NO_DETAIL;
-}
-
-function failedStepNames(job: CiJob): string[] {
-  return (job.steps ?? [])
-    .filter((s) => s.conclusion === 'failure' || s.conclusion === 'timed_out')
-    .map((s) => s.name)
-    .filter((n): n is string => !!n);
-}
-
 /**
  * Run one CI watch pass across themes with a working directory.
  *
@@ -212,6 +204,17 @@ export async function runCiWatchWith(deps: CiWatchDeps): Promise<number> {
         : null;
       for (const job of advisoryFailures) {
         red++;
+        if (run.workflowName === OSV_WORKFLOW && job.name === OSV_JOB_NAME) {
+          // A newer run may already have fixed it; judge after it completes.
+          if (isLatestRunUnfinished(runs, run.workflowName)) continue;
+          const advisories = logText ? extractOsvAdvisories(logText, job.name) : [];
+          const detail = advisories.length
+            ? buildOsvConcernBody({ branch, jobName: job.name, url: view?.url, advisories })
+            : buildRedBody(branch, run.workflowName, describeJobs(view, [job]));
+          const location = advisories.length ? OSV_ADVISORY_LOCATION : undefined;
+          if (await fileJobConcern(theme, branch, run.workflowName, job, detail, location)) filed++;
+          continue;
+        }
         const body = buildJobConcernBody({
           branch,
           workflow: run.workflowName,
@@ -236,65 +239,4 @@ export async function runCiWatchWith(deps: CiWatchDeps): Promise<number> {
 /** Scheduler entry point (backlog job kind 'ci_watch'). */
 export async function runCiWatch(): Promise<number> {
   return runCiWatchWith(REAL_DEPS);
-}
-
-type ThemeRef = { id: number; name: string };
-
-async function fileWorkflowConcern(
-  theme: ThemeRef,
-  branch: string,
-  workflow: string,
-  detail: string,
-): Promise<boolean> {
-  try {
-    await submitConcern({
-      title: `[CI赤] ${theme.name}/${branch}: ${workflow} が失敗しています`,
-      detail:
-        `本線ブランチ \`${branch}\` の最新の「${workflow}」実行が失敗しています。` +
-        `CI が赤のままだと全ての品質信号が死ぬため、緑に戻すことを最優先で対応してください。
-
-` +
-        `失敗内容:
-${detail}
-
-` +
-        `対応の型: 失敗ステップをローカルで再現 → 修正 → 同一チェックをローカルで緑化 → push で CI 再実行を確認。`,
-      type: 'bug',
-      severity: 'high',
-      themeId: theme.id,
-      source: 'ci_watch',
-      // Stable per theme+workflow: a red that persists across runs updates
-      // the open concern instead of stacking new ones.
-      dedupKey: `ci-red:${theme.id}:${workflow}`,
-    });
-    return true;
-  } catch (err) {
-    log.warn({ err, themeId: theme.id, workflow }, 'concern filing failed');
-    return false;
-  }
-}
-
-async function fileJobConcern(
-  theme: ThemeRef,
-  branch: string,
-  workflow: string,
-  job: CiJob,
-  body: string,
-): Promise<boolean> {
-  try {
-    await submitConcern({
-      title: `[CI赤] ${theme.name}/${branch}: ${workflow} / ${job.name} (advisory) が失敗しています`,
-      detail: body,
-      type: 'bug',
-      severity: 'high',
-      themeId: theme.id,
-      source: 'ci_watch',
-      // Theme+workflow+job, never the run id: a persisting red stays ONE concern.
-      dedupKey: jobDedupKey(theme.id, workflow, job.name ?? ''),
-    });
-    return true;
-  } catch (err) {
-    log.warn({ err, themeId: theme.id, workflow, job: job.name }, 'job concern filing failed');
-    return false;
-  }
 }

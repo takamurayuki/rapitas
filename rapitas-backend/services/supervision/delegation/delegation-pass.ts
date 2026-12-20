@@ -8,8 +8,10 @@
  * failing task never stops the others. NOT responsible for the drafts.
  */
 import { createLogger } from '../../../config/logger';
+import { isCriteriaRevisionCurrent } from '../../workflow/question-timeout/criteria-revision-check';
 import { isThemeHeldForDelegation } from '../../workflow/delegated-answer-theme-gate';
 import { parseQuestionOptionsBlock } from '../../workflow/question-options-parser';
+import type { CriteriaRevisionDb } from '../../task/task-criteria-revision';
 import type { TransitionRow } from '../answer-records/answer-record-collect';
 import { questionKindOf } from '../answer-records/answer-record-group';
 import { readShadowRows, readTaskTransitions, type StoredShadow } from '../shadow/shadow-records';
@@ -147,6 +149,19 @@ async function themePaused(db: ExtraDb, themeId: number | null): Promise<boolean
   }
 }
 
+/** A read failure answers false: the version could not be confirmed. */
+async function revisionCurrent(db: ShadowDb, taskId: number, pause: TransitionRow) {
+  try {
+    const row = await (db as unknown as CriteriaRevisionDb).task.findUnique({
+      where: { id: taskId },
+      select: { goals: true, constraints: true, acceptanceCriteria: true },
+    });
+    return isCriteriaRevisionCurrent(pause.metadata, row);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * One delegation pass.
  *
@@ -190,7 +205,7 @@ export async function runDelegationPass(
     stored.filter((s) => s.row.state === 'pending').map((s) => [s.row.key, s]),
   );
   const waiting = await extra.task.findMany({
-    where: { workflowStatus: 'awaiting_question' },
+    where: { workflowStatus: 'awaiting_question', status: { notIn: ['done', 'cancelled'] } },
     select: { id: true, themeId: true, updatedAt: true, autoRunExcluded: true },
     orderBy: { id: 'asc' },
   });
@@ -221,6 +236,7 @@ export async function runDelegationPass(
         ),
         content: file.content,
         shadow: shadow?.row ?? null,
+        criteriaRevisionCurrent: await revisionCurrent(db, task.id, pause),
         task: {
           autoRunExcluded: task.autoRunExcluded,
           themePaused: await themePaused(extra, task.themeId),

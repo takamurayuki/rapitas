@@ -3,8 +3,8 @@
  *
  * Proves the wiring of one cleanup cycle: the task-worktree cleanup, the idle
  * worktree sweep and the scratch-file sweep run, THEN the local branch prune
- * runs against the same root (#1403), and a failure in any one does not stop
- * the others or the scheduler.
+ * runs against the same root (#1403), then the remote branch prune, and a failure
+ * in any one does not stop the others or the scheduler.
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
@@ -34,8 +34,12 @@ mock.module('../agents/orchestrator/git-operations/worktree/worktree-ops', () =>
 let pruneDone: () => void = () => {};
 const pruneMergedLocalBranches = mock(async (baseDir: string) => {
   calls.push(`prune:${baseDir}`);
-  pruneDone();
   return { examined: 3, deleted: ['feature/x'], kept: 2 };
+});
+const pruneClosedPrRemoteBranches = mock(async (baseDir: string) => {
+  calls.push(`remote:${baseDir}`);
+  pruneDone();
+  return { examined: 0, deleted: [] };
 });
 let sweepFails = false;
 const sweepIdleWorktrees = mock(async (baseDir: string) => {
@@ -50,6 +54,7 @@ const sweepScratchFiles = mock(async (baseDir: string) => {
 // Mirror every export of the barrel the scheduler imports.
 mock.module('../agents/orchestrator/git-operations/branch-hygiene', () => ({
   pruneMergedLocalBranches,
+  pruneClosedPrRemoteBranches,
   sweepIdleWorktrees,
   sweepScratchFiles,
   isWorkPreserved: mock(),
@@ -65,7 +70,7 @@ beforeEach(() => {
   pruneMergedLocalBranches.mockClear();
 });
 
-/** Start a scheduler and resolve once its immediate first cycle reached the prune. */
+/** Start a scheduler and resolve once its immediate first cycle reached the last step. */
 async function runFirstCycle(baseDir?: string): Promise<void> {
   const reached = new Promise<void>((resolve) => {
     pruneDone = resolve;
@@ -79,7 +84,13 @@ async function runFirstCycle(baseDir?: string): Promise<void> {
 describe('WorktreeCleanupScheduler cycle', () => {
   test('prunes local branches after the worktree sweep, on the same root', async () => {
     await runFirstCycle('/repo');
-    expect(calls).toEqual(['cleanup:/repo', 'sweep:/repo', 'scratch:/repo', 'prune:/repo']);
+    expect(calls).toEqual([
+      'cleanup:/repo',
+      'sweep:/repo',
+      'scratch:/repo',
+      'prune:/repo',
+      'remote:/repo',
+    ]);
   });
 
   test('defaults to the project root', async () => {
@@ -89,13 +100,20 @@ describe('WorktreeCleanupScheduler cycle', () => {
       'sweep:/default-root',
       'scratch:/default-root',
       'prune:/default-root',
+      'remote:/default-root',
     ]);
   });
 
   test('a failed worktree sweep still lets the branch prune run', async () => {
     cleanupFails = true;
     await runFirstCycle('/repo');
-    expect(calls).toEqual(['cleanup:/repo', 'sweep:/repo', 'scratch:/repo', 'prune:/repo']);
+    expect(calls).toEqual([
+      'cleanup:/repo',
+      'sweep:/repo',
+      'scratch:/repo',
+      'prune:/repo',
+      'remote:/repo',
+    ]);
   });
 
   // Idle named worktrees (Codex, sub-agents, people) and scratch files were
@@ -103,6 +121,12 @@ describe('WorktreeCleanupScheduler cycle', () => {
   test('a failed idle-worktree sweep does not stop the rest of the cycle', async () => {
     sweepFails = true;
     await runFirstCycle('/repo');
-    expect(calls).toEqual(['cleanup:/repo', 'sweep:/repo', 'scratch:/repo', 'prune:/repo']);
+    expect(calls).toEqual([
+      'cleanup:/repo',
+      'sweep:/repo',
+      'scratch:/repo',
+      'prune:/repo',
+      'remote:/repo',
+    ]);
   });
 });

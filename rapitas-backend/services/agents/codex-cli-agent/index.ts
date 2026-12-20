@@ -26,6 +26,7 @@ import { buildStructuredPrompt } from './prompt-builder';
 import { parseArtifacts, parseCommits } from './output-parser';
 import { spawnCodexProcess } from './process-runner';
 import { buildSpawnCommand } from './process-runner-args';
+import { notifyToolResult } from '../tool-usage-log';
 import { killChildTreeVerified } from '../process-kill/verified-kill';
 import type { ProcessRunnerState } from './process-runner';
 
@@ -177,13 +178,8 @@ export class CodexCliAgent extends BaseAgent {
       runnerState,
       {
         emitOutput: (text, isError) => this.emitOutput(text, isError),
-        emitQuestionDetected: (payload) =>
-          this.emitQuestionDetected({
-            question: payload.question,
-            questionType: payload.questionType,
-            questionDetails: payload.questionDetails,
-            questionKey: payload.questionKey,
-          }),
+        emitQuestionDetected: (payload) => this.emitQuestionDetected(payload),
+        onToolResult: (name, chars) => notifyToolResult(this, name, chars),
         onSessionId: (id) => {
           this.codexSessionId = id;
         },

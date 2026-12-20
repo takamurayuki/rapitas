@@ -15,6 +15,7 @@ import { existsSync } from 'fs';
 import { resolve } from 'path';
 import { promisify } from 'util';
 import { createLogger } from '../../../../../config/logger';
+import { gitCommonDir } from '../core/git-common-dir';
 import { clearGitCache, execGitReadonly } from '../core/git-exec';
 
 const execAsync = promisify(exec);
@@ -32,6 +33,12 @@ type WorktreeDetection =
   | { kind: 'primary' }
   | { kind: 'worktree' }
   | { kind: 'undetermined'; reason: unknown; pathMissing: boolean };
+
+/** Compare two normalized git paths; Windows paths are case-insensitive. */
+function isSameGitDir(a: string, b: string): boolean {
+  // NOTE: win32 only — on POSIX, paths differing in case are different directories.
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
 
 /**
  * Classify a directory as primary checkout / linked worktree / undetermined.
@@ -63,7 +70,7 @@ async function detectWorktreeKind(workingDirectory: string): Promise<WorktreeDet
     if (!/^([a-zA-Z]:)?\//.test(common)) {
       common = normalize(resolve(workingDirectory, common));
     }
-    return normalize(gitDir.stdout) === common ? { kind: 'primary' } : { kind: 'worktree' };
+    return { kind: isSameGitDir(normalize(gitDir.stdout), common) ? 'primary' : 'worktree' };
   } catch (error) {
     logger.warn(
       { err: error, workingDirectory },
@@ -138,35 +145,6 @@ export async function ensureNotPrimaryWorkTree(
 }
 
 /**
- * Resolve the absolute, normalized git-common-dir for a directory (the shared
- * `.git` of a repo and all its linked worktrees). Returns null on failure.
- *
- * @param workingDirectory - Directory inside a git repo. / git リポジトリ内のディレクトリ
- * @returns Normalized common dir, or null. / 正規化済み common dir、失敗時 null
- */
-async function gitCommonDir(workingDirectory: string): Promise<string | null> {
-  try {
-    const normalize = (p: string) => p.trim().replace(/\\/g, '/').replace(/\/+$/, '');
-    const commonDir = await execGitReadonly('git rev-parse --git-common-dir', {
-      cwd: workingDirectory,
-    });
-    let common = normalize(commonDir.stdout);
-    if (!/^([a-zA-Z]:)?\//.test(common)) {
-      // A relative answer is relative to the CWD git ran in, not the toplevel:
-      // from a subdirectory of the primary checkout git says `../.git`, and
-      // gluing that onto the toplevel produced `<root>/../.git`, which never
-      // equalled the primary's `<root>/.git` (isBackendPrimaryCheckout was
-      // false for the backend's own checkout, 2026-09-07). path.resolve
-      // collapses the `..` and yields the same absolute path from either side.
-      common = normalize(resolve(workingDirectory, common));
-    }
-    return common;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Whether `workingDirectory` is the PRIMARY working tree of the SAME repository
  * the backend itself runs from (process.cwd()). True only for the rapitas
  * self-development checkout — NOT for other themes' repos and NOT for linked
@@ -183,7 +161,7 @@ export async function isBackendPrimaryCheckout(workingDirectory: string): Promis
     gitCommonDir(workingDirectory),
     gitCommonDir(process.cwd()),
   ]);
-  return dirCommon != null && backendCommon != null && dirCommon === backendCommon;
+  return dirCommon != null && backendCommon != null && isSameGitDir(dirCommon, backendCommon);
 }
 
 /**

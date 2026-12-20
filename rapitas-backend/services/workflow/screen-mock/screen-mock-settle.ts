@@ -7,8 +7,6 @@
  * person to regenerate. Not responsible for applying the answer (see
  * screen-mock-answer.ts) or for checking the mock html (screen-mock-validate.ts).
  */
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import { writeWorkflowFile } from '../workflow-file-utils';
@@ -26,7 +24,10 @@ import {
   type ScreenMock,
   type ScreenMockMeta,
 } from './screen-mock-question';
-import { parseGeneratedMock } from './screen-mock-validate';
+import { readMockOrAskAgain } from './screen-mock-reread';
+import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
+import { readMockDesignRules } from './screen-mock-design-rules';
+import { keptPartHasScreen } from './screen-mock-split-scope';
 import {
   alreadyChosen,
   isCurrentRound,
@@ -37,8 +38,6 @@ import {
 
 const log = createLogger('screen-mock-settle');
 
-const DESIGN_DOC = path.join(import.meta.dir, '../../../../docs/design/ui-design-language.md');
-const DESIGN_DOC_CHARS = 12_000;
 const RESEARCH_CHARS = 6_000;
 
 /** The task fields the mock flow reads. */
@@ -47,6 +46,7 @@ export interface MockTask {
   title: string;
   description?: string | null;
   acceptanceCriteria?: unknown;
+  constraints?: unknown;
   workflowStatus?: string | null;
 }
 
@@ -62,7 +62,7 @@ export interface AskScreenMockInput {
   researchMd?: string;
 }
 
-class MockTimeoutError extends Error {}
+export class MockTimeoutError extends Error {}
 
 // NOTE: Imported on use — many tests mock workflow-file-utils with only the
 // writer, and a static import of the reader would stop all of them.
@@ -71,7 +71,7 @@ async function readResearch(taskId: number): Promise<string | null> {
   return readWorkflowFile(taskId, 'research');
 }
 
-async function generateOne(prompt: string): Promise<ScreenMock['html'] | null> {
+export async function generateOne(prompt: string): Promise<ScreenMock['html'] | null> {
   const { sendAIMessage } = await import('../../../utils/ai-client');
   const { DEFAULT_MODELS } = await import('../../../utils/ai-client/types');
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -99,28 +99,26 @@ async function generate(
   input: AskScreenMockInput,
   researchMd: string,
 ): Promise<{ mocks: ScreenMock[] } | { failure: string }> {
-  let designDoc: string;
-  try {
-    designDoc = (await readFile(DESIGN_DOC, 'utf-8')).slice(0, DESIGN_DOC_CHARS);
-  } catch {
-    return { failure: 'design_doc_unreadable' };
-  }
-  const outputs = await Promise.allSettled(
-    ([1, 2, 3] as const).map((variant) =>
-      generateOne(
-        buildMockPrompt({
-          title: task.title,
-          description: task.description ?? '',
-          criteria: parseSpecArray(task.acceptanceCriteria),
-          researchExcerpt: researchMd.slice(0, RESEARCH_CHARS),
-          designDoc,
-          variant,
-          previous: input.previous,
-          rejections: input.rejections,
-        }),
-      ),
-    ),
+  const rules = await readMockDesignRules(task.id);
+  if (!rules.ok) return { failure: 'design_doc_unreadable' };
+  // NOTE: The model has no tools; without the source it draws the screen from the feature name.
+  const planned = extractTaskFit(researchMd)?.plannedFiles ?? [];
+  const currentScreenSection = formatCurrentScreenSection(await readCurrentScreen(planned));
+  const prompts = ([1, 2, 3] as const).map((variant) =>
+    buildMockPrompt({
+      title: task.title,
+      description: task.description ?? '',
+      criteria: parseSpecArray(task.acceptanceCriteria),
+      constraints: parseSpecArray(task.constraints),
+      currentScreenSection,
+      researchExcerpt: researchMd.slice(0, RESEARCH_CHARS),
+      designDoc: rules.designDoc,
+      variant,
+      previous: input.previous,
+      rejections: input.rejections,
+    }),
   );
+  const outputs = await Promise.allSettled(prompts.map((prompt) => generateOne(prompt)));
   const rejected = outputs.find((o) => o.status === 'rejected');
   if (rejected && rejected.status === 'rejected') {
     log.warn({ err: rejected.reason, taskId: task.id }, '[screen-mock] generation failed');
@@ -128,10 +126,19 @@ async function generate(
       failure: rejected.reason instanceof MockTimeoutError ? 'timeout' : 'generation_failed',
     };
   }
-  const parsed = outputs.map((o) =>
-    o.status === 'fulfilled' ? parseGeneratedMock(o.value ?? '') : null,
+  const reads = await Promise.all(
+    outputs.map((o, i) =>
+      readMockOrAskAgain(prompts[i], o.status === 'fulfilled' ? (o.value ?? '') : '', generateOne),
+    ),
   );
+  const parsed = reads.map((r) => (r.ok ? r.mock : null));
   if (parsed.length !== MOCK_COUNT || parsed.some((p) => p === null)) {
+    // NOTE: Without the reason a refused mock could not be told from a broken model answer:
+    // every real generation failed on `<html lang>` and nothing recorded why (task 1938).
+    log.warn(
+      { taskId: task.id, reasons: reads.map((r) => (r.ok ? 'ok' : r.reason)) },
+      '[screen-mock] generated mock refused',
+    );
     return { failure: 'invalid_mock' };
   }
   return {
@@ -230,11 +237,12 @@ export async function settleScreenMockFromResearch(
         title: true,
         description: true,
         acceptanceCriteria: true,
+        constraints: true,
         workflowStatus: true,
       },
     })) as MockTask | null;
     if (!task || task.workflowStatus !== 'research_done') return false;
-    if (await alreadyChosen(taskId)) return false;
+    if ((await alreadyChosen(taskId)) || !(await keptPartHasScreen(taskId))) return false;
     return await askScreenMock(task, {
       round: 1,
       fromStatus: 'research_done',
@@ -261,7 +269,7 @@ export async function settleScreenMockFromResearch(
 export async function raiseScreenMockAfterAnswer(taskId: number): Promise<boolean> {
   const researchMd = await readResearch(taskId);
   if (!researchMd || extractTaskFit(researchMd)?.changesScreen !== true) return false;
-  if (await alreadyChosen(taskId)) return false;
+  if ((await alreadyChosen(taskId)) || !(await keptPartHasScreen(taskId))) return false;
   const task = (await prisma.task.findUnique({
     where: { id: taskId },
     select: {
@@ -269,6 +277,7 @@ export async function raiseScreenMockAfterAnswer(taskId: number): Promise<boolea
       title: true,
       description: true,
       acceptanceCriteria: true,
+      constraints: true,
       workflowStatus: true,
     },
   })) as MockTask | null;

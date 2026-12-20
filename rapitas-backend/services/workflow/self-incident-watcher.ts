@@ -76,7 +76,11 @@ export function shouldRunIncidentWatch(
 async function inspectAwaitingQuestionTasks(nowMs: number): Promise<number> {
   const candidates = await prisma.task
     .findMany({
-      where: { parentId: null, workflowStatus: 'awaiting_question' },
+      where: {
+        parentId: null,
+        workflowStatus: 'awaiting_question',
+        status: { notIn: ['done', 'cancelled'] },
+      },
       select: {
         id: true,
         title: true,

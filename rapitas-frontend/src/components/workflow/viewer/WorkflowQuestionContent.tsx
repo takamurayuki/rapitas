@@ -10,6 +10,9 @@ import { WorkflowQuestionPanel } from '../WorkflowQuestionPanel';
 import { IntakeQuestionFlow } from '../IntakeQuestionFlow';
 import { StructuredQuestionFlow } from '../StructuredQuestionFlow';
 import { ScreenMockChooser } from '../ScreenMockChooser';
+import { ScreenMockResultCheck } from '../ScreenMockResultCheck';
+import { parseScreenResult } from '../screen-mock-result-payload';
+import type { MockComment } from '../screen-mock-frame-answer';
 import { MarkdownView } from '../../markdown/MarkdownView';
 import {
   hasScreenMocksBlock,
@@ -56,6 +59,8 @@ export function WorkflowQuestionContent({
   const tWorkflow = useTranslations('workflow');
   const markQuestionAnswered = useExecutionStateStore((s) => s.markQuestionAnswered);
   const [submittingAnswer, setSubmittingAnswer] = useState(false);
+  // Why the last result-check send failed; the check shows it beside the kept text (B6).
+  const [resultError, setResultError] = useState<string | null>(null);
 
   /** POST the answer to the agent, then optimistically clear the live question. */
   const handleAnswerQuestion = async (answer: string) => {
@@ -87,8 +92,13 @@ export function WorkflowQuestionContent({
    * disappears. `selections` is the optional audit payload from a structured
    * `json:options` question (see StructuredQuestionFlow) — omitted for legacy
    * intake/free-text answers, which existing callers pass as a single string.
+   * Resolves to null on success, or the message shown when the send failed.
    */
-  const handleAnswerIntakeQuestion = async (answer: string, selections?: StructuredSelection[]) => {
+  const handleAnswerIntakeQuestion = async (
+    answer: string,
+    selections?: StructuredSelection[],
+    comments?: MockComment[],
+  ): Promise<string | null> => {
     setSubmittingAnswer(true);
     try {
       const res = await fetch(`${API_BASE_URL}/workflow/tasks/${taskId}/answer-question`, {
@@ -97,7 +107,13 @@ export function WorkflowQuestionContent({
         // rejects this call without the source header so an agent cannot answer
         // its own question through a shell curl (task 662).
         headers: { 'Content-Type': 'application/json', 'X-Rapitas-Source': 'ui' },
-        body: JSON.stringify(selections ? { answer, selections } : { answer }),
+        // NOTE: `comments` is its own item, sent only when there are some, so an answer
+        // without comments is byte-for-byte what it was before (#1965).
+        body: JSON.stringify({
+          answer,
+          ...(selections ? { selections } : {}),
+          ...(comments && comments.length > 0 ? { comments } : {}),
+        }),
       });
       const data = (await res.json().catch(() => null)) as {
         toStatus?: WorkflowStatus;
@@ -107,17 +123,21 @@ export function WorkflowQuestionContent({
       // thrown error: without this branch the call failed in total silence —
       // no message, no status change — and the question just sat there (#944).
       if (!res.ok) {
-        setAdvanceError(data?.error || tWorkflow('viewer.advanceFailed'));
-        return;
+        const message = data?.error || tWorkflow('viewer.advanceFailed');
+        setAdvanceError(message);
+        return message;
       }
       if (data?.toStatus) {
         applyResolvedQuestionStatus(data.toStatus);
         onStatusChange?.(data.toStatus);
       }
       refetch();
+      return null;
     } catch {
       // Leave the question visible so the user can retry — but say so.
-      setAdvanceError(tWorkflow('viewer.advanceFailed'));
+      const message = tWorkflow('viewer.advanceFailed');
+      setAdvanceError(message);
+      return message;
     } finally {
       setSubmittingAnswer(false);
     }
@@ -143,6 +163,32 @@ export function WorkflowQuestionContent({
             blockedReason={parsed.ok ? undefined : parsed.reason}
             submitting={submittingAnswer}
             onSubmit={handleAnswerIntakeQuestion}
+            single={parsed.ok ? parsed.payload.single : false}
+            priorComments={parsed.ok ? parsed.payload.priorComments : []}
+          />
+        </div>
+      );
+    }
+    // The result check (#1978) carries `json:options` too, so it is told apart BEFORE the generic
+    // flow below (which would hide the reason field). An unreadable block stops here as well.
+    const result = parseScreenResult(content);
+    if (result) {
+      return (
+        <div className="mb-4 flex flex-col gap-3">
+          {result.rest && (
+            <div data-testid="screen-result-body">
+              <MarkdownView content={result.rest} />
+            </div>
+          )}
+          <ScreenMockResultCheck
+            view={result.ok ? result.view : null}
+            blockedReason={result.ok ? undefined : result.reason}
+            submitting={submittingAnswer}
+            error={resultError}
+            onSubmit={async (answer, selections) => {
+              setResultError(null);
+              setResultError(await handleAnswerIntakeQuestion(answer, selections));
+            }}
           />
         </div>
       );

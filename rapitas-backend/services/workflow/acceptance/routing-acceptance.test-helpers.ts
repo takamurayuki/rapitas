@@ -17,7 +17,7 @@
  * NOTE: Call `installAcceptanceHarness()` before importing anything from the
  * pipeline: bun's mock.module only affects modules loaded after it.
  */
-import { mock } from 'bun:test';
+import { afterEach, mock } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -47,6 +47,8 @@ export interface CliCall {
  * @returns The seat kind / 席の種類
  */
 export function seatOfPrompt(prompt: string): CallSeat {
+  // NOTE: Checked first — a viewpoint-shadow prompt contains the whole reviewer prompt.
+  if (prompt.includes('## この審査での観点（席:')) return 'other';
   if (prompt.includes('あなたはシニアコードレビュアーです')) return 'reviewer';
   if (prompt.includes('あなたは検証担当です')) return 'verifier';
   return 'other';
@@ -228,6 +230,10 @@ export function installAcceptanceHarness(state: AcceptanceState): {
     ],
     resolveBaseRef: async () => 'origin/develop',
   }));
+  // NOTE: The seeded worktree does not exist, so the real read is 'unreadable' and holds the PR (#2056).
+  mock.module('../screen-mock/screen-diff-check', () => ({
+    checkScreenDiff: async () => ({ kind: 'none' }),
+  }));
   mock.module('../worktree-rebuild-recovery', () => ({
     WORKTREE_REBUILD_CAUSE: 'worktree_rebuilt',
     attemptWorktreeRebuildRecovery: async () => ({ recovered: false, reason: 'not_applicable' }),
@@ -237,6 +243,12 @@ export function installAcceptanceHarness(state: AcceptanceState): {
     }),
     notifyRecoveryFallbackBlocked: async () => {},
   }));
+
+  // NOTE: The shadow outlives its review; wait so it cannot consume the next test's answers.
+  afterEach(async () => {
+    const shadow = await import('../../agents/verification/viewpoint-shadow/viewpoint-shadow-run');
+    await shadow.flushViewpointShadows();
+  });
 
   return {
     db,

@@ -14,16 +14,13 @@ import { getTaskWorkflowDir } from './workflow-paths';
 import { parseJsonArray } from '../../utils/common/json-extractor';
 import { resolveTaskWithThemeAndCategory } from '../task/task-resolver';
 import { inheritWorkspace } from '../tenancy/parent-workspace';
+import { boundaryCriteriaField, inheritBoundaryTable } from './task-fit/auto-split/inherit';
 
 const log = createLogger('subtask-splitter');
 
-// Hard cap on the (optional) AI subtask-generation call. This runs INLINE in the
-// plan.md save request, so an unbounded LLM call would block the whole HTTP
-// response (a real run blocked ~54s). On timeout we fall back to the
-// deterministic split, which produces valid subtasks without the LLM.
-// NOTE: Raised from 10_000 to 15_000 to give the increased maxTokens (8000) enough
-// runway — truncated responses come back fast, so the added buffer only affects
-// slow providers that would already fall back via the deterministic path.
+// Hard cap on the optional AI subtask-generation call: it runs INLINE in the plan.md
+// save request (an unbounded call once blocked the response ~54s). On timeout we
+// fall back to the deterministic split.
 const AI_SUBTASK_GEN_TIMEOUT_MS = 15_000;
 
 /** Thresholds for when to split a task into subtasks. */
@@ -348,25 +345,27 @@ export async function createSubtasksFromPlan(
         );
       }
 
+      // NOTE: Every row — no plan names rows per subtask here (#1936).
+      const b = inheritBoundaryTable(parentTaskId, parentTask.description);
+      if (b) descParts.push(`\n${b.section}`);
       const subtask = await prisma.task.create({
         data: {
           title: planned.title,
           description: descParts.join('\n') || instructionContent.slice(0, 1000),
           parentId: parentTaskId,
-          // NOTE: The splitter runs with no workspace in context, so the
-          // extension would leave the subtask NULL; take the parent's instead.
+          // NOTE: No workspace in context here, so take the parent's (else NULL).
           ...inheritWorkspace(parentTask),
           themeId: parentTask.themeId,
           priority: parentTask.priority,
           status: 'todo',
-          // Always seed a workflowStatus so the task never sits with a null
-          // workflow state (the runner treats null as draft, but an explicit
-          // value keeps status displays and queries consistent).
+          // Seeded explicitly so status displays and queries never see a null workflow state.
           workflowStatus: 'draft',
           isDeveloperMode: true,
           workflowMode: 'lightweight',
           autoApprovePlan: true,
           estimatedHours: planned.estimatedFiles * 0.5,
+          // The pinned criterion must be a real criterion, not only text in the description.
+          ...boundaryCriteriaField(planned.acceptanceCriteria, parentTask.description),
         },
       });
 

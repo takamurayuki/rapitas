@@ -9,6 +9,7 @@
  */
 import { createHash } from 'node:crypto';
 import { parseQuestionOptionsBlock } from '../../workflow/question-options-parser';
+import { hasCriteriaChanges } from '../../workflow/question-criteria-changes';
 import { categorizeQuestion, categorizeRecord } from '../answer-records/question-category';
 import type { RecordCategory } from '../answer-records/answer-record-types';
 import { questionNeedsHuman } from '../decision-inbox-question';
@@ -34,6 +35,7 @@ export type ExclusionReason =
   | 'theme_paused'
   | 'stopping'
   | 'revision_route'
+  | 'criteria_changed'
   | TermGroup;
 
 /** What one question is judged from. */
@@ -49,6 +51,8 @@ export interface EligibilityInput {
   /** The pause's shadow row; null when it has none. */
   shadow: Pick<ShadowRow, 'state' | 'questionSha256' | 'bodyTruncated' | 'variants'> | null;
   task: { autoRunExcluded: boolean; stopping: boolean; themePaused: boolean };
+  /** The criteria are still the version the criteria question was asked about. */
+  criteriaRevisionCurrent: boolean;
 }
 
 /** One applied choice. */
@@ -129,10 +133,19 @@ export function judgeDelegationEligibility(input: EligibilityInput): Eligibility
   // Any option that would send an answer to the planner: the planner is not ラピ's to steer.
   if (
     options.some(
-      (o) => o.planRevision === true || o.planImpact === 'criteria' || o.planImpact === 'approach',
+      (o) =>
+        o.planRevision === true ||
+        o.planImpact === 'criteria' ||
+        o.planImpact === 'approach' ||
+        hasCriteriaChanges(o),
     )
   ) {
     return no('revision_route');
+  }
+  // Task 2058: adopting a rewrite made from older criteria would overwrite what changed since.
+  const adopts = selections.some((s) => s.questionId === 'criteria' && s.selectedKey === 'adopt');
+  if (input.pauseCause === 'criteria_review_question' && adopts && !input.criteriaRevisionCurrent) {
+    return no('criteria_changed');
   }
   const words = [content, ...options.flatMap((o) => [o.label, o.consequence ?? ''])].join('\n');
   const term = findExcludedTerm(words);

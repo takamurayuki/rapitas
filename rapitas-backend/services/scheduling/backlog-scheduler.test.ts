@@ -266,3 +266,27 @@ describe('bounce_weekly registration', () => {
     );
   });
 });
+
+describe('security_alert_tasks registration', () => {
+  it('BACKLOG_JOB_KINDS includes security_alert_tasks', () => {
+    expect(BACKLOG_JOB_KINDS).toContain('security_alert_tasks');
+    expect(normalizeJobKind('security_alert_tasks')).toBe('security_alert_tasks');
+  });
+
+  it('is a daily job at 9:00, on by default, with a label', () => {
+    expect(DEFAULTS.security_alert_tasks).toEqual({
+      enabled: true,
+      frequency: 'daily',
+      hour: 9,
+      weekday: 1,
+    });
+  });
+
+  it('labels cover every job kind', () => {
+    for (const kind of BACKLOG_JOB_KINDS) {
+      expect(typeof BACKLOG_JOB_LABELS[kind]).toBe('string');
+      expect(BACKLOG_JOB_LABELS[kind].length).toBeGreaterThan(0);
+    }
+    expect(BACKLOG_JOB_LABELS.security_alert_tasks).toBe('セキュリティ警告からのタスク起票');
+  });
+});

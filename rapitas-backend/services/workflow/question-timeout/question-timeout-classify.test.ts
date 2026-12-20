@@ -263,3 +263,72 @@ describe('classifyStaleQuestion — protected paths anywhere in the question (F1
     expect(classify(md([OK_Q], prose)).action).toBe('adopt');
   });
 });
+
+describe('classifyStaleQuestion — Markdown bold is not a glob (task 2057)', () => {
+  test('太字の見出しだけの質問は protected_path にならず採用する', () => {
+    const prose = '# 質問\n\n- **plan.md の該当箇所**: 既存機能チェック\n\n';
+    expect(classify(md([OK_Q], prose)).action).toBe('adopt');
+  });
+
+  test('選択肢の consequence の保護パスは通知する', () => {
+    const q = {
+      ...OK_Q,
+      options: [{ key: 'A', label: '直す', consequence: 'services/agents/verification/x.ts' }],
+    };
+    expect(classify(md([q]))).toMatchObject({ action: 'notify', reason: 'protected_path' });
+  });
+});
+
+// Task 2065: a recommendation that rewrites the completion criteria waits for a person.
+describe('criteriaChanges の時間切れ分類', () => {
+  const changes = [{ from: '旧条件', to: '新条件' }];
+  const rec = (option: Q) =>
+    md([
+      {
+        ...OK_Q,
+        options: [
+          { key: 'A', label: '直す', ...option },
+          { key: 'B', label: 'x' },
+        ],
+      },
+    ]);
+  const rewriting = rec({ planImpact: 'criteria', planRevision: true, criteriaChanges: changes });
+  const current = { acceptanceCriteria: ['旧条件'] };
+  const marked = { action: 'notify', reason: 'marked' } as const;
+
+  test('planImpact が none でも criteriaChanges の推奨は通知する', () => {
+    const content = rec({ planImpact: 'none', criteriaChanges: changes });
+    expect(classify(content, current)).toEqual(marked);
+  });
+
+  test('criteria と planRevision を持つ criteriaChanges の推奨は通知する', () => {
+    expect(classify(rewriting, current)).toEqual(marked);
+    expect(classify(rewriting)).toEqual(marked);
+  });
+
+  test('criteria で criteriaChanges が無ければ通知する', () => {
+    expect(classify(rec({ planImpact: 'criteria' }), current)).toEqual(marked);
+  });
+
+  test('planRevision のみの推奨は通知する', () => {
+    expect(classify(rec({ planRevision: true }), current)).toEqual(marked);
+  });
+
+  test('印も criteriaChanges も無い推奨は採用する', () => {
+    expect(classify(rec({}), current).action).toBe('adopt');
+  });
+
+  test.each(['mutatesGate', 'requiresOperatorAction'])(
+    '%s は criteriaChanges があっても通知する',
+    (flag) => {
+      const content = rec({ criteriaChanges: changes, [flag]: true });
+      expect(classify(content, current)).toEqual(marked);
+    },
+  );
+
+  test('上限に達していても criteriaChanges は通知する', () => {
+    expect(classify(rewriting, { ...current, adoptedCount: MAX_AUTO_ADOPTIONS_PER_TASK })).toEqual(
+      marked,
+    );
+  });
+});

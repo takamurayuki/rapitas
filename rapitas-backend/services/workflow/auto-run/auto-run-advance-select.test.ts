@@ -33,6 +33,8 @@ mock.module('./dev-restart-on-dry', () => ({
 // selection before any task is picked or enqueued.
 const calendarGateMock = mock(async () => false);
 mock.module('./auto-run-advance-gates', () => ({
+  peekCalendarHold: async () => false,
+  peekMergeBarrierHold: () => false,
   checkResourceContentionGate: mock(async () => false),
   checkCalendarSlotGate: calendarGateMock,
   checkMergeBarrierGate: mock(() => false),

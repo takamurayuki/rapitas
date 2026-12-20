@@ -21,6 +21,8 @@ init.close();
 const db = new PrismaClient({ datasources: { db: { url: `file:${dbPath}` } } });
 
 const logger = { info() {}, debug() {}, warn() {}, error() {} };
+// The completion's outcome evaluation is out of scope here; keep the real one off.
+mock.module('./completion-outcome', () => ({ recordCompletionOutcome: async () => {} }));
 mock.module('../../config/database', () => ({ prisma: db }));
 mock.module('../../config/logger', () => ({
   getBackendLogFilePath: () => '/tmp/backend.log',

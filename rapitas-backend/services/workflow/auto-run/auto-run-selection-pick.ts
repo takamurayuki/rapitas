@@ -51,6 +51,8 @@ export interface PickOptions {
   agedIds?: number[];
   /** Clock of the solo wait (task 1777); tests only. / テスト用の時計 */
   now?: () => Date;
+  /** Task 2098: judge only — claim no parked mark and record nothing. / 読み取り専用 */
+  readOnly?: boolean;
 }
 
 /**
@@ -142,7 +144,9 @@ export async function pickSelectableCandidate(
           },
     );
   }
-  recordAnsweredOutcome(themeId, answered, result, new Set(solo.pool.map((c) => c.id)));
+  if (!options.readOnly) {
+    recordAnsweredOutcome(themeId, answered, result, new Set(solo.pool.map((c) => c.id)));
+  }
   return result;
 }
 
@@ -193,7 +197,7 @@ async function walkCandidates(
       : await pickWithScopeOverlap(remaining, options.scopeOverlap);
     if (!result.found) return withRejections(result, own);
     const parked = gate.released.get(result.taskId);
-    if (!parked) return withRejections(result, own);
+    if (!parked || options.readOnly) return withRejections(result, own);
     const chosen = remaining.find((c) => c.id === result.taskId);
     if (await claimReleasedParked(prisma, parked, chosen?.workflowStatus ?? null, options.parked)) {
       return withRejections(result, own);

@@ -11,6 +11,7 @@ import type {
   AnswerRecord,
   RecordCategory,
 } from '../answer-records/answer-record-types';
+import { deviationsOf } from './shadow-deviation';
 import type { ShadowRow, ShadowVariant, ShadowVariantName, ShadowVerdict } from './shadow-types';
 
 /** Judged pauses a kind is rated on. */
@@ -72,14 +73,22 @@ export function judgedRow(
   record: Pick<AnswerRecord, 'questions' | 'answeredAt'>,
   now: Date,
 ): ShadowRow {
+  const verdicts = {
+    withKnowledge: judgeVariant(row, variants.withKnowledge, record),
+    withoutKnowledge: judgeVariant(row, variants.withoutKnowledge, record),
+  };
+  const withK = deviationsOf(variants.withKnowledge, verdicts.withKnowledge, record);
+  const without = deviationsOf(variants.withoutKnowledge, verdicts.withoutKnowledge, record);
   return {
     ...row,
     state: 'judged',
     variants,
-    verdicts: {
-      withKnowledge: judgeVariant(row, variants.withKnowledge, record),
-      withoutKnowledge: judgeVariant(row, variants.withoutKnowledge, record),
-    },
+    verdicts,
+    // An indeterminate draft is stored as [] so the other one keeps its kinds;
+    // the count skips a variant whose verdict is indeterminate anyway.
+    ...(withK || without
+      ? { deviations: { withKnowledge: withK ?? [], withoutKnowledge: without ?? [] } }
+      : {}),
     answeredAt: record.answeredAt,
     judgedAt: now.toISOString(),
   };

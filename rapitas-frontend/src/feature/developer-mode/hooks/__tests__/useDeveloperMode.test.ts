@@ -190,6 +190,33 @@ describe('useDeveloperMode - restoreExecutionState executionResult.success', () 
     expect(useExecutionStateStore.getState().getExecutingTaskStatus(203)).toBeNull();
   });
 
+  // Regression (2026-12-20): while the checks after a verifier run are going, the
+  // server reports its finished row as 'running'. The list does not count that as
+  // an executing agent, so opening the detail turned the card to 実行中.
+  it('does NOT write a finished verifier row reported as running into the shared store', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        mockStatusResponse({
+          executionStatus: 'running',
+          completedAt: '2026-07-17T00:10:00.000Z',
+          sessionMode: 'workflow-verifier',
+          taskStatus: 'in-progress',
+          workflowStatus: 'in_progress',
+        }),
+      ),
+    );
+
+    const { result } = renderHook(() => useDeveloperMode(204));
+
+    await waitFor(() => {
+      expect(result.current.isRestoringState).toBe(false);
+    });
+
+    expect(result.current.isExecuting).toBe(true);
+    expect(useExecutionStateStore.getState().getExecutingTaskStatus(204)).toBeNull();
+  });
+
   it('does NOT treat a "completed" verify row as terminal while the task is still actively self-repairing', async () => {
     vi.stubGlobal(
       'fetch',

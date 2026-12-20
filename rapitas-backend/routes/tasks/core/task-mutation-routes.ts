@@ -15,9 +15,12 @@ import { AppError, ValidationError } from '../../../middleware/error-handler';
 // returned it as id 1474, so anything holding the old id
 // (KnowledgeEntry.taskId is not a foreign key) was left dangling.
 import { isValidEntityId } from '../../../utils/common/id-validation';
+import { humanSourceLabel } from '../../../utils/common/human-source';
 import { createLogger } from '../../../config/logger';
 import { deleteTaskWithTrash } from '../../../services/task/task-deletion';
 import { createTask, updateTask } from '../../../services/task/task-service';
+import { buildFilingReport } from '../../../services/task/task-filing-gaps';
+import { recordTaskFiling } from '../../../services/task/task-filing-origin';
 import { warnIfSubtaskCreatedDuringDisabledSplit } from '../../../services/workflow/subtask-split-guard';
 import { TASK_NOT_FOUND, INVALID_ID } from '../../../utils/common/error-messages';
 import { retryTask } from '../task-retry-handler';
@@ -25,21 +28,36 @@ import { CREATE_SPEC_FIELDS, UPDATE_SPEC_FIELDS } from '../task-spec-body';
 
 const logger = createLogger('tasks');
 
+/** Human sources of the task writes and the label PATCH /tasks/:id records for each. */
+// NOTE: Renamed from PATCH_HUMAN_SOURCES; POST reads it too, to leave a
+// person's response unchanged.
+const HUMAN_SOURCES: Record<string, string> = {
+  ui: 'ユーザー操作',
+  operator: 'オペレーター代理',
+};
+
 /** Task create, update, retry and delete routes. */
 export const taskMutationRoutes = new Elysia()
   // Create task
   .post(
     '/',
     async (context) => {
-      const { body } = context;
+      const { body, headers } = context;
       try {
-        const created = await createTask(prisma, body as Parameters<typeof createTask>[1]);
+        // NOTE: originTaskId is not a task column; it is recorded separately (task 2120).
+        const { originTaskId, ...input } = body;
+        const created = await createTask(prisma, input as Parameters<typeof createTask>[1]);
+        if (created) await recordTaskFiling(originTaskId, created.id);
         // Detection net for the disabled subtask-split chain (task 545) —
         // fire-and-forget so the guard can never delay or fail the creation.
         if (created?.parentId) {
           void warnIfSubtaskCreatedDuringDisabledSplit(created).catch(() => {});
         }
-        return created;
+        // NOTE: Only an agent's own top-level filing is told what is missing
+        // (task 2119): every source but ui/operator counts as an agent.
+        const human = humanSourceLabel(headers?.['x-rapitas-source'], HUMAN_SOURCES);
+        if (!created || created.parentId || human) return created;
+        return { ...created, ...buildFilingReport(created) };
       } catch (error) {
         if (error instanceof AppError) throw error;
         if (error instanceof Error && error.message.includes('見つかりません')) {
@@ -68,6 +86,7 @@ export const taskMutationRoutes = new Elysia()
         isAiTaskAnalysis: t.Optional(t.Boolean()),
         ...CREATE_SPEC_FIELDS,
         searchMissId: t.Optional(t.Number()),
+        originTaskId: t.Optional(t.Number()),
       }),
     },
   )
@@ -76,12 +95,20 @@ export const taskMutationRoutes = new Elysia()
   .patch(
     '/:id',
     async (context) => {
-      const { params, body } = context;
+      const { params, body, headers } = context;
       if (!isValidEntityId(params.id)) {
         throw new ValidationError(INVALID_ID);
       }
       const taskId = Number(params.id);
-      return await updateTask(prisma, taskId, body as Parameters<typeof updateTask>[2]);
+      // NOTE: Recorded with an autoRunExcluded change, so the marks show whether a person
+      // or an agent changed the flag.
+      const humanSource = humanSourceLabel(headers?.['x-rapitas-source'], HUMAN_SOURCES);
+      const { originTaskId, ...input } = body;
+      const updated = await updateTask(prisma, taskId, input as Parameters<typeof updateTask>[2], {
+        humanSource,
+      });
+      await recordTaskFiling(originTaskId, taskId);
+      return updated;
     },
     {
       // NOTE: Length caps on free-text fields prevent an unbounded-payload DoS
@@ -108,6 +135,7 @@ export const taskMutationRoutes = new Elysia()
           expectedCriteriaRevision: t.Optional(t.String({ maxLength: 128 })),
           isProtected: t.Optional(t.Boolean()),
           autoRunExcluded: t.Optional(t.Boolean()),
+          originTaskId: t.Optional(t.Number()),
         },
         // NOTE: additionalProperties left permissive (not false) — updateTask()
         // already destructures only the whitelisted fields above and silently

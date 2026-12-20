@@ -48,10 +48,13 @@ function renderStrip(activeTasks?: ActiveTask[], themeId: number | null = 5) {
   return { ...r, rerenderWith: (tasks?: ActiveTask[]) => r.rerender(ui(tasks)) };
 }
 
+// String.raw keeps `\d` a digit class; a plain template literal turns it into the letter "d" (CodeQL js/useless-regexp-character-escape).
+const menuName = (id: number) => new RegExp(String.raw`^#${id}(?!\d)`);
+
 // Open the chevron menu and pick a task by id.
 function pick(id: number) {
   fireEvent.click(screen.getByRole('button', { name: 'autoRun.progress.selectTask' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^#${id}(?!\d)`) }));
+  fireEvent.click(screen.getByRole('menuitem', { name: menuName(id) }));
 }
 const shownId = () =>
   screen.getByTestId('auto-run-task-select').querySelector('a')?.textContent ?? null;
@@ -86,6 +89,16 @@ describe('AutoRunProgressStrip — task dropdown', () => {
     expect(items.map((m) => m.textContent)).toEqual(['#10head task', '#11second task']);
     expect(items[0].getAttribute('aria-current')).toBe('true');
     expect(items[1].getAttribute('aria-current')).toBeNull();
+  });
+
+  it('id 1 の検索は前方一致する id 11 の項目に一致しない', () => {
+    renderStrip([
+      { id: 1, title: 'first task', role: 'head' },
+      { id: 11, title: 'second task', role: 'companion' },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'autoRun.progress.selectTask' }));
+    const items = screen.getAllByRole('menuitem', { name: menuName(1) });
+    expect(items.map((m) => m.textContent)).toEqual(['#1first task']);
   });
 
   // 2026-11-27: the chevron comes first, then the id link.

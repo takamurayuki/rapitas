@@ -533,6 +533,7 @@
     "statusTodo": "To Do",
     "statusInProgress": "In Progress",
     "statusDone": "Done",
+    "statusCancelled": "Cancelled",
     "complexitySimple": "Simple",
     "complexityStandard": "Standard",
     "complexityComplex": "Complex",
@@ -2755,14 +2756,42 @@
       "mockLabel": "Option {n}",
       "iframeTitle": "Mock of option {n}",
       "chooseMock": "Choose this option",
-      "noneOfThese": "None of these",
+      "selectThis": "Choose this option",
+      "position": "Option {n} of {total}",
+      "currentChoice": "Current choice: option {n}",
+      "currentChoiceNone": "Current choice: none",
+      "prevMock": "Previous option",
+      "nextMock": "Next option",
+      "viewerLabel": "View one mock at a time, large",
+      "switcherLabel": "Switch option",
       "reasonLabel": "Tell us how they differ (three new mocks will be made)",
       "reasonPlaceholder": "e.g. Put the list higher. Keep the current colors.",
-      "reasonRequired": "Write a reason to enable sending",
-      "submitMock": "Proceed with this option",
       "submitNone": "Send the reason and regenerate",
+      "rejectHint": "Enter what you want changed to regenerate",
       "chosenAnswer": "{id}: {summary}",
       "blockedTitle": "The mocks cannot be shown, so nothing can be chosen",
+      "commentPlaceholder": "Comment on this place",
+      "commentSave": "Save",
+      "commentDelete": "Delete",
+      "commentCounter": "{n} / {max}",
+      "commentCap": "At most {max} comments.",
+      "commentTooLong": "A comment is at most {max} characters.",
+      "commentNumber": "Comment {n}",
+      "unreadable": "Could not read the place",
+      "headingElement": "{tag} · \"{text}\"",
+      "headingMany": "{n} elements ({tags})",
+      "headingPartial": "Part of: {label}",
+      "headingMore": "and {n} more",
+      "selectWithComments": "Redraw this one with {n} comments",
+      "singleHeading": "Check the redrawn mock",
+      "singleProceed": "Go with this one",
+      "singleSend": "Send comments and redraw",
+      "singleBack": "Back to the three",
+      "singleAnswerProceed": "Go with this one",
+      "singleAnswerSend": "Send the comments and redraw this one",
+      "singleAnswerBack": "Back to the three",
+      "priorTitle": "Comments so far",
+      "priorWhole": "The whole mock",
       "blocked": {
         "invalid_json": "The mock data could not be read.",
         "count": "The three mocks are not all present.",
@@ -3968,8 +3997,9 @@
       "loadFailed": "Failed to load prompt evolution history"
     }
   },
-  "claudeMd": {
+  "specGenerator": {
     "wizardLabel": "PROJECT SPEC GENERATOR",
+    "heroSubtitle": "Create a project spec from what you want to build",
     "heroTitle": "What kind of app\ndo you want to build?",
     "heroDescription": "Just select options and AI will\npropose app concepts,",
     "heroHighlight": "all the way to implementation-ready design",
@@ -4307,6 +4337,18 @@
     "themeCreateError": "Failed to create theme",
     "themeCategoryRequired": "No development category is left. Pick a category, then create the theme.",
     "createAnother": "Create another theme",
+    "createRepositoryLabel": "Create a private repository on GitHub",
+    "repositoryCreated": "Created a private repository: ",
+    "repositoryExists": "Not created because a repository with the same name exists",
+    "repositoryFailed": "Could not set up the repository: ",
+    "repositoryLeftover": ". The repository may remain. Please check it on GitHub.",
+    "repositoryReasonInvalidName": "The folder name cannot be used as a GitHub repository name",
+    "repositoryReasonGhUnavailable": "The gh command was not found",
+    "repositoryReasonGhUnauthenticated": "gh is not signed in",
+    "repositoryReasonLookupFailed": "Could not check whether a repository with the same name exists",
+    "repositoryReasonCreateFailed": "Failed to create the repository",
+    "repositoryReasonPushFailed": "Failed to push develop",
+    "repositoryReasonUrlSaveFailed": "Failed to save the URL",
     "proposalGenerateFailed": "Failed to generate proposals",
     "claudeMdGenerateFailed": "Failed to generate CLAUDE.md",
     "aiParseFailed": "Could not parse the AI response. Please try again.",
@@ -4509,6 +4551,9 @@
       "label": "Awaiting CI",
       "more": "{count} more"
     },
+    "mergeHeld": {
+      "label": "Waiting to merge"
+    },
     "approvalWait": {
       "label": "Awaiting approval",
       "more": "{count} more",
@@ -4567,7 +4612,6 @@
     "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards.",
     "verifyStop": {
       "interrupted": "Cut off during {stage}",
-      "diffReviewFailed": "Diff review failed",
       "unknownStage": "the final checks",
       "stage": {
         "diff_review": "diff review",
@@ -5728,6 +5772,14 @@
         "ci_watch": {
           "label": "CI watch (mainline)",
           "desc": "Checks each project's latest mainline CI runs and auto-files a concern (with failing job/step names) for every red workflow - the guardian that keeps mainline CI from rotting, separate from the PR-level CI repair loop."
+        },
+        "security_alert_tasks": {
+          "label": "Security alert tasks",
+          "desc": "Reads open code-scanning and Dependabot alerts from GitHub and files one fix task per rule or package (Dependabot alerts already fixed on develop are skipped; at most 3 open at a time, only into a theme with auto-run enabled)."
+        },
+        "dependency_pr_fix_tasks": {
+          "label": "Fix tasks for failed dependency PRs",
+          "desc": "Reads open Dependabot PRs whose required checks failed for good (so auto-merge skipped them) from GitHub and files one fix task per PR. PRs with checks still running wait. At most 2 unfinished tasks, only into a theme with auto-run enabled; unstarted tasks of closed PRs are cancelled."
         },
         "daily_report": {
           "label": "Daily report",
@@ -7689,6 +7741,28 @@
       "write_failed": "Writing failed. Try again later.",
       "unknown": "The round could not be closed.",
       "network": "The request failed. Check the connection and try again."
+    }
+  },
+  "screenMockResult": {
+    "mockTitle": "Chosen mock",
+    "imageTitle": "Finished screen",
+    "imageAlt": "Finished screen (light)",
+    "imageAltDark": "Finished screen (dark)",
+    "light": "Light",
+    "dark": "Dark",
+    "imageMissing": "No image available",
+    "ok": "Looks right",
+    "fix": "Needs changes",
+    "reasonLabel": "What to fix",
+    "reasonPlaceholder": "Describe what to fix",
+    "send": "Send what to fix",
+    "note": "No confirmation dialog: the answer is sent right away. It cannot be sent while the text is empty or only spaces.",
+    "sendFailed": "Could not send: {reason}  Your text is kept; you can send it again.",
+    "blockedTitle": "The result check cannot be shown",
+    "blocked": {
+      "invalid_json": "The check data could not be read.",
+      "decode": "The mock HTML could not be read.",
+      "round_mismatch": "The question round and the check round do not match."
     }
   }
 }

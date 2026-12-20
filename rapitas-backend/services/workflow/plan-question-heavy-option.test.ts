@@ -126,3 +126,17 @@ describe('human-hold marker', () => {
     expect(readHumanHoldQuestionIds(content).size).toBe(0);
   });
 });
+
+describe('criteriaChanges の to（task 2059）', () => {
+  test('to の文言が重ければ重い推奨案にする', () => {
+    const b = block('条件を直す');
+    b.questions[0]!.options[0]!.criteriaChanges = [{ from: '列を追加しない', to: '列を追加する' }];
+    expect(findHeavyRecommendations(b)).toMatchObject([{ kinds: ['schema'] }]);
+  });
+
+  test('from の文言は見ない', () => {
+    const b = block('条件を直す');
+    b.questions[0]!.options[0]!.criteriaChanges = [{ from: '列を追加する', to: '一覧を出す' }];
+    expect(findHeavyRecommendations(b)).toEqual([]);
+  });
+});

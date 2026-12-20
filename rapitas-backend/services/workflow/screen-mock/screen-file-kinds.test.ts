@@ -1,0 +1,50 @@
+/**
+ * screen-file-kinds.test
+ *
+ * Which paths count as screen files (#2056), for any project.
+ */
+import { describe, it, expect } from 'bun:test';
+import { isScreenFile, screenFilesOf } from './screen-file-kinds';
+
+describe('isScreenFile', () => {
+  it('accepts every screen extension, in any project', () => {
+    for (const ext of ['tsx', 'jsx', 'vue', 'svelte', 'css', 'scss', 'sass', 'less', 'html']) {
+      expect(isScreenFile(`src/pages/SettingsPage.${ext}`)).toBe(true);
+    }
+    expect(isScreenFile('rapitas-frontend/src/a.tsx')).toBe(true);
+    expect(isScreenFile('index.html')).toBe(true);
+  });
+
+  it('matches uppercase extension', () => {
+    expect(isScreenFile('src/A.TSX')).toBe(true);
+    expect(isScreenFile('src/画面.Css')).toBe(true);
+  });
+
+  it('normalizes backslashes', () => {
+    expect(isScreenFile('src\\components\\A.tsx')).toBe(true);
+    expect(isScreenFile('src\\__tests__\\A.tsx')).toBe(false);
+  });
+
+  it('types and tests only stay quiet', () => {
+    expect(
+      screenFilesOf([
+        'src/types.ts',
+        'src/global.d.ts',
+        'src/A.test.tsx',
+        'src/A.spec.jsx',
+        'src/__tests__/B.tsx',
+        '__tests__/C.vue',
+        '.wf-screens/page.html',
+        '.worktrees/task-1/src/A.tsx',
+        'src/components/*',
+        'README.md',
+        '',
+      ]),
+    ).toEqual([]);
+  });
+
+  it('keeps only the screen files, in order', () => {
+    expect(screenFilesOf(['a.ts', 'b.tsx', 'docs/c.html'])).toEqual(['b.tsx', 'docs/c.html']);
+    expect(screenFilesOf([])).toEqual([]);
+  });
+});

@@ -3,16 +3,48 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { queryAuxJobNative } from './windows-job-native';
+import { resolveAuxJobBinary } from './windows-aux-job-binary';
+import { createLogger } from '../../config/logger';
+
+const log = createLogger('aux-cli:job-stop');
 
 const execute = promisify(execFile);
 const validToken = (token: string) => /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(token);
 
-/** A signal request only; recovery evidence must still confirm that the scope is empty. */
-export async function requestWindowsAuxJobStop(token: string): Promise<void> {
-  if (process.platform !== 'win32' || !validToken(token))
+/** How a stop is requested; injectable for tests. */
+export interface WindowsJobStopIo {
+  platform: NodeJS.Platform;
+  launcher: () => Promise<string>;
+  execute: (file: string, args: string[], options: object) => Promise<unknown>;
+}
+
+/**
+ * A signal request only; recovery evidence must still confirm that the scope is empty.
+ * Uses the compiled launcher and falls back to PowerShell when it cannot.
+ *
+ * @param token - Launch token / 起動トークン
+ * @param io - Platform and process access / プラットフォームと起動の手段
+ * @throws {Error} On an invalid request, or when both paths fail / 不正な要求か両方の経路が失敗した場合
+ */
+export async function requestWindowsAuxJobStop(
+  token: string,
+  io: WindowsJobStopIo = {
+    platform: process.platform,
+    launcher: resolveAuxJobBinary,
+    execute,
+  },
+): Promise<void> {
+  if (io.platform !== 'win32' || !validToken(token))
     throw new Error('Invalid Windows job stop request');
+  const options = { windowsHide: true, timeout: 8000, maxBuffer: 64 * 1024 };
+  try {
+    await io.execute(await io.launcher(), ['stop', token], options);
+    return;
+  } catch (error) {
+    log.warn({ err: error, executionToken: token }, 'Launcher stop failed; using PowerShell');
+  }
   const source = join(import.meta.dir, 'windows-aux-job.cs').replace(/'/g, "''");
-  await execute(
+  await io.execute(
     'powershell.exe',
     [
       '-NoProfile',
@@ -20,7 +52,7 @@ export async function requestWindowsAuxJobStop(token: string): Promise<void> {
       '-Command',
       `$ErrorActionPreference='Stop'; Add-Type -Path '${source}'; [RapitasAuxJob]::RequestStop('${token}')`,
     ],
-    { windowsHide: true, timeout: 8000, maxBuffer: 64 * 1024 },
+    options,
   );
 }
 export type WindowsJobObservation =

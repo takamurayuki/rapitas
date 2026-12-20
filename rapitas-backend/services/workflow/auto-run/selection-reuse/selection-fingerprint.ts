@@ -71,6 +71,7 @@ export async function readSelectionFingerprint(
       id: true,
       status: true,
       workflowStatus: true,
+      workflowMode: true,
       priority: true,
       createdAt: true,
       complexityScore: true,
@@ -89,7 +90,7 @@ export async function readSelectionFingerprint(
   const opponentRows = opponentIds.length
     ? await prisma.task.findMany({
         where: { id: { in: opponentIds } },
-        select: { id: true, description: true, workflowStatus: true },
+        select: { id: true, description: true, workflowStatus: true, workflowMode: true },
       })
     : [];
   const ids = [...new Set([...tasks.map((t) => t.id), ...opponentIds])];

@@ -56,5 +56,6 @@ export const themeSchema = {
     // NOTE: Must be declared here or Elysia strips it from the body before the
     // handler sees it — the category picker silently had no effect without it.
     categoryId: t.Optional(t.Number()),
+    createRepository: t.Optional(t.Boolean()),
   }),
 };

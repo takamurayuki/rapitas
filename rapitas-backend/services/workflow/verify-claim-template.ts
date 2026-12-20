@@ -33,8 +33,15 @@ export type ClaimTemplateFields =
   | { claimTemplate: string }
   | { claimTemplate: null; claimTemplateReason: ClaimTemplateReason };
 
-/** How many `reusedFromRunId` links are followed to find the criteria snapshot. */
-const MAX_REUSE_HOPS = 3;
+/**
+ * How many `reusedFromRunId` links are followed to find the criteria snapshot.
+ *
+ * NOTE: A cap against a broken chain, not a normal limit — a visited set already stops a
+ * cycle. It was 3 until task 1971 (2026-12-17) reused nine passing runs in a row on
+ * unchanged code: the snapshot was out of reach, the template came back null, and the
+ * verifier could not write the claim the gate demands.
+ */
+const MAX_REUSE_HOPS = 50;
 
 /**
  * Fill a claim from one job's measurement.

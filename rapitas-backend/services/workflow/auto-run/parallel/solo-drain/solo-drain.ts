@@ -18,6 +18,7 @@ import {
   clearDrainedClock,
   decideDrain,
   drainedTooLong,
+  hasDrainedTooLong,
   hasStalledBlocker,
 } from './solo-drain-release';
 import { findSoloBlocker, type SoloBlocker } from './solo-startable';
@@ -63,6 +64,8 @@ export interface SoloDrainOptions {
   parked?: ParkInputDeps;
   /** Clock override for tests. / テスト用の時計 */
   now?: () => Date;
+  /** Task 2098: same refusals and pool, but no wait row or clock changes. / 読み取り専用 */
+  readOnly?: boolean;
 }
 
 interface Setup {
@@ -122,8 +125,10 @@ async function validateWaits(
     } else if ((blocker = await findSoloBlocker(ctx, wait.taskId, wait.themeId))) {
       reason = 'unstartable';
     }
-    if (reason) await endWait(prisma, wait, reason, now, blocker ?? undefined);
-    else kept.push(wait);
+    if (!reason) kept.push(wait);
+    else if (!options.readOnly) {
+      await endWait(prisma, wait, reason, now, blocker ?? undefined);
+    }
   }
   return kept;
 }
@@ -153,6 +158,14 @@ async function buildPlan<T extends { id: number }>(
 
   const decision = decideDrain(waits, now.getTime(), lastLimitedAt);
   const target = decision.alone;
+  const readOnly = options.readOnly === true;
+  const end = async (wait: SoloWait, reason: string): Promise<void> => {
+    if (!readOnly) await endWait(prisma, wait, reason, now);
+  };
+  const resetClock = (taskId: number): void => {
+    if (!readOnly) clearDrainedClock(prisma, taskId);
+  };
+  const drained = readOnly ? hasDrainedTooLong : drainedTooLong;
 
   const observe = async (result: SelectionResult) => {
     await observeSoloWaits({
@@ -170,7 +183,11 @@ async function buildPlan<T extends { id: number }>(
     });
     return result;
   };
-  const normal: SoloPlan<T> = { pool: eligible, settle: guarded(themeId, observe) };
+  const keep = async (result: SelectionResult) => result;
+  const normal: SoloPlan<T> = {
+    pool: eligible,
+    settle: readOnly ? keep : guarded(themeId, observe),
+  };
   if (!target) return normal;
   const { running } = await loadRunning();
 
@@ -188,26 +205,26 @@ async function buildPlan<T extends { id: number }>(
     },
   });
   if (running.size > 0) {
-    clearDrainedClock(prisma, target.taskId);
+    resetClock(target.taskId);
     // NOTE: The limit applies only while something runs — a drained repository starts the
     // target below, however old its wait is.
-    for (const wait of decision.expired) await endWait(prisma, wait, SOLO_LIMIT_REASON, now);
+    for (const wait of decision.expired) await end(wait, SOLO_LIMIT_REASON);
     const { holding } = decision;
     if (!holding) return normal;
     if (!(await hasStalledBlocker(prisma, running))) return refuse(holding);
-    await endWait(prisma, holding, 'blocker_stalled', now);
+    await end(holding, 'blocker_stalled');
     return normal;
   }
   if (themeId !== target.themeId) {
-    if (!drainedTooLong(prisma, target.taskId, now.getTime())) return refuse(target);
-    await endWait(prisma, target, 'drained_not_started', now);
+    if (!drained(prisma, target.taskId, now.getTime())) return refuse(target);
+    await end(target, 'drained_not_started');
     return normal;
   }
 
-  clearDrainedClock(prisma, target.taskId);
+  resetClock(target.taskId);
   const only = eligible.filter((c) => c.id === target.taskId);
   if (only.length === 0) {
-    await endWait(prisma, target, 'cannot_start_alone', now);
+    await end(target, 'cannot_start_alone');
     return normal;
   }
   // `ended` is not written on a pick: the reservation or enqueue may still fail.
@@ -215,12 +232,12 @@ async function buildPlan<T extends { id: number }>(
     if (result.found || result.rejected?.some((r) => TRANSIENT_REFUSALS.has(r.reason))) {
       return result;
     }
-    await endWait(prisma, target, 'cannot_start_alone', now);
+    await end(target, 'cannot_start_alone');
     // The `solo_wait` reason keeps this one-task refusal out of the selection reuse.
     const note = { taskId: target.taskId, reason: 'solo_wait_cannot_start', detail: result.reason };
     return { ...result, rejected: [...(result.rejected ?? []), note] };
   };
-  return { pool: only, settle: guarded(themeId, settleOnly) };
+  return { pool: only, settle: readOnly ? keep : guarded(themeId, settleOnly) };
 }
 
 /** A failed record never changes or loses the selection already made. */

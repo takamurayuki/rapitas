@@ -24,6 +24,14 @@
           "label": "CI watch (mainline)",
           "desc": "Checks each project's latest mainline CI runs and auto-files a concern (with failing job/step names) for every red workflow - the guardian that keeps mainline CI from rotting, separate from the PR-level CI repair loop."
         },
+        "security_alert_tasks": {
+          "label": "Security alert tasks",
+          "desc": "Reads open code-scanning and Dependabot alerts from GitHub and files one fix task per rule or package (Dependabot alerts already fixed on develop are skipped; at most 3 open at a time, only into a theme with auto-run enabled)."
+        },
+        "dependency_pr_fix_tasks": {
+          "label": "Fix tasks for failed dependency PRs",
+          "desc": "Reads open Dependabot PRs whose required checks failed for good (so auto-merge skipped them) from GitHub and files one fix task per PR. PRs with checks still running wait. At most 2 unfinished tasks, only into a theme with auto-run enabled; unstarted tasks of closed PRs are cancelled."
+        },
         "daily_report": {
           "label": "Daily report",
           "desc": "Consolidates the last 24 hours of autonomous activity (completed tasks, merged PRs, concerns, learnings, decisions, self-restarts, human interventions, upcoming queue) into one morning notification, archived at /agents/daily-report."

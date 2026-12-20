@@ -131,6 +131,7 @@ async function writeTask(
   taskId: number,
   fields: Omit<UpdateTaskInput, 'labelIds' | 'expectedCriteriaRevision'>,
   expectedCriteriaRevision: string | undefined,
+  humanSource?: string,
 ) {
   const currentTask = await prisma.task.findUnique({
     where: { id: taskId },
@@ -164,7 +165,13 @@ async function writeTask(
     const invalidation =
       fields.autoRunExcluded === undefined
         ? null
-        : await buildInboxInvalidation(prisma, taskId, fields.autoRunExcluded, 'PATCH /tasks/:id');
+        : await buildInboxInvalidation(
+            prisma,
+            taskId,
+            fields.autoRunExcluded,
+            'PATCH /tasks/:id',
+            humanSource,
+          );
     await prisma.$transaction(async (tx) => {
       await writeBlockedTaskWithReasonInTx(tx, {
         taskId,
@@ -184,6 +191,7 @@ async function writeTask(
       completionAt,
       workspaceId: currentTask.workspaceId ?? null,
       explicitAutoRunExcluded: fields.autoRunExcluded,
+      humanSource,
     });
   }
   followTheme();
@@ -196,10 +204,16 @@ async function writeTask(
  * @param prisma - Prisma client instance / Prismaクライアント
  * @param taskId - Task ID to update / 更新するタスクID
  * @param input - Fields to update / 更新フィールド
+ * @param opts - humanSource: label of the human source that sent it, if any / 人の発行元
  * @returns Updated task with full includes / フルインクルード付きの更新タスク
  * @throws {Error} When the task is not found / タスクが見つからない場合
  */
-export async function updateTask(prisma: PrismaInstance, taskId: number, input: UpdateTaskInput) {
+export async function updateTask(
+  prisma: PrismaInstance,
+  taskId: number,
+  input: UpdateTaskInput,
+  opts: { humanSource?: string } = {},
+) {
   const { labelIds, expectedCriteriaRevision, ...fields } = input;
   // NOTE: A description change reads then writes under the lifecycle lock, so
   // another change cannot slip in and skew which sections count as new.
@@ -210,7 +224,7 @@ export async function updateTask(prisma: PrismaInstance, taskId: number, input: 
   const settingExclusion = fields.autoRunExcluded !== undefined;
   const write = async () => {
     if (settingExclusion) await expireQuestionHold(prisma, taskId, 'operator_patch');
-    return writeTask(prisma, taskId, fields, expectedCriteriaRevision);
+    return writeTask(prisma, taskId, fields, expectedCriteriaRevision, opts.humanSource);
   };
   const locked = fields.description !== undefined || settingExclusion;
   const currentTask = locked ? await withTaskLifecycleLock(taskId, write) : await write();

@@ -59,6 +59,7 @@ export function activeInboxExcludes(rows: InboxMarkRow[]): Map<number, number> {
  * @param taskId - Task being updated / 対象タスク
  * @param value - The value the person set / 設定値
  * @param source - Where the update came from / 更新元
+ * @param human - Label of the human source that sent it, if the route resolved one / 人の発行元
  * @returns Create args; null only for a client without the delegate / 作成引数
  */
 export async function buildInboxInvalidation(
@@ -66,6 +67,7 @@ export async function buildInboxInvalidation(
   taskId: number,
   value: boolean,
   source: string,
+  human?: string,
 ): Promise<Parameters<PrismaInstance['assistantAction']['create']>[0] | null> {
   // NOTE: a stand-in client without the delegate (unit-test mocks) has no marks to invalidate.
   if (!db.assistantAction) return null;
@@ -80,7 +82,7 @@ export async function buildInboxInvalidation(
       taskId,
       capabilityId: INBOX_INVALIDATE_CAPABILITY,
       status: 'executed',
-      resultJson: JSON.stringify({ excludeId, value, source }),
+      resultJson: JSON.stringify({ excludeId, value, source, ...(human ? { human } : {}) }),
     },
   };
 }

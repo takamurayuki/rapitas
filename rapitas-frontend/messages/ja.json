@@ -533,6 +533,7 @@
     "statusTodo": "未着手",
     "statusInProgress": "進行中",
     "statusDone": "完了",
+    "statusCancelled": "取り消し",
     "complexitySimple": "シンプル",
     "complexityStandard": "標準",
     "complexityComplex": "複雑",
@@ -2755,14 +2756,42 @@
       "mockLabel": "案{n}",
       "iframeTitle": "案{n}のモック",
       "chooseMock": "この案を選ぶ",
-      "noneOfThese": "どれも違う",
+      "selectThis": "この案を選ぶ",
+      "position": "案 {n} / {total}",
+      "currentChoice": "現在の選択: 案{n}",
+      "currentChoiceNone": "現在の選択: なし",
+      "prevMock": "前の案",
+      "nextMock": "次の案",
+      "viewerLabel": "モックを1案ずつ大きく見る",
+      "switcherLabel": "案の切り替え",
       "reasonLabel": "どう違うかを書いてください（3案を作り直します）",
       "reasonPlaceholder": "例: 一覧をもっと上に置きたい。色は今のままがよい。",
-      "reasonRequired": "理由を書くと送信できます",
-      "submitMock": "この案で進む",
       "submitNone": "理由を送って作り直す",
+      "rejectHint": "作り直すには、直したい点を入力してください",
       "chosenAnswer": "{id}: {summary}",
       "blockedTitle": "モックを表示できないため、選べません",
+      "commentPlaceholder": "この場所へのコメント",
+      "commentSave": "保存",
+      "commentDelete": "削除",
+      "commentCounter": "{n} / {max}",
+      "commentCap": "コメントは{max}件までです。",
+      "commentTooLong": "コメントは{max}文字までです。",
+      "commentNumber": "コメント{n}",
+      "unreadable": "場所を読み取れませんでした",
+      "headingElement": "{tag} · 「{text}」",
+      "headingMany": "{n}個の要素（{tags}）",
+      "headingPartial": "この要素の一部: {label}",
+      "headingMore": "ほか {n} 個",
+      "selectWithComments": "コメント {n} 件を付けて、この案を作り直す",
+      "singleHeading": "作り直した1枚の確認",
+      "singleProceed": "この案で進む",
+      "singleSend": "コメントを送って作り直す",
+      "singleBack": "3案に戻る",
+      "singleAnswerProceed": "この案で進む",
+      "singleAnswerSend": "コメントを送って、この1枚を作り直す",
+      "singleAnswerBack": "3案に戻る",
+      "priorTitle": "これまでのコメント",
+      "priorWhole": "案の全体",
       "blocked": {
         "invalid_json": "モックのデータを読めませんでした。",
         "count": "モックが3案そろっていません。",
@@ -3968,8 +3997,9 @@
       "loadFailed": "プロンプト進化履歴の取得に失敗しました"
     }
   },
-  "claudeMd": {
-    "wizardLabel": "PROJECT SPEC GENERATOR",
+  "specGenerator": {
+    "wizardLabel": "プロジェクト仕様の生成",
+    "heroSubtitle": "作りたいものから、プロジェクトの仕様を作ります",
     "heroTitle": "どんなアプリを\n作りたいですか？",
     "heroDescription": "選択肢を選ぶだけで、AIがアプリの\nコンセプトを提案し、",
     "heroHighlight": "実装着手レベルの設計まで",
@@ -4307,6 +4337,18 @@
     "themeCreateError": "テーマの作成に失敗しました",
     "themeCategoryRequired": "開発モードのカテゴリがありません。カテゴリを選んでから作成してください",
     "createAnother": "別のテーマを作成",
+    "createRepositoryLabel": "GitHub に非公開リポジトリを作る",
+    "repositoryCreated": "非公開リポジトリを作成しました：",
+    "repositoryExists": "同じ名前のリポジトリがあるため作らなかった",
+    "repositoryFailed": "リポジトリを設定できませんでした：",
+    "repositoryLeftover": "。リポジトリが残っている可能性があります。GitHub で確認してください。",
+    "repositoryReasonInvalidName": "フォルダの名前は GitHub のリポジトリ名に使えません",
+    "repositoryReasonGhUnavailable": "gh コマンドが見つかりません",
+    "repositoryReasonGhUnauthenticated": "gh にログインしていません",
+    "repositoryReasonLookupFailed": "同じ名前のリポジトリがあるかを確認できませんでした",
+    "repositoryReasonCreateFailed": "リポジトリの作成に失敗しました",
+    "repositoryReasonPushFailed": "develop の push に失敗しました",
+    "repositoryReasonUrlSaveFailed": "URL の保存に失敗しました",
     "proposalGenerateFailed": "プロポーザル生成に失敗しました",
     "claudeMdGenerateFailed": "CLAUDE.md生成に失敗しました",
     "aiParseFailed": "AIからの応答を解析できませんでした。再試行してください。",
@@ -4509,6 +4551,9 @@
       "label": "CI 待ち",
       "more": "ほか {count} 件"
     },
+    "mergeHeld": {
+      "label": "マージ待ち"
+    },
     "approvalWait": {
       "label": "承認待ち",
       "more": "ほか {count} 件",
@@ -4567,7 +4612,6 @@
     "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。",
     "verifyStop": {
       "interrupted": "{stage}の途中で途切れました",
-      "diffReviewFailed": "差分レビュー失敗",
       "unknownStage": "完了前の検査",
       "stage": {
         "diff_review": "差分レビュー",
@@ -5728,6 +5772,14 @@
         "ci_watch": {
           "label": "CI 監視（本線）",
           "desc": "各プロジェクトの本線ブランチの最新 CI 実行を確認し、失敗しているワークフローを失敗ジョブ・ステップ名つきで懸念バックログに自動起票します（PR の CI 修復ループとは別に、本線の赤を放置しないための番人です）。"
+        },
+        "security_alert_tasks": {
+          "label": "セキュリティ警告からのタスク起票",
+          "desc": "開いているコード検査と Dependabot の警告を GitHub から読み、規則・パッケージごとに直すタスクを自動起票します（develop で直っている Dependabot の警告は除きます。未完了は最大3件、自動実行が有効なテーマにだけ起票します）。"
+        },
+        "dependency_pr_fix_tasks": {
+          "label": "失敗した依存 PR を直すタスクの起票",
+          "desc": "Dependabot が作者の開いている PR のうち、必須の検査が失敗で確定して自動マージされなかったものを GitHub から読み、PR ごとに直すタスクを自動起票します（検査が実行中の PR は待ちます。未完了は最大2件、自動実行が有効なテーマにだけ起票し、閉じた PR の未着手タスクは取り消します）。"
         },
         "daily_report": {
           "label": "デイリーレポート",
@@ -7689,6 +7741,28 @@
       "write_failed": "書き込みに失敗しました。しばらくしてからやり直してください。",
       "unknown": "回を閉じられませんでした。",
       "network": "通信に失敗しました。接続を確かめてやり直してください。"
+    }
+  },
+  "screenMockResult": {
+    "mockTitle": "選んだモック",
+    "imageTitle": "出来上がりの画像",
+    "imageAlt": "出来上がりの画面（明るい表示）",
+    "imageAltDark": "出来上がりの画面（暗い表示）",
+    "light": "明るい",
+    "dark": "暗い",
+    "imageMissing": "画像がありません",
+    "ok": "このとおりでよい",
+    "fix": "直してほしい",
+    "reasonLabel": "直す点",
+    "reasonPlaceholder": "直す点を書いてください",
+    "send": "直す点を送る",
+    "note": "確認のモーダルは出さず、その場で送ります。直す点が空、または空白だけの間は送れません。",
+    "sendFailed": "送れませんでした: {reason}　書いた文章は残したまま、もう一度送れます。",
+    "blockedTitle": "出来上がりの確認を表示できません",
+    "blocked": {
+      "invalid_json": "確認のデータを読めませんでした。",
+      "decode": "モックのHTMLを読み取れませんでした。",
+      "round_mismatch": "質問の回と確認の回が一致しません。"
     }
   }
 }

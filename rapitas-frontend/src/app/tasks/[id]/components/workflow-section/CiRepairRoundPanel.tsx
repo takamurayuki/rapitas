@@ -2,12 +2,11 @@
 /**
  * CiRepairRoundPanel
  *
- * Places the CI-repair hold banner and the round-close control side by side, so
- * TaskWorkflowSection (already at its 300-line limit) swaps one line for one line.
- * Not responsible for either part's behavior.
+ * Maps the loaded task onto the round-close control's props, so TaskWorkflowSection
+ * (at its 300-line limit) places the control with one line.
+ * Not responsible for the control's behavior, nor for the hold pill (WorkflowHeaderStatus).
  */
 import type { Task } from '@/types';
-import CiRepairHoldBanner from './CiRepairHoldBanner';
 import CiRepairRoundClose from './CiRepairRoundClose';
 
 /**
@@ -25,16 +24,13 @@ export default function CiRepairRoundPanel({
   onTaskUpdated?: () => void;
 }) {
   return (
-    <>
-      <CiRepairHoldBanner taskId={taskId} hold={task?.autoRunCiRepairHold} />
-      <CiRepairRoundClose
-        taskId={taskId}
-        status={task?.status}
-        workflowStatus={task?.workflowStatus}
-        updatedAt={task?.updatedAt}
-        hold={task?.autoRunCiRepairHold}
-        onClosed={onTaskUpdated}
-      />
-    </>
+    <CiRepairRoundClose
+      taskId={taskId}
+      status={task?.status}
+      workflowStatus={task?.workflowStatus}
+      updatedAt={task?.updatedAt}
+      hold={task?.autoRunCiRepairHold}
+      onClosed={onTaskUpdated}
+    />
   );
 }

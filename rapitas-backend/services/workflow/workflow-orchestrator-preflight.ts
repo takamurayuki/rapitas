@@ -20,6 +20,7 @@ import { resolveEffectiveWorkflowDisabled } from './workflow-disabled';
 import { refuseWhilePrerequisitesOpen } from './workflow-prerequisites-gate';
 import { isPublishWaitParked } from './github-outage/publish-wait-records';
 import { computeMetadataComplexity } from './workflow-orchestrator-metadata-complexity';
+import { runIntakeStage } from './workflow-orchestrator-preflight-intake';
 
 const log = createLogger('workflow-orchestrator');
 
@@ -107,6 +108,10 @@ export async function runPreflight(taskId: number) {
   const modeSettings = await getModeSettings(workflowMode);
   const modeTransitions = buildTransitions(modeSettings);
 
+  // Task 2023: a "no change needed" shortcut left unfinished is settled first.
+  const shortcut = await import('./no-change-shortcut/preflight-sweep');
+  await shortcut.settleShortcutAtPreflight(task, modeTransitions);
+
   let currentStatus = narrowWorkflowStatus(task.workflowStatus);
   const reviewedTransition = await reviewedReplanTransition(prisma, taskId, currentStatus);
   if (reviewedTransition) {
@@ -130,6 +135,20 @@ export async function runPreflight(taskId: number) {
     return { done: true as const, result };
   }
 
+  // Task 2023: research declared "no change needed" — straight to the verifier.
+  if (currentStatus === 'research_done') {
+    const entry = await shortcut.enterShortcutIfEligible(task, modeTransitions);
+    if (entry?.kind === 'entered') {
+      const next = { done: false as const, task, workflowMode, transition: entry.transition };
+      return { ...next, currentStatus: 'in_progress' as WorkflowStatus };
+    }
+    if (entry?.kind === 'lost') {
+      const error = '判定中にタスクが変化したため、次の回で選び直します';
+      const held = { success: false, skipped: true, role: transition.role, status: currentStatus };
+      return { done: true as const, result: { ...held, error } as WorkflowAdvanceResult };
+    }
+  }
+
   // 開始条件 (#1559): never start while a prerequisite task is unfinished.
   // Auto-run does not select such a task (UNMET_DEPENDENCIES_EXCLUDED); this
   // refuses a manual start with the open prerequisites named.
@@ -146,46 +165,9 @@ export async function runPreflight(taskId: number) {
     }
   }
 
-  // Intake quality gate — runs once, just before the first (research) phase.
-  // Enriches a thin spec and, per policy, pauses for a single clarifying
-  // question (returns early to awaiting_question) or proceeds on best-guess.
-  // Fail-open: any error here must NOT block the workflow — fall through to
-  // research. Idempotent, so re-entry after a question is answered is safe.
   if (currentStatus === 'draft' && transition.role === 'researcher') {
-    try {
-      const { ensureIntakeReady } = await import('../intake');
-      const intake = await ensureIntakeReady(taskId);
-      if (intake.status === 'awaiting_question') {
-        const result: WorkflowAdvanceResult = {
-          success: true,
-          role: transition.role,
-          status: 'awaiting_question' as WorkflowStatus,
-          output:
-            intake.message ?? '仕様が不十分なため確認の質問を作成しました（回答後に再開します）',
-        };
-        return { done: true as const, result };
-      }
-    } catch (err) {
-      log.warn(
-        { err, taskId },
-        '[WorkflowOrchestrator] intake gate failed — proceeding to research (fail-open)',
-      );
-    }
-    // Intake can persist new criteria. Refresh the execution input too, including
-    // when the user pinned the mode and provisional mode selection is skipped.
-    const freshSpec = await prisma.task.findUnique({
-      where: { id: taskId },
-      select: {
-        title: true,
-        description: true,
-        goals: true,
-        constraints: true,
-        acceptanceCriteria: true,
-        complexityScore: true,
-      },
-    });
-    if (!freshSpec) throw new Error('Task specification unavailable after intake');
-    Object.assign(task, freshSpec);
+    const stopped = await runIntakeStage(task, taskId, transition.role);
+    if (stopped) return { done: true as const, result: stopped };
   }
 
   // Pre-research mode selection: pick the workflow mode from a cheap metadata

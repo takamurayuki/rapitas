@@ -15,6 +15,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { toTaskPayload } from './requirements-task-payload';
+import { VISUAL_RULES_CRITERION } from '../workflow/visual-direction/visual-rules-project';
 
 const SPEC = {
   id: 'F-06',
@@ -73,5 +74,24 @@ describe('toTaskPayload', () => {
   it('requires tests, since a generated project starts with none', () => {
     const p = toTaskPayload(SPEC, { themeId: 35, outOfScope: [] });
     expect(p.goals.join(' ') + p.constraints.join(' ')).toMatch(/テスト/);
+  });
+});
+
+describe('visual rules criterion', () => {
+  const build = (spec = SPEC, visualRules?: boolean) =>
+    toTaskPayload(spec, { themeId: 1, outOfScope: [], visualRules });
+
+  it('adds exactly one criterion after the document criteria', () => {
+    expect(build(SPEC, true).acceptanceCriteria).toEqual([
+      ...SPEC.acceptanceCriteria,
+      VISUAL_RULES_CRITERION,
+    ]);
+  });
+
+  it('adds it after the fallback criterion too, and nothing without visual rules', () => {
+    const bare = { ...SPEC, acceptanceCriteria: [] };
+    expect(build(bare, true).acceptanceCriteria).toHaveLength(2);
+    expect(build(bare, false)).toEqual(build(bare));
+    expect(build(bare).acceptanceCriteria).not.toContain(VISUAL_RULES_CRITERION);
   });
 });

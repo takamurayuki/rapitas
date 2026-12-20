@@ -16,6 +16,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const vk = require('./process-kill/verified-kill.cjs');
+const { shouldStopForIdle, idleTickMs } = require('./run-checked/idle.cjs');
 
 const SCRIPT = path.join(__dirname, 'run-checked.cjs');
 
@@ -25,13 +26,23 @@ const SCRIPT = path.join(__dirname, 'run-checked.cjs');
  *
  * @param {object} child - Fake ChildProcess / 偽の子プロセス
  * @param {(now: () => number) => object} sharedFor - Builds the verified-kill stand-in / verified-kill の差し替え
+ * @param {{tickAt?: number, limitMs?: number, outputAt?: number[]}} [clock] - Fake times of the tick, the idle limit and child output events / tick の時刻・上限・子の出力の時刻
  * @returns {Promise<{fakeProcess: object, output: string[], warnings: string[]}>} Run / 実行結果
  */
-async function runIdle(child, sharedFor) {
+async function runIdle(child, sharedFor, { tickAt = 50, limitMs = 50, outputAt = [] } = {}) {
   const output = [];
   const warnings = [];
   const fakeProcess = {
-    argv: ['node', SCRIPT, '--heartbeat-ms', '0', '--idle-timeout-ms', '50', '--', 'command'],
+    argv: [
+      'node',
+      SCRIPT,
+      '--heartbeat-ms',
+      '0',
+      '--idle-timeout-ms',
+      String(limitMs),
+      '--',
+      'command',
+    ],
     platform: 'linux',
     cwd: () => '.',
     stdout: { write: (line) => output.push(line) },
@@ -57,7 +68,11 @@ async function runIdle(child, sharedFor) {
       return require(name);
     },
   });
-  now = 50;
+  for (const at of outputAt) {
+    now = at;
+    child.stdout?.emit('data', Buffer.from('x'));
+  }
+  now = tickAt;
   idleTick();
   await new Promise((resolve) => setImmediate(() => setImmediate(() => setImmediate(resolve))));
   return { fakeProcess, output, warnings };
@@ -203,4 +218,82 @@ test('a stop-time re-read that throws falls back to the unresolved path', async 
   }));
   assert.equal(fakeProcess.exitCode, 124);
   assert.equal(decisions[0].targets[0].result, 'unresolved');
+});
+
+/**
+ * Fire one idle tick at a fake time against a command that never exits.
+ *
+ * @param {number} tickAt - Fake time of the tick, ms after spawn / tick の時刻
+ * @param {number[]} [outputAt] - Fake times at which the command prints / 出力する時刻
+ * @returns {Promise<{fakeProcess: object, output: string[]}>} Run / 実行結果
+ */
+async function tickAgainstSilentCommand(tickAt, outputAt = []) {
+  const root = { pid: 42591, ppid: 1, birth: '5000', exe: 'node', cmd: 'node fixture' };
+  const child = Object.assign(new EventEmitter(), {
+    pid: root.pid,
+    exitCode: null,
+    signalCode: null,
+    stdout: Object.assign(new EventEmitter(), { destroy() {} }),
+    stderr: Object.assign(new EventEmitter(), { destroy() {} }),
+    unref() {},
+    kill() {},
+  });
+  return runIdle(
+    child,
+    () => ({
+      ...vk,
+      recordSpawnIdentity: () => {},
+      readTableSync: () => ({ rows: [root], portOwners: [] }),
+      verifiedKillSync: () => {},
+    }),
+    { tickAt, limitMs: 50, outputAt },
+  );
+}
+
+// NOTE: The comparison is `elapsed < limit` => keep running, so an interval equal
+// to the limit stops the command. Pinned as the current behaviour (task 1940).
+test('idle stop: an interval just under the limit does not stop the command', async () => {
+  const { fakeProcess, output } = await tickAgainstSilentCommand(49);
+  assert.equal(fakeProcess.exitCode, undefined);
+  assert.doesNotMatch(output.join(''), /no output for/);
+});
+
+test('idle stop: an interval over the limit stops with 124', async () => {
+  const { fakeProcess, output } = await tickAgainstSilentCommand(51);
+  assert.equal(fakeProcess.exitCode, 124);
+  assert.match(output.join(''), /no output for 50ms/);
+});
+
+test('idle stop: an interval equal to the limit stops with 124', async () => {
+  const { fakeProcess } = await tickAgainstSilentCommand(50);
+  assert.equal(fakeProcess.exitCode, 124);
+});
+
+// NOTE: Each output must move the idle clock; these go through the real data handler.
+test('idle stop: printing keeps the command alive, measured from the last output', async () => {
+  const keep = await tickAgainstSilentCommand(89, [40, 80]);
+  assert.equal(keep.fakeProcess.exitCode, undefined);
+  const justUnder = await tickAgainstSilentCommand(89, [40]);
+  assert.equal(justUnder.fakeProcess.exitCode, undefined);
+});
+
+test('idle stop: an interval from the last output equal to or over the limit stops with 124', async () => {
+  assert.equal((await tickAgainstSilentCommand(90, [40])).fakeProcess.exitCode, 124);
+  assert.equal((await tickAgainstSilentCommand(91, [40])).fakeProcess.exitCode, 124);
+});
+
+test('shouldStopForIdle decides from the clock it is given', () => {
+  assert.equal(shouldStopForIdle(999, 400, 600), false);
+  assert.equal(shouldStopForIdle(1000, 400, 600), true);
+  assert.equal(shouldStopForIdle(1001, 400, 600), true);
+});
+
+test('shouldStopForIdle returns false when the limit is 0', () => {
+  assert.equal(shouldStopForIdle(1e9, 0, 0), false);
+});
+
+test('idleTickMs clamps to 50 and 1000', () => {
+  assert.equal(idleTickMs(600), 150);
+  assert.equal(idleTickMs(100), 50);
+  assert.equal(idleTickMs(100000), 1000);
 });

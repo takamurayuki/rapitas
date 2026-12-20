@@ -181,9 +181,12 @@ export function useDeveloperMode(taskId: number) {
         // reads it as "an agent is literally running right now." Between phases no
         // agent process exists yet, so writing it there made every "next up" task
         // flip to the running badge the instant its detail view was opened.
+        // The same holds for a finished verifier row: the server reports it as
+        // 'running' while its follow-up checks go on, but its completedAt is set.
         if (
-          statusData.executionStatus === 'running' ||
-          statusData.executionStatus === 'waiting_for_input'
+          !statusData.completedAt &&
+          (statusData.executionStatus === 'running' ||
+            statusData.executionStatus === 'waiting_for_input')
         ) {
           // With the cumulative base (activeTimeMs, task #560) the anchor is the
           // CURRENT execution row — the base already carries every finished

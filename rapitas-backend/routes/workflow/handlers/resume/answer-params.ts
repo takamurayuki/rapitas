@@ -35,6 +35,8 @@ export interface ApplyQuestionAnswerByKindParams {
   /** Label folded into question.md's answer heading (intake path only). / 回答元ラベル */
   sourceLabel?: string;
   selections?: AnswerSelection[];
+  /** Comments left on a mock (#1965), checked by the screen-mock answer, not here. / モックへのコメント（未検査） */
+  comments?: unknown;
   /** Extra fields merged into the recorded transition's metadata. / 追加メタデータ */
   extraMetadata?: Record<string, unknown>;
   /**

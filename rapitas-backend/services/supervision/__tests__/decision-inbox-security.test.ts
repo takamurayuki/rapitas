@@ -3,20 +3,6 @@ import { collectSecuritySpecs } from '../decision-inbox-security';
 import { fakeInboxStore, questionBody } from './decision-inbox-fakes';
 
 describe('collectSecuritySpecs', () => {
-  test('includes tasks whose title starts with [Security]', async () => {
-    const store = fakeInboxStore({
-      findSecurityTitledTasks: async () => [
-        { id: 1, title: '[Security] 禁止コマンド' },
-        { id: 2, title: 'About [Security] midway' },
-        { id: 3, title: 'plain' },
-      ],
-    });
-    const { titled, questions } = await collectSecuritySpecs(store);
-    expect(titled.map((i) => i.taskId)).toEqual([1]);
-    expect(titled[0]!.kind).toBe('securitySpec');
-    expect(questions).toEqual([]);
-  });
-
   test('includes an intake question about auth or public exposure', async () => {
     const store = fakeInboxStore({
       findAwaitingQuestions: async () => [
@@ -40,7 +26,7 @@ describe('collectSecuritySpecs', () => {
         },
       ],
     });
-    const { questions } = await collectSecuritySpecs(store);
+    const questions = await collectSecuritySpecs(store);
     expect(questions.map((i) => i.taskId)).toEqual([5]);
     expect(questions[0]!.recommended).toBe('A');
   });
@@ -65,7 +51,7 @@ describe('collectSecuritySpecs', () => {
         },
       ],
     });
-    expect((await collectSecuritySpecs(store)).questions.map((i) => i.taskId)).toEqual([8]);
+    expect((await collectSecuritySpecs(store)).map((i) => i.taskId)).toEqual([8]);
   });
 
   test('an explicit spec_change kind marks an intake question without the heading', async () => {
@@ -76,10 +62,10 @@ describe('collectSecuritySpecs', () => {
     const store = fakeInboxStore({
       findAwaitingQuestions: async () => [{ taskId: 9, title: 'k', content: body }],
     });
-    expect((await collectSecuritySpecs(store)).questions.map((i) => i.taskId)).toEqual([9]);
+    expect((await collectSecuritySpecs(store)).map((i) => i.taskId)).toEqual([9]);
   });
 
   test('empty input yields an empty list', async () => {
-    expect(await collectSecuritySpecs(fakeInboxStore())).toEqual({ titled: [], questions: [] });
+    expect(await collectSecuritySpecs(fakeInboxStore())).toEqual([]);
   });
 });

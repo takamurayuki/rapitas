@@ -10,6 +10,7 @@ import {
   STAGE_STARTED_EVENT,
   STAGES_SETTLED_EVENT,
 } from '../workflow/verify-stage/stage-types';
+import { AUTO_MERGE_HELD_CAUSE } from '../workflow/record-only-causes';
 
 /**
  * Surface a parent when EITHER it changed OR any of its subtasks changed. A
@@ -22,6 +23,8 @@ import {
  * card's hold badge would otherwise never appear or never go away.
  *
  * So do the post-verify stage records: they only write TimelineEvent rows.
+ * Auto-merge holds only write WorkflowTransition rows (task 2074).
+ *
  * NOTE: A restart needs no extra resend — the startup sweep writes an
  * interrupted record for every stage the restart cut off.
  *
@@ -52,12 +55,17 @@ export async function buildTaskSinceConditions(
       },
       select: { correlationId: true },
     });
+    const holds = await prisma.workflowTransition.findMany({
+      where: { cause: AUTO_MERGE_HELD_CAUSE, createdAt: { gt: since } },
+      select: { taskId: true },
+    });
     // stageCorrelationId's shape.
     const staged = events.flatMap(({ correlationId }) => {
       const id = Number(correlationId?.replace(/^task-/, ''));
       return Number.isSafeInteger(id) && id > 0 ? [id] : [];
     });
-    const ids = [...new Set([...items.map((item) => item.taskId), ...staged])];
+    const held = holds.map((hold) => hold.taskId);
+    const ids = [...new Set([...items.map((item) => item.taskId), ...staged, ...held])];
     if (ids.length === 0) return { conditions: base, complete: true };
     const queued = [{ id: { in: ids } }, { subtasks: { some: { id: { in: ids } } } }];
     return { conditions: [...base, ...queued], complete: true };

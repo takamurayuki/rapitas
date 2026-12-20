@@ -39,15 +39,15 @@ const MAX_LISTED_ENTRIES = 50;
 const DIAG = '[run-gate] diagnostics:';
 
 /**
- * Writes a cwd record as `<dir>/<pid>.json`. Never throws — the record is
- * diagnostic only and must not change any test's outcome.
+ * Writes a cwd record as `<dir>/<pid>.json`, owner-only, overwriting on purpose
+ * (one pid writes many times). Never throws — diagnostic only, outcomes unaffected.
  *
  * @param dir - Absolute record dir from TEST_CWD_RECORD_ENV / 記録先フォルダ
  * @param record - Observation to persist / 書き込む記録
  */
 export function writeTestCwdRecord(dir: string, record: TestCwdRecord): void {
   try {
-    fs.writeFileSync(join(dir, `${record.pid}.json`), JSON.stringify(record));
+    fs.writeFileSync(join(dir, `${record.pid}.json`), JSON.stringify(record), { mode: 0o600 });
   } catch {
     // NOTE: Record dir may already be cleaned up (orphaned grandchild); ignore.
   }

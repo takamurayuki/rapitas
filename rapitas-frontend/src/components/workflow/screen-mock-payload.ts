@@ -6,12 +6,17 @@
  * responsible for rendering or for sending the answer.
  */
 import { parseOptionsBlock } from './workflow-question-utils';
+import { readCommentTarget, type MockComment } from './screen-mock-frame-answer';
 
 const SCREEN_MOCKS_BLOCK_RE = /```json:screen-mocks\s*\n([\s\S]*?)```/;
 
 // NOTE: A truncated question.md can lose the closing fence. The opening fence alone still
 // marks a screen-mock question, so it must stop with an error instead of looking ordinary.
 const SCREEN_MOCKS_OPEN_RE = /```json:screen-mocks/;
+
+// The comments of every earlier round, written next to a re-drawn single mock (#1965).
+const COMMENTS_BLOCK_RE = /```json:screen-mock-comments\s*\n([\s\S]*?)```/;
+const COMMENTS_OPEN_RE = /```json:screen-mock-comments/;
 
 const MOCK_ID_RE = /^mock-\d+$/;
 
@@ -31,6 +36,10 @@ export interface ScreenMockPayload {
   /** `screen-mock-r<round>` — the id the backend expects in `selections`. */
   questionId: string;
   mocks: ScreenMockItem[];
+  /** True for the check of one re-drawn mock; false for the three-mock choice. */
+  single: boolean;
+  /** Comments of the earlier rounds (single only); never overlaid on the new mock. */
+  priorComments: MockComment[];
 }
 
 /** Why a payload cannot be chosen from. */
@@ -63,10 +72,40 @@ export function hasScreenMocksBlock(md: string): boolean {
  * @returns The body without the block, trimmed / ブロック除去後の本文
  */
 export function stripScreenMocksBlock(md: string): string {
-  const closed = (md ?? '').replace(SCREEN_MOCKS_BLOCK_RE, '');
-  // An unclosed fence runs to the end of the text; drop it all so no base64 is shown.
-  const open = closed.search(SCREEN_MOCKS_OPEN_RE);
-  return (open === -1 ? closed : closed.slice(0, open)).trim();
+  const dropBlock = (text: string, closedRe: RegExp, openRe: RegExp) => {
+    const closed = text.replace(closedRe, '');
+    // An unclosed fence runs to the end of the text; drop it all so no base64 is shown.
+    const open = closed.search(openRe);
+    return open === -1 ? closed : closed.slice(0, open);
+  };
+  const noMocks = dropBlock(md ?? '', SCREEN_MOCKS_BLOCK_RE, SCREEN_MOCKS_OPEN_RE);
+  return dropBlock(noMocks, COMMENTS_BLOCK_RE, COMMENTS_OPEN_RE).trim();
+}
+
+/** Read the `json:screen-mock-comments` block; null when it is absent or unreadable. */
+function readPriorComments(md: string): MockComment[] | null {
+  const match = md.match(COMMENTS_BLOCK_RE);
+  if (!match) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(match[1]);
+  } catch {
+    return null;
+  }
+  const list = (raw as { comments?: unknown } | null)?.comments;
+  if (!Array.isArray(list)) return null;
+  const out: MockComment[] = [];
+  for (const c of list as Record<string, unknown>[]) {
+    if (!c || typeof c !== 'object' || typeof c.text !== 'string') return null;
+    if (c.target === null) {
+      out.push({ text: c.text, target: null });
+      continue;
+    }
+    const target = readCommentTarget(c.target);
+    if (!target) return null;
+    out.push({ text: c.text, target });
+  }
+  return out;
 }
 
 /**
@@ -122,7 +161,11 @@ export function parseScreenMocks(md: string): ScreenMockParseResult {
   ) {
     return { ok: false, reason: 'invalid_json' };
   }
-  if (obj.mocks.length !== SCREEN_MOCK_COUNT) return { ok: false, reason: 'count' };
+  // One mock is the check of a re-drawn mock, and only with the earlier comments beside it:
+  // without them the question is not one this page knows how to show.
+  const prior = obj.mocks.length === 1 ? readPriorComments(md) : null;
+  const single = prior !== null;
+  if (obj.mocks.length !== (single ? 1 : SCREEN_MOCK_COUNT)) return { ok: false, reason: 'count' };
   const mocks: ScreenMockItem[] = [];
   for (const m of obj.mocks as Record<string, unknown>[]) {
     // NOTE: the backend only accepts `mock-N` keys, and a repeated id would make two cards one choice.
@@ -144,5 +187,5 @@ export function parseScreenMocks(md: string): ScreenMockParseResult {
   const questionId = `screen-mock-r${round}`;
   const first = parseOptionsBlock(md)?.questions[0]?.id;
   if (first !== questionId) return { ok: false, reason: 'round_mismatch' };
-  return { ok: true, payload: { round, questionId, mocks } };
+  return { ok: true, payload: { round, questionId, mocks, single, priorComments: prior ?? [] } };
 }

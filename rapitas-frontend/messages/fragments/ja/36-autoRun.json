@@ -20,6 +20,9 @@
       "label": "CI 待ち",
       "more": "ほか {count} 件"
     },
+    "mergeHeld": {
+      "label": "マージ待ち"
+    },
     "approvalWait": {
       "label": "承認待ち",
       "more": "ほか {count} 件",
@@ -78,7 +81,6 @@
     "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。",
     "verifyStop": {
       "interrupted": "{stage}の途中で途切れました",
-      "diffReviewFailed": "差分レビュー失敗",
       "unknownStage": "完了前の検査",
       "stage": {
         "diff_review": "差分レビュー",

@@ -12,6 +12,7 @@ import {
   parseQuestionOptionsBlock,
   type ParsedQuestionBlock,
 } from '../../workflow/question-options-parser';
+import { hasCriteriaChanges } from '../../workflow/question-criteria-changes';
 import { categorizeQuestion, categorizeRecord } from '../answer-records/question-category';
 import type {
   AnswerRecordQuestion,
@@ -27,6 +28,17 @@ import { APPLICABLE_KINDS } from '../delegation/delegation-policy';
 export const MAX_ASKS_PER_EXECUTION = 3;
 /** How long ラピ has to answer one question. */
 export const ASK_RAPI_TIMEOUT_MS = 120_000;
+/**
+ * Statuses a task has while its implementer runs: `in_progress` is written only
+ * after the run ends, so a running implementer usually sees one of the others.
+ */
+const IMPLEMENTING_STATUSES: ReadonlySet<string> = new Set([
+  'research_done',
+  'plan_approved',
+  'in_progress',
+]);
+/** AgentSession.mode of an implementer run. */
+const IMPLEMENTER_ROLE = 'workflow-implementer';
 
 /** What one mid-run question is judged from. */
 export interface AskEligibilityInput {
@@ -42,6 +54,8 @@ export interface AskEligibilityInput {
   };
   /** The task's latest execution when it is running; null otherwise. */
   runningExecutionId: number | null;
+  /** AgentSession.mode of that running execution; null when none or not recorded. */
+  runningExecutionRole: string | null;
   /** Questions already accepted from that execution, refusals included. */
   askCount: number;
 }
@@ -103,7 +117,11 @@ export function judgeAskEligibility(input: AskEligibilityInput): AskEligibility 
   if (task.stopping) return no('stopping');
   if (
     options.some(
-      (o) => o.planRevision === true || o.planImpact === 'criteria' || o.planImpact === 'approach',
+      (o) =>
+        o.planRevision === true ||
+        o.planImpact === 'criteria' ||
+        o.planImpact === 'approach' ||
+        hasCriteriaChanges(o),
     )
   ) {
     return no('revision_route');
@@ -111,9 +129,12 @@ export function judgeAskEligibility(input: AskEligibilityInput): AskEligibility 
   const words = [content, ...options.flatMap((o) => [o.label, o.consequence ?? ''])].join('\n');
   const term = findExcludedTerm(words);
   if (term) return no(term);
-  // Decision d1: only a running implementer asks.
-  if (task.workflowStatus !== 'in_progress') return no('not_implementer_phase');
+  // Decision d1: only a running implementer asks. The status alone cannot tell it from the
+  // planner (both run at `research_done`), so the role of the running session decides.
+  if (!IMPLEMENTING_STATUSES.has(task.workflowStatus ?? '')) return no('not_implementer_phase');
+  // NOTE: Before the role check — with nothing running there is no role to judge.
   if (input.runningExecutionId === null) return no('no_running_execution');
+  if (input.runningExecutionRole !== IMPLEMENTER_ROLE) return no('not_implementer_phase');
   if (input.askCount >= MAX_ASKS_PER_EXECUTION) return no('ask_limit_reached');
   return { ok: true, category, block };
 }

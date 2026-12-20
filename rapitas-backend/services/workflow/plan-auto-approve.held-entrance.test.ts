@@ -108,3 +108,17 @@ describe('a decision replaced by a later answer, through maybeAutoApprovePlan', 
     expect(causes()).toContain('auto_approve_plan');
   });
 });
+
+describe('task 1952: a plan a person rejected, through maybeAutoApprovePlan', () => {
+  test('場面2: 保存の後に差し戻しがあれば承認されず、auto_approve_plan も記録されない', async () => {
+    db.state.plan = '# 計画\n\n状態を読むだけにして掃除を実行する。\n';
+    db.add({ cause: 'file_saved:plan' });
+    db.add({ cause: 'manual_plan_rejected' });
+
+    const result = await approve();
+
+    expect(result).toEqual({ newStatus: 'plan_created', autoApproved: false });
+    expect(db.state.task.workflowStatus).toBe('plan_created');
+    expect(causes()).not.toContain('auto_approve_plan');
+  });
+});

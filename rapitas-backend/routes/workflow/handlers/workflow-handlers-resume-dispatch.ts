@@ -29,6 +29,7 @@ import type { WorkflowStatus } from '../../../services/workflow/workflow-types';
 import { applyIntakeQuestionAnswerLocked } from './workflow-handlers-resume';
 import { applyResumeFromQuestionAnswerLocked } from './workflow-handlers-resume-continuation';
 import { readWorkflowFile } from '../../../services/workflow/workflow-file-utils';
+import { resolveTaskSelections } from '../../../services/intake/intake-selection-resolver';
 import {
   appendAutoAnswerNote,
   assertAutoAnswerStillCurrent,
@@ -39,11 +40,22 @@ import {
 } from '../../../services/workflow/question-answer-routing';
 import { FILE_SPLIT_CAUSES } from '../../../services/workflow/task-fit/file-split/file-split-causes';
 import { PLAN_DECISION_QUESTION_CAUSE } from '../../../services/workflow/plan-decision/plan-decision-causes';
-import { SCREEN_MOCK_CAUSES } from '../../../services/workflow/screen-mock/screen-mock-question';
+import {
+  isMockQuestionCause,
+  loadMockAnswerModule,
+} from '../../../services/workflow/screen-mock/screen-mock-question';
 import type { ApplyQuestionAnswerByKindParams, QuestionAnswerKind } from './resume/answer-params';
 // NOTE: The revision routing moved out for file size (#1632).
+import { answerDedicatedPause } from './resume/dedicated-pause-route';
 import { tryRoutePlanRevision } from './resume/plan-revision-route';
+import { resumeResultPipeline } from './resume/result-pipeline-resume';
 import { approveKeptPlan, isPlanDecisionKeep } from './resume/keep-plan-approval';
+import { applyCriteriaReviewAnswer } from './resume/criteria-review-route';
+import {
+  commitCriteriaChanges,
+  prepareCriteriaChanges,
+  type CriteriaRewrite,
+} from './resume/criteria-changes-apply';
 
 // NOTE: The guards moved out for file size (task 1584); callers still import them from here.
 export { assertTaskNotStopping, assertQuestionNotOutdated, claimQuestionAnswerSlot };
@@ -88,10 +100,13 @@ export async function applyQuestionAnswerByKind(params: ApplyQuestionAnswerByKin
   kind: QuestionAnswerKind;
   /** Set when a paused theme had no free slot for the resume (task 1535). / 枠待ち */
   waitingForSlot?: true;
+  criteriaRewrite?: CriteriaRewrite;
 }> {
-  const { keptPlan, ...result } = await withTaskLifecycleLock(params.taskId, () =>
+  const { keptPlan, afterLock, ...result } = await withTaskLifecycleLock(params.taskId, () =>
     applyQuestionAnswerByKindLocked(params),
   );
+  // NOTE: task 1953 — 「続ける」 re-enters the repair, which takes the same non-reentrant lock.
+  if (afterLock) return { ...result, toStatus: await afterLock() };
   // NOTE: Outside the lock on purpose — the judgement may re-raise the question,
   // which takes the same non-reentrant lock (task 1720).
   if (!keptPlan) return result;
@@ -105,10 +120,13 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   kind: QuestionAnswerKind;
   /** Set when a paused theme had no free slot for the resume (task 1535). / 枠待ち */
   waitingForSlot?: true;
+  criteriaRewrite?: CriteriaRewrite;
   /** A person kept the plan; the caller judges approval after the lock. / 承認判定の要求 */
   keptPlan?: true;
+  /** Step to run after the lock is released (task 1953). / ロック外で行う処理 */
+  afterLock?: () => Promise<WorkflowStatus>;
 }> {
-  const { taskId, answer, actor, sourceLabel, selections, extraMetadata } = params;
+  const { taskId, answer, actor, sourceLabel, selections, extraMetadata, comments } = params;
 
   let stopOverridden = await assertTaskNotStopping(taskId, params);
 
@@ -146,7 +164,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     kind === 'spec_change' ||
     target.cause === 'criteria_review_question' ||
     target.cause === FILE_SPLIT_CAUSES.question ||
-    target.cause === SCREEN_MOCK_CAUSES.question;
+    isMockQuestionCause(target.cause);
   const selected =
     !dedicated && selections?.length
       ? matchQuestionSelections(await readWorkflowFile(taskId, 'question'), selections)
@@ -175,61 +193,38 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     // NOTE: Only `keep` lands on plan_created; judged like a person's keep (task 1720).
     return timedOut.toStatus === 'plan_created' ? { ...timedOut, keptPlan: true } : timedOut;
   }
-  // The size question (#1632) has its own answer: split withdraws the plan first.
-  if (target.cause === FILE_SPLIT_CAUSES.question) {
-    const { answerFileSplitQuestion } = await import('./resume/file-split-route');
-    return answerFileSplitQuestion(
-      params,
-      meta,
-      {
-        kind,
-        ...(stopOverridden ? { stopOverridden: true } : {}),
-      },
-      target,
-    );
-  }
+  // The size question (#1632) and the many-rounds question (task 1953) have their own answers.
+  const dedicatedAnswer = await answerDedicatedPause(params, meta, kind, stopOverridden, target);
+  if (dedicatedAnswer) return dedicatedAnswer;
+  const chosen = await resolveTaskSelections(taskId, kind === 'spec_change' ? selections : []);
   // NOTE: #1913 — checked before the slot is claimed, so a refused answer changes nothing.
-  const mockModule =
-    target.cause === SCREEN_MOCK_CAUSES.question
-      ? await import('../../../services/workflow/screen-mock/screen-mock-answer')
-      : null;
-  const mockAnswer = { taskId, actor, answer, selections, meta, pauseId: target.id };
+  const mockModule = await loadMockAnswerModule(target.cause);
+  const mockAnswer = { taskId, actor, answer, selections, meta, comments, pauseId: target.id };
   mockModule?.assertScreenMockAnswer(mockAnswer);
+  // NOTE: Comments belong to a mock question only; elsewhere they would be dropped unseen.
+  if (!mockModule && Array.isArray(comments) && comments.length > 0) {
+    throw new ValidationError('この質問にはコメントを付けられません。');
+  }
+  // NOTE: Task 2059 — checked before the slot is claimed, so a refused answer changes nothing.
+  const criteriaChanges = await prepareCriteriaChanges(taskId, selections, actor);
   await claimQuestionAnswerSlot(
     taskId,
     params.autoAnswer?.taskUpdatedAt,
     params.requireThemeRunning,
   );
   if (params.autoAnswer) await appendAutoAnswerNote(taskId, params.autoAnswer);
-  if (mockModule && (await mockModule.applyScreenMockAnswer(mockAnswer)) === 'asked') {
-    return { taskId, ok: true, toStatus: 'awaiting_question', kind };
+  const withRun = { ...mockAnswer, resumePipeline: resumeResultPipeline };
+  const mockNext = mockModule ? await mockModule.applyScreenMockAnswer(withRun) : 'resume';
+  if (mockNext !== 'resume') {
+    const toStatus = mockNext === 'asked' ? 'awaiting_question' : 'verify_done';
+    return { taskId, ok: true, toStatus, kind };
   }
 
-  // NOTE: The criteria question's 「推奨の完了条件に書き換える」 writes the
-  // rewrite here, before the resume: the planner that runs next must read the
-  // new criteria, not the ones the review flagged (asked 2026-11-20).
+  const criteriaRewrite = await commitCriteriaChanges(taskId, criteriaChanges, actor);
+  const rewritten = criteriaRewrite ? { criteriaRewrite } : {};
   if (target.cause === 'criteria_review_question') {
-    const { applyCriteriaReviewSelection } =
-      await import('../../../services/workflow/research-criteria-review');
-    await applyCriteriaReviewSelection(taskId, meta, selections, extraMetadata);
-    // #1632: the file check this question held back runs now, before any resume.
-    const { applyPendingResearchFileFit } =
-      await import('../../../services/workflow/task-fit/file-split/research-file-fit-answer');
-    const switched = await applyPendingResearchFileFit({
-      taskId,
-      meta,
-      resolvedMetadata: {
-        ...(extraMetadata ?? {}),
-        kind,
-        ...(answer ? { answer } : {}),
-        ...(selections?.length ? { selections } : {}),
-        ...(stopOverridden ? { stopOverridden: true } : {}),
-      },
-    });
-    // #1913: a screen change still owes the person its mocks, before the plan.
-    const { raiseScreenMockAfterAnswer } =
-      await import('../../../services/workflow/screen-mock/screen-mock-settle');
-    if (switched || (await raiseScreenMockAfterAnswer(taskId))) {
+    const review = { taskId, meta, kind, answer, selections, extraMetadata, stopOverridden };
+    if (await applyCriteriaReviewAnswer(review)) {
       return { taskId, ok: true, toStatus: 'awaiting_question', kind };
     }
   }
@@ -238,11 +233,18 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     resumeImplementer: params.resumeImplementer,
   });
   if (decision.route === 'revision') {
-    return tryRoutePlanRevision(taskId, decision.trigger, decision.reason, answer, sourceLabel);
+    const revised = await tryRoutePlanRevision(
+      taskId,
+      decision.trigger,
+      decision.reason,
+      answer,
+      sourceLabel,
+      rewritten,
+    );
+    return { ...revised, ...rewritten };
   }
 
-  // Audit trail: the escape hatch (a stop still on record), and which way the
-  // answer was routed and why (task 1546).
+  // Audit trail: the stop escape hatch, and how the answer was routed and why (task 1546).
   const overrideMetadata = {
     ...(stopOverridden ? { stopOverridden: true } : {}),
     routing: 'resume',
@@ -259,14 +261,16 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       actor,
       sourceLabel: sourceLabel ?? 'answer-question',
       selections,
+      chosen,
       // Intake answers reset to draft; the plan-routing audit does not apply.
       extraMetadata: {
         ...(extraMetadata ?? {}),
         kind,
         ...(stopOverridden ? { stopOverridden: true } : {}),
+        ...rewritten,
       },
     });
-    return { ...result, kind };
+    return { ...result, kind, ...rewritten };
   }
 
   const result = await applyResumeFromQuestionAnswerLocked({
@@ -282,6 +286,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       kind,
       ...(sourceLabel ? { sourceLabel } : {}),
       ...overrideMetadata,
+      ...rewritten,
     },
   });
   return {
@@ -289,6 +294,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     ok: true,
     toStatus: result.toStatus,
     kind,
+    ...rewritten,
     ...(isPlanDecisionKeep(target.cause, actor, selections) ? { keptPlan: true as const } : {}),
   };
 }

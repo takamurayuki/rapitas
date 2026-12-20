@@ -12,6 +12,9 @@ mock.module('../../../config/logger', () => ({
 }));
 
 let runs: { modelName: string | null }[] = [];
+let researcherRuns: { modelName: string | null }[] = [];
+/** Whether the task is inside the "no change" shortcut (task 2023). */
+let shortcut = false;
 let lastQuery: { where?: Record<string, unknown>; take?: number } | null = null;
 let dbDown = false;
 mock.module('../../../config/database', () => ({
@@ -20,8 +23,15 @@ mock.module('../../../config/database', () => ({
       findMany: async (q: { where?: Record<string, unknown>; take?: number }) => {
         lastQuery = q;
         if (dbDown) throw new Error('db down');
-        return runs;
+        const mode = (q.where as { session?: { mode?: string } } | undefined)?.session?.mode;
+        return mode === 'workflow-researcher' ? researcherRuns : runs;
       },
+    },
+    workflowTransition: {
+      findFirst: async (q: { where: { cause?: string } }) =>
+        shortcut && q.where.cause === 'no_change_shortcut_started'
+          ? { id: 1, cause: q.where.cause, createdAt: new Date(), metadata: '{}' }
+          : null,
     },
   },
 }));
@@ -30,6 +40,8 @@ const { resolveExecutor } = await import('./executor-model');
 
 beforeEach(() => {
   runs = [];
+  researcherRuns = [];
+  shortcut = false;
   lastQuery = null;
   dbDown = false;
 });
@@ -70,6 +82,27 @@ describe('resolveExecutor', () => {
   test('実行がない／読めないときは未確認', async () => {
     expect((await resolveExecutor(1)).verified).toBe(false);
     dbDown = true;
+    expect((await resolveExecutor(1)).verified).toBe(false);
+  });
+});
+
+describe('resolveExecutor inside the "no change" shortcut', () => {
+  test('実装役がいなければ調査役の実行を実行役とする', async () => {
+    shortcut = true;
+    researcherRuns = [{ modelName: 'claude-opus-5-5' }];
+    const ex = await resolveExecutor(1);
+    expect(ex.verified).toBe(true);
+    expect(ex.modelId).toBe('claude-opus-5-5');
+  });
+
+  test('調査役のモデルが未報告なら未確認', async () => {
+    shortcut = true;
+    researcherRuns = [{ modelName: null }];
+    expect((await resolveExecutor(1)).verified).toBe(false);
+  });
+
+  test('近道でなければ調査役の実行は数えない', async () => {
+    researcherRuns = [{ modelName: 'claude-opus-5-5' }];
     expect((await resolveExecutor(1)).verified).toBe(false);
   });
 });

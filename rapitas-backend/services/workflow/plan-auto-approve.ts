@@ -18,7 +18,7 @@ import { recordTransition } from './transition-recorder';
 import { getTaskExecutionCancellationVersion } from '../agents/task-execution-lock';
 import { awaitCriticSettled, hasCritiqueInFlight } from './phase-critic/critic-inflight';
 import { resolvePlanHumanHold, recordPlanHumanHold } from './plan-human-hold';
-import { isManualPlanApprovalHeld } from './plan-auto-approve.policy';
+import { isManualPlanApprovalHeld, isPlanRejectedSinceLastSave } from './plan-auto-approve.policy';
 import { evaluatePlanDecisions, raiseDecisionQuestion } from './plan-decision';
 
 export {
@@ -62,7 +62,6 @@ export async function maybeAutoApprovePlan(
   opts: { autoAdvance?: boolean; onHeldApproval?: () => Promise<void> } = {},
 ): Promise<PlanAutoApproveResult> {
   const cancellationVersion = getTaskExecutionCancellationVersion(taskId);
-  const userSettings = await prisma.userSettings.findFirst().catch(() => null);
   const task = await prisma.task
     .findUnique({
       where: { id: taskId },
@@ -85,6 +84,21 @@ export async function maybeAutoApprovePlan(
     };
   }
 
+  const retryAfterCritique = async () => {
+    if (getTaskExecutionCancellationVersion(taskId) !== cancellationVersion) return;
+    const later = await maybeAutoApprovePlan(taskId, language, opts);
+    if (later.autoApproved) await opts.onHeldApproval?.();
+  };
+  // NOTE: Before the settings check (#2056): a missed screen change is asked about also when
+  // a person approves plans. Every save path comes through here.
+  const { applyScreenMockPlanBackstop } = await import('./screen-mock/screen-mock-backstop');
+  const screen = await applyScreenMockPlanBackstop(taskId, retryAfterCritique);
+  if (screen.verdict === 'stopped' || screen.verdict === 'deferred') {
+    const status = (screen.status ?? 'plan_created') as PlanAutoApproveResult['newStatus'];
+    return { newStatus: status, autoApproved: false };
+  }
+
+  const userSettings = await prisma.userSettings.findFirst().catch(() => null);
   const isSubtask = task.parentId !== null && task.parentId !== undefined;
   const settingsRecord = userSettings as Record<string, unknown> | null;
   const taskLevel = !!task.autoApprovePlan;
@@ -94,7 +108,9 @@ export async function maybeAutoApprovePlan(
   if (!taskLevel && !globalLevel && !subtaskLevel) {
     return { newStatus: 'plan_created', autoApproved: false };
   }
-  if (await isManualPlanApprovalHeld(taskId)) {
+  // NOTE: Both entrances call the same rejected-since-save judgment (task 1952); the
+  // older hold is stricter (lasts until a human approves), so it stays too.
+  if ((await isManualPlanApprovalHeld(taskId)) || (await isPlanRejectedSinceLastSave(taskId))) {
     return { newStatus: 'plan_created', autoApproved: false };
   }
   // NOTE: The save handler stops waiting for the plan critique after 90s. Approving
@@ -104,11 +120,7 @@ export async function maybeAutoApprovePlan(
   if (hasCritiqueInFlight(taskId)) {
     log.info({ taskId }, '[plan-auto-approve] Plan critique in flight — holding auto-approval');
     void awaitCriticSettled(taskId)
-      .then(async () => {
-        if (getTaskExecutionCancellationVersion(taskId) !== cancellationVersion) return;
-        const later = await maybeAutoApprovePlan(taskId, language, opts);
-        if (later.autoApproved) await opts.onHeldApproval?.();
-      })
+      .then(retryAfterCritique)
       .catch((err) => {
         log.warn({ err, taskId }, '[plan-auto-approve] Held auto-approval failed');
       });
@@ -160,6 +172,9 @@ export async function maybeAutoApprovePlan(
     return { newStatus: 'research_done', autoApproved: false, carvedOut };
   }
   if (growth.verdict !== 'pass') return { newStatus: 'plan_created', autoApproved: false };
+
+  // An unjudged plan stays for a person, after the holds above recorded their reasons.
+  if (screen.verdict === 'unreadable') return { newStatus: 'plan_created', autoApproved: false };
 
   const reason = taskLevel
     ? 'task-level autoApprovePlan setting enabled'

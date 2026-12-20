@@ -14,6 +14,8 @@ import {
   appendKillAudit,
   awaitSpawnIdentity,
   getSpawnIdentity,
+  READ_ASYNC_TIMEOUT_MS,
+  READ_BATCH_MS,
   recordSpawnIdentity,
   spawnIdentity,
   verifiedKill,
@@ -88,8 +90,19 @@ const HANDLE_FALLBACK = new Set([
   'no-identity',
 ]);
 
-/** Max wait at kill time for the spawn-time identity read (plan: 5 s). */
-export const IDENTITY_WAIT_MS = 5_000;
+/** Slack on top of the read budget so the stop never gives up in the same tick the read finishes. */
+export const IDENTITY_WAIT_MARGIN_MS = 800;
+
+/**
+ * Max wait at kill time for the spawn-time identity read.
+ *
+ * NOTE: Derived, not a literal: the read ceiling (READ_ASYNC_TIMEOUT_MS) starts after the batch window
+ * (READ_BATCH_MS), and this wait starts at kill time, never before spawn. So the wait must cover
+ * ceiling + batch window + margin, or it gives up before a slow read that would still succeed (task 1912).
+ * Deriving it keeps it following the ceiling if that is changed. The caller already has its result; only
+ * the stop waits.
+ */
+export const IDENTITY_WAIT_MS = READ_ASYNC_TIMEOUT_MS + READ_BATCH_MS + IDENTITY_WAIT_MARGIN_MS;
 
 type KillableChild = Pick<ChildProcess, 'pid' | 'kill' | 'exitCode' | 'signalCode'>;
 

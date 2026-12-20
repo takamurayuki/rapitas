@@ -250,6 +250,8 @@ module.exports = {
   spawnIdentity: spawns.spawnIdentity,
   spawnRecordForPid: spawns.spawnRecordForPid,
   readIdentityBatched: spawns.readIdentityBatched,
+  READ_ASYNC_TIMEOUT_MS: spawns.READ_ASYNC_TIMEOUT_MS,
+  READ_BATCH_MS: spawns.READ_BATCH_MS,
   readIdentity,
   readIdentitySync,
   bindChildProcess: table.bindChildProcess,

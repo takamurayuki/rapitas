@@ -12,8 +12,13 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { basename, extname, join, relative } from 'path';
 import { buildRunnerCommand, buildScriptTestCommands } from './file-scoped-runner';
-import { buildNodeTestCommand, isNodeTestFile } from './node-test-runner';
+import {
+  buildJoinedNodeTestCommand,
+  buildNodeTestCommandPerFile,
+  isNodeTestFile,
+} from './node-test-runner';
 import { isShellSafePath } from './shell-safe-path';
+import { findMappedTests } from './related-tests-map';
 
 export { detectFileScopedRunner, type FileScopedRunner } from './file-scoped-runner';
 
@@ -33,7 +38,7 @@ const PLAYWRIGHT_IMPORT_RE =
  * Playwright instead would need browsers and a dev server inside the gate;
  * E2E is covered by the runtime browser check and CI.
  */
-function isPlaywrightSpec(projectRoot: string, file: string): boolean {
+export function isPlaywrightSpec(projectRoot: string, file: string): boolean {
   try {
     return PLAYWRIGHT_IMPORT_RE.test(readFileSync(join(projectRoot, file), 'utf8'));
   } catch {
@@ -101,6 +106,8 @@ export function findRelatedTestFiles(projectRoot: string, projectRelFiles: strin
   if (sources.length === 0) return [];
 
   const found = new Set<string>();
+  // Mapped whole-flow tests, in the same absolute form so a convention hit dedupes with them.
+  for (const t of findMappedTests(projectRoot, sources).found) found.add(join(projectRoot, t));
   const allBases = new Set<string>();
 
   for (const src of sources) {
@@ -147,7 +154,7 @@ export function buildFileScopedCommand(
   const nodeFiles = files.filter((f) => isNodeTestFile(projectRoot, f));
   if (nodeFiles.length === 0) return buildRunnerCommand(projectRoot, files, cores);
   const others = files.filter((f) => !nodeFiles.includes(f));
-  const node = buildNodeTestCommand(nodeFiles, cores);
+  const node = buildJoinedNodeTestCommand(projectRoot, nodeFiles, cores);
   return others.length === 0
     ? node
     : `${node} && ${buildRunnerCommand(projectRoot, others, cores)}`;
@@ -222,7 +229,7 @@ export function buildScopedTestCommands(
   if (!scope) return null;
   const { nodeFiles, others, hasNodeTests } = scope;
   const commands = [
-    ...nodeFiles.map((f) => buildNodeTestCommand([f])),
+    ...buildNodeTestCommandPerFile(projectRoot, nodeFiles),
     ...buildScriptTestCommands(
       projectRoot,
       others,
@@ -267,4 +274,26 @@ export function findNotRunTests(
   if (!scope || !scope.hasNodeTests || scope.others.length === 0) return [];
   const commands = buildScriptTestCommands(projectRoot, scope.others, undefined);
   return commands.length === 0 ? scope.others : [];
+}
+
+/**
+ * Tests the map names for the changed sources that do not exist. They are not run and
+ * do not fail the check; the caller records them so a stale map row is noticed.
+ *
+ * @param projectRoot - Nearest package.json dir / プロジェクトルート
+ * @param workdir - The agent's worktree root / worktree ルート
+ * @param relFiles - Changed code files relative to workdir / 変更コードファイル
+ * @returns Missing mapped test files relative to projectRoot / 存在しない対応テスト
+ */
+export function findMissingMappedTests(
+  projectRoot: string,
+  workdir: string,
+  relFiles: string[],
+): string[] {
+  const raw = process.env.RAPITAS_VERIFY_TESTS;
+  if (raw === '0' || raw === 'false') return [];
+  const sources = relFiles
+    .map((f) => relative(projectRoot, join(workdir, f)).replace(/\\/g, '/'))
+    .filter((f) => !TEST_FILE_RE.test(f));
+  return findMappedTests(projectRoot, sources).missing;
 }

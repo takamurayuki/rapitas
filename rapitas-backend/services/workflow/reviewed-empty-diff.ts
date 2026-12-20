@@ -24,6 +24,7 @@ export async function blockReviewedEmptyDiff(
   atStatus = 'verify_done',
 ): Promise<void> {
   const taskId = receipt.taskId;
+  let shortcutWithdrawn: boolean | undefined;
   await withTaskLifecycleLock(taskId, () =>
     db.$transaction(
       async (tx) => {
@@ -57,7 +58,7 @@ export async function blockReviewedEmptyDiff(
         });
         if (stop && (!execution?.startedAt || execution.startedAt <= stop.createdAt))
           throw new Error('Empty-diff block held: stop not resumed');
-        await writeBlockedTaskWithReasonInTx(tx, {
+        const written = await writeBlockedTaskWithReasonInTx(tx, {
           taskId,
           cause: 'verify_no_changes',
           reason: reason || '実装の変更がないため停止しました',
@@ -77,8 +78,13 @@ export async function blockReviewedEmptyDiff(
           if (isBlockedTaskConflict(err)) throw new Error('Empty-diff block held: task changed');
           throw err;
         });
+        shortcutWithdrawn = written.shortcutWithdrawn;
       },
       { isolationLevel: 'Serializable' },
     ),
   );
+  if (shortcutWithdrawn) {
+    const { finishWithdraw } = await import('./no-change-shortcut/withdraw');
+    await finishWithdraw(taskId);
+  }
 }

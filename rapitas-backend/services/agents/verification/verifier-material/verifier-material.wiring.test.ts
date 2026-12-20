@@ -73,6 +73,8 @@ mock.module('../../../../config/logger', () => ({
 }));
 
 const { reviewDiffAdversarially, resetJurorHealth } = await import('../adversarial-diff-review');
+const { collectVerifierMaterial } = await import('./collect-verifier-material');
+const { setImportScannerForTest } = await import('./related-tests-material');
 
 const repo = mkdtempSync(join(tmpdir(), 'verifier-wiring-'));
 const put = (rel: string, body: string) => {
@@ -82,6 +84,27 @@ const put = (rel: string, body: string) => {
 execFileSync('git', ['init', '-q'], { cwd: repo });
 put('src/runner.ts', 'export function run() {\n  updateQueueItem();\n}\n');
 put('src/queue.ts', "export function updateQueueItem() {\n  return 'BODY_NOT_IN_DIFF';\n}\n");
+put(
+  'src/runner.test.ts',
+  "import { run } from './runner';\nit('RUNNER_TEST_NAME_MARK', () => run());\n",
+);
+put(
+  'src/comment.test.ts',
+  "// import { run } from './runner';\nit('COMMENT_ONLY_MARK', () => {});\n",
+);
+put(
+  'src/fixture.test.ts',
+  "const code = `import { run } from './runner';`;\nit('FIXTURE_ONLY_MARK', () => {});\n",
+);
+put(
+  'src/each.test.ts',
+  "import { run } from './runner';\nit.each([[1], [2]])('EACH_MARK %s', () => run());\n",
+);
+put('src/dir/index.ts', 'export const d = 1;\n');
+put('src/dir/local.test.ts', "import { d } from './index';\nit('LOCAL_INDEX_MARK', () => d);\n");
+put('src/dir/sub/dot.test.ts', "import { d } from '..';\nit('DOT_MARK', () => d);\n");
+put('src/directory.test.ts', "import { d } from './dir';\nit('DIRECTORY_MARK', () => d);\n");
+put('src/other.test.ts', "const s = 'runner';\nit('UNRELATED_TEST_NAME_MARK', () => {});\n");
 put('.env.local', 'API_KEY=ENV_SECRET_MARK\n');
 put('src/leak.ts', `export const t = '${fakeGithubToken()}'; // LEAK_MARK\n`);
 afterAll(() => rmSync(repo, { recursive: true, force: true }));
@@ -89,6 +112,7 @@ afterAll(() => rmSync(repo, { recursive: true, force: true }));
 beforeEach(() => {
   reviewerCalls = 0;
   verifierPrompt = '';
+  setImportScannerForTest(undefined);
   resetJurorHealth();
 });
 
@@ -105,6 +129,30 @@ describe('検証席の材料の配線', () => {
   it('入口から計画本文が検証席に届く', async () => {
     await review();
     expect(verifierPrompt).toContain('PLAN_ENTRY_MARK');
+  });
+
+  it('import するテストだけをパスで渡し、test 名は載せない', async () => {
+    await review();
+    expect(verifierPrompt).toContain('src/runner.test.ts');
+    expect(verifierPrompt).toContain('src/each.test.ts');
+    expect(verifierPrompt).not.toContain('src/other.test.ts');
+    // import 文に見えるだけのコメント・テンプレートは import ではない
+    expect(verifierPrompt).not.toContain('src/comment.test.ts');
+    expect(verifierPrompt).not.toContain('src/fixture.test.ts');
+    // 仕様: test 名は指示に載せない
+    expect(verifierPrompt).not.toContain('RUNNER_TEST_NAME_MARK');
+    expect(verifierPrompt).not.toContain('EACH_MARK');
+  });
+
+  it('scanner を読み込めない環境でも検証席の指示に縮退の1行が入る', async () => {
+    // No usable scanner value: the loader's shape check fails, through the real entry.
+    setImportScannerForTest(null);
+    await review();
+    expect(verifierPrompt).toContain('import 解析器を読み込めないため');
+    expect(verifierPrompt).not.toContain('src/runner.test.ts');
+    expect(verifierPrompt).not.toContain('調査済み');
+    // 材料の他の部分は失われない
+    expect(verifierPrompt).toContain('BODY_NOT_IN_DIFF');
   });
 
   it('入口から秘密ファイルは届かない', async () => {
@@ -129,5 +177,42 @@ describe('検証席の材料の配線', () => {
     expect(verifierPrompt).toContain('BODY_NOT_IN_DIFF');
     expect(result.verdict).toBe('hold');
     expect(result.awaitingHuman).toBeTruthy();
+  });
+
+  it('collectVerifierMaterial を直接通しても import するテストだけをパスで渡す', async () => {
+    const material = await collectVerifierMaterial({
+      worktreePath: repo,
+      disputed: [{ severity: 'blocker', summary: 'x', evidence: 'src/runner.ts:2' } as never],
+      changedFiles: ['src/runner.ts'],
+    });
+    expect(material).toContain('src/runner.test.ts');
+    expect(material).not.toContain('src/other.test.ts');
+    expect(material).not.toContain('RUNNER_TEST_NAME_MARK');
+  });
+
+  it('削除済みの追跡ファイルを名指しされても、関連テストとして載せない', async () => {
+    put('src/gone.ts', 'export const g = 1;\n');
+    put('src/gone.test.ts', "import { g } from './gone';\nit('GONE_MARK', () => g);\n");
+    execFileSync('git', ['add', 'src/gone.ts'], { cwd: repo });
+    rmSync(join(repo, 'src/gone.ts'));
+    const material = await collectVerifierMaterial({
+      worktreePath: repo,
+      disputed: [{ severity: 'blocker', summary: 'x', evidence: 'src/gone.ts:1' } as never],
+      changedFiles: ['src/gone.ts'],
+    });
+    expect(material).not.toContain('src/gone.test.ts');
+  });
+
+  it('collectVerifierMaterial はディレクトリ import のテストを一覧に含める', async () => {
+    const material = await collectVerifierMaterial({
+      worktreePath: repo,
+      disputed: [{ severity: 'blocker', summary: 'x', evidence: 'src/dir/index.ts:1' } as never],
+      changedFiles: ['src/dir/index.ts'],
+    });
+    expect(material).toContain('src/directory.test.ts');
+    // 名前を持たない指定子 '..' で index を import するテストも拾う
+    expect(material).toContain('src/dir/sub/dot.test.ts');
+    // 同じディレクトリから ./index で import するテストも拾う
+    expect(material).toContain('src/dir/local.test.ts');
   });
 });

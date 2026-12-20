@@ -2,8 +2,8 @@
  * FileSave Verify Commit/PR — Post-Completion Side Effects
  *
  * Fires the fire-and-forget side effects after a task ACTUALLY completed
- * (telemetry, workflow learning, knowledge extraction, idea extraction,
- * reasoning trace). Not responsible for deciding completion.
+ * (workflow learning, knowledge extraction, idea extraction, reasoning
+ * trace). Not responsible for deciding completion.
  */
 
 import { prisma } from '../../../../config';
@@ -48,10 +48,8 @@ export async function findReasoningTraceExecutionId(taskId: number): Promise<num
  * @param savedContent - The saved verify.md content (idea-extraction input) / 保存された verify.md 本文
  */
 export function runVerifyCompletionSideEffects(taskId: number, savedContent: string): void {
-  // Record the outcome for telemetry + adaptive routing (fire-and-forget).
-  import('../../../../services/workflow/outcome-telemetry')
-    .then(({ recordTaskOutcome }) => recordTaskOutcome(taskId, 'completed'))
-    .catch(() => {});
+  // NOTE: The task outcome is no longer recorded here — the completion write
+  // itself records it (onTaskCompleted), so this path would count it twice.
 
   // Collect workflow learning data asynchronously (fire-and-forget)
   recordWorkflowCompletion(taskId).catch((err) => {

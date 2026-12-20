@@ -11,7 +11,7 @@ import { join, relative, sep } from 'path';
 import { runCmd } from './verify-command-runner';
 import { isShellSafePath } from './shell-safe-path';
 import { stripMachineReadableFences } from './named-tests-fence';
-import { buildScopedTestCommands } from './related-tests';
+import { findUnrunnable } from './unrunnable-tests';
 import { groupByProjectRoot } from './verifier-changed-files';
 import { mergeChecks } from './verifier-project-lint';
 import { testProject } from './verifier-project-typecheck-test';
@@ -205,21 +205,38 @@ export async function resolveNamedTests(
   return { files: [...new Set(files)], unresolved };
 }
 
+/** `files` are workdir-relative, `groups` the same by project root, `problems` one line each. */
+export interface NamedTestInspection {
+  named: boolean;
+  files: string[];
+  groups: Map<string, string[]>;
+  problems: string[];
+}
+
 /**
- * Named files no test command would run (Playwright specs, runners that cannot
- * be scoped to files). testProject drops some of these without a trace, so each
- * file must appear quoted in the commands built for its project (task 1699 F2).
+ * Resolves the named tests and collects every reason they cannot all run.
+ *
+ * @param workdir - Worktree / 作業ツリー
+ * @param texts - Plan body and acceptance criteria / 計画本文と完了条件
+ * @returns Resolved files and problems; runs no test / 解決結果と問題。テストは実行しない
  */
-function findUnrunnable(workdir: string, groups: Map<string, string[]>): string[] {
-  const out: string[] = [];
-  for (const [projectRoot, relFiles] of groups) {
-    const commands = buildScopedTestCommands(projectRoot, workdir, relFiles) ?? [];
-    for (const f of relFiles) {
-      const projectRel = relative(projectRoot, join(workdir, f)).replace(/\\/g, '/');
-      if (!commands.some((c) => c.includes(`"${projectRel}"`))) out.push(f);
-    }
+export async function inspectNamedTests(
+  workdir: string,
+  texts: Array<string | null | undefined>,
+): Promise<NamedTestInspection> {
+  const { names, rejected, separated } = scanNamedTests(texts);
+  if (names.length === 0 && rejected.length === 0) {
+    return { named: false, files: [], groups: new Map(), problems: [] };
   }
-  return out;
+  const { files, unresolved } = await resolveNamedTests(workdir, names);
+  const groups = groupByProjectRoot(workdir, files);
+  const problems = [
+    ...rejected.map((r) => `解決できない名指し: ${JSON.stringify(r)}: 安全なファイル名ではない`),
+    ...(await findShadowed(workdir, separated)).map((a) => `解決できない名指し: ${a}`),
+    ...unresolved.map((u) => `解決できない名指し: ${u}`),
+    ...findUnrunnable(workdir, groups).map((f) => `実行できない名指し: ${f}`),
+  ];
+  return { named: true, files, groups, problems };
 }
 
 /**
@@ -241,17 +258,9 @@ export async function runNamedTests(
   workdir: string,
   texts: Array<string | null | undefined>,
 ): Promise<VerificationCheck | null> {
-  const { names, rejected, separated } = scanNamedTests(texts);
-  if (names.length === 0 && rejected.length === 0) return null;
   if (['0', 'false'].includes(process.env.RAPITAS_VERIFY_TESTS ?? '')) return null;
-  const { files, unresolved } = await resolveNamedTests(workdir, names);
-  const groups = groupByProjectRoot(workdir, files);
-  const problems = [
-    ...rejected.map((r) => `解決できない名指し: ${JSON.stringify(r)}: 安全なファイル名ではない`),
-    ...(await findShadowed(workdir, separated)).map((a) => `解決できない名指し: ${a}`),
-    ...unresolved.map((u) => `解決できない名指し: ${u}`),
-    ...findUnrunnable(workdir, groups).map((f) => `実行できない名指し: ${f}`),
-  ];
+  const { named, groups, problems } = await inspectNamedTests(workdir, texts);
+  if (!named) return null;
   if (problems.length > 0) {
     return {
       name: 'test',

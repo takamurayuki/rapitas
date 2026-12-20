@@ -37,11 +37,9 @@ mock.module('./approval-pause-release', () => ({
   releaseApprovalPause: async () => undefined,
   resolveApprovalPauseFacts: async () => ({}),
 }));
-const startAutoRun = mock(async (_themeId: number) => undefined);
 mock.module('./theme-auto-run-service', () => ({
   resumeAutoRun: async () => undefined,
   finalizeStop: async () => undefined,
-  startAutoRun,
   isAutoResumablePauseStatus: () => false,
 }));
 let concernAvailable = false;
@@ -57,9 +55,20 @@ mock.module('./auto-run-idle-timer', () => ({
   markSelfRefillSucceeded: async () => undefined,
 }));
 
-const { processIdleThemesImpl } = await import('./auto-run-lifecycle');
+const { processIdleThemesImpl } = await import('./auto-run-idle-themes');
 
-const prisma = { task: { count: async () => 0 } } as never;
+const updateMany = mock(async (_args: { where: { themeId: number } }) => ({ count: 1 }));
+const prisma = { task: { count: async () => 0 }, themeAutoRun: { updateMany } } as never;
+/** The only write on this path: the conditional re-arm of a timer-stopped theme. */
+const rearm = {
+  where: {
+    themeId: 7,
+    enabled: false,
+    status: 'idle',
+    idleStoppedAt: new Date('2026-11-01T01:00:00Z'),
+  },
+  data: expect.objectContaining({ enabled: true, status: 'running' }),
+};
 const stopped = (idleStoppedAt: Date | null) =>
   ({
     themeId: 7,
@@ -71,7 +80,7 @@ const stopped = (idleStoppedAt: Date | null) =>
 
 beforeEach(() => {
   concernAvailable = false;
-  startAutoRun.mockClear();
+  updateMany.mockClear();
   attemptCriticalConcernBypass.mockClear();
   promoteBacklogForTheme.mockClear();
 });
@@ -81,18 +90,18 @@ describe('processIdleThemesImpl — stopped themes (#952)', () => {
     concernAvailable = true;
     await processIdleThemesImpl(prisma, [stopped(new Date('2026-11-01T01:00:00Z'))]);
     expect(attemptCriticalConcernBypass).toHaveBeenCalledWith(7);
-    expect(startAutoRun).toHaveBeenCalledWith(7);
+    expect(updateMany).toHaveBeenCalledWith(rearm);
   });
 
   test('a USER-stopped theme stays stopped even with an urgent concern open', async () => {
     concernAvailable = true;
     await processIdleThemesImpl(prisma, [stopped(null)]);
     expect(attemptCriticalConcernBypass).not.toHaveBeenCalled();
-    expect(startAutoRun).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
 
   test('with no concern to promote, a timer-stopped theme stays stopped', async () => {
     await processIdleThemesImpl(prisma, [stopped(new Date('2026-11-01T01:00:00Z'))]);
-    expect(startAutoRun).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
 });

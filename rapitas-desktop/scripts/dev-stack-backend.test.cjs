@@ -174,7 +174,8 @@ test('start refuses while the previous backend is alive', (t) => {
 
 test('a held port refuses the start and retries until it is free', async (t) => {
   const { control, seen, world, tick } = setup(t);
-  world.holders = new Set([4242]);
+  // NOTE: start.cjs ignores its own PID as a holder; a fixed value can collide with the runner PID.
+  world.holders = new Set([process.pid + 1]);
   control.startBackend();
   control.startBackend();
   assert.equal(seen.spawned.length, 0);
@@ -255,7 +256,8 @@ test('an unreachable shutdown API force-stops with the policy dev.js passed', as
 
 test('stop cancels an armed start retry', async (t) => {
   const { control, seen, world, tick } = setup(t);
-  world.holders = new Set([4242]);
+  // NOTE: start.cjs ignores its own PID as a holder; a fixed value can collide with the runner PID.
+  world.holders = new Set([process.pid + 1]);
   control.startBackend();
   await control.stopBackendCompletely();
   world.holders = new Set();
@@ -357,5 +359,13 @@ test('hot restart holds both guards, then releases them and stamps the time', as
   assert.deepEqual(during, [[true, true]]);
   assert.deepEqual([state.isHotRestarting, state.isBackendRestarting], [false, false]);
   assert.equal(state.lastRestartCompletedAt, 1_000_000);
+  assert.equal(seen.spawned.length, 1);
+});
+
+test('a holder that is this process does not refuse the start', (t) => {
+  const { control, seen, world } = setup(t);
+  // start.cjs drops its own PID from the holders, so a held port owned by us must not block the start.
+  world.holders = new Set([process.pid]);
+  control.startBackend();
   assert.equal(seen.spawned.length, 1);
 });

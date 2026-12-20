@@ -21,6 +21,7 @@ import {
   buildScreenMockQuestion,
   type ScreenMockMeta,
 } from './screen-mock-question';
+import { buildSingleQuestion } from './screen-mock-single';
 import { judgeDelegationEligibility } from '../../supervision/delegation/delegation-exclusion';
 
 const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
@@ -63,6 +64,7 @@ mock.module('../auto-run/parallel/theme-active-set', () => ({
 }));
 
 const { healStaleQuestionAutoAnswer } = await import('../workflow-reconciler-question-auto-answer');
+const { classifyStaleQuestion } = await import('../question-timeout/question-timeout-classify');
 
 const mocks = [1, 2, 3].map((n) => ({
   id: `mock-${n}`,
@@ -171,5 +173,94 @@ describe('screen mock question — delegation', () => {
       task: { autoRunExcluded: false, stopping: false, themePaused: false },
     });
     expect(verdict.ok).toBe(false);
+  });
+});
+
+// #1965: the one-mock check, with the largest comments the answer step lets through.
+const element = {
+  path: Array(40).fill(7),
+  tag: 'abcdefghij12',
+  text: 'あ'.repeat(120),
+  outer: '<div>' + 'い'.repeat(300) + '</div>',
+};
+const bigComment = {
+  text: 'う'.repeat(1000),
+  target: {
+    rect: { x: 1, y: 2, w: 3, h: 4 },
+    doc: { w: 100, h: 200 },
+    partial: true,
+    more: 9,
+    elements: Array.from({ length: 10 }, () => element),
+  },
+};
+const singleMeta = (comments: unknown[]): ScreenMockMeta =>
+  ({
+    round: 2,
+    state: 'ready',
+    questionId: 'screen-mock-r2',
+    mocks: [
+      { id: 'mock-1', summary: '1枚', html: '<!doctype html><p>' + 'え'.repeat(8000) + '</p>' },
+    ],
+    rejections: [],
+    variant: 'single',
+    baseRound: 1,
+    sourceKey: 'mock-2',
+    comments,
+  }) as ScreenMockMeta;
+const classifyInput = (content: string) => ({
+  content,
+  themeAutoRunStopped: false,
+  adoptedCount: 0,
+  overrideHold: false,
+});
+
+describe('one-mock check question — timeout', () => {
+  it('single question never adopts', async () => {
+    const content = buildSingleQuestion(singleMeta([bigComment]), 'タスク');
+    for (const minutes of [16, 240, 100_000]) {
+      db = createFakeDb(() => new Date(T0));
+      seed(content);
+      expect((await run(minutes)).autoAnswered).toBe(0);
+    }
+    expect(applyMock).not.toHaveBeenCalled();
+    // With a recommendation added, the marks alone still hold it.
+    const recommended = content.replace(
+      /"freeTextRequired":false/,
+      '"freeTextRequired":false,"recommended":"proceed","recommendedReason":"x"',
+    );
+    expect(classifyStaleQuestion(classifyInput(recommended)).action).not.toBe('adopt');
+    expect(classifyStaleQuestion(classifyInput(content)).action).not.toBe('adopt');
+    // The same question with the marks removed is what would be adopted: the marks hold it.
+    db = createFakeDb(() => new Date(T0));
+    seed(unmarked(content));
+    expect((await run(16)).autoAnswered).toBe(1);
+  });
+
+  it('is never answered under delegation', () => {
+    const content = buildSingleQuestion(singleMeta([bigComment]), 'タスク');
+    const verdict = judgeDelegationEligibility({
+      activeKinds: new Set(['design_choice', 'criteria_adoption', 'free_text_goal']),
+      pauseCause: 'screen_mock_question',
+      questionKind: 'execution_continuation',
+      content,
+      shadow: {
+        state: 'pending',
+        questionSha256: createHash('sha256').update(content).digest('hex'),
+        bodyTruncated: false,
+        variants: [] as never,
+      },
+      task: { autoRunExcluded: false, stopping: false, themePaused: false },
+    });
+    expect(verdict.ok).toBe(false);
+  });
+
+  it('max size body classifies under one second', () => {
+    // 40 comments is the most a conversation can hold: 20 per answer, 40 in all.
+    const content = buildSingleQuestion(singleMeta(Array(40).fill(bigComment)), 'タスク');
+    expect(content.length).toBeGreaterThan(250_000);
+    const started = performance.now();
+    const decision = classifyStaleQuestion(classifyInput(content));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(decision.action).not.toBe('adopt');
   });
 });

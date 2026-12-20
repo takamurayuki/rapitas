@@ -285,8 +285,26 @@ it('全10理由の件数と二層会計を固定データで確認する', () =>
   }
 });
 
+// NOTE: Split in two because js/regex/missing-regexp-anchor flags one alternation whose branches are anchored unevenly; the OR keeps the matched set identical.
+const RE_IMPORT_LINE = /^\s*import\b/;
+const RE_FROM_CLAUSE = /from\s+['"]/;
+/** Whether a source line is an import statement or the `from '...'` tail of a multi-line one. */
+function isImportLine(line: string): boolean {
+  return RE_IMPORT_LINE.test(line) || RE_FROM_CLAUSE.test(line);
+}
+
 it('the scoring module imports no prisma', () => {
   const src = readFileSync(new URL('./supervisor-agreement-scoring.ts', import.meta.url), 'utf8');
-  const imports = src.split('\n').filter((l) => /^\s*import\b|from\s+['"]/.test(l));
+  const imports = src.split('\n').filter(isImportLine);
   expect(imports.join('\n')).not.toMatch(/prisma|database/i);
+});
+
+it('isImportLine truth table', () => {
+  expect(isImportLine("import x from 'y'")).toBe(true);
+  expect(isImportLine('  import z')).toBe(true);
+  expect(isImportLine('} from "z"')).toBe(true);
+  expect(isImportLine("xfrom '")).toBe(true);
+  expect(isImportLine('const a = 1')).toBe(false);
+  expect(isImportLine('// comment')).toBe(false);
+  expect(isImportLine('')).toBe(false);
 });

@@ -7,6 +7,7 @@ import { prisma } from '../../../config/database';
 import { getAgentConfigAuditLogs, getRecentAuditLogs } from '../../../utils/agent/agent-audit-log';
 import { parseId } from '../../../middleware/error-handler';
 import { NOT_REVIEW_COST_ROW } from '../../../services/agents/review-cost-rows';
+import { NOT_TOOL_USAGE } from '../../../services/agents/tool-usage-log';
 
 /**
  * Safe cast type for AgentExecution fields that exist in DB but are not in Prisma's generated types.
@@ -69,11 +70,12 @@ export const taskExecutionLogsRouter = new Elysia({ prefix: '/tasks' })
               take: singleExecutionMode ? 1 : 50,
               include: {
                 executionLogs: {
-                  where: singleExecutionMode
-                    ? afterSequence
+                  where: {
+                    ...NOT_TOOL_USAGE,
+                    ...(singleExecutionMode && afterSequence
                       ? { sequenceNumber: { gt: afterSequence } }
-                      : {}
-                    : {},
+                      : {}),
+                  },
                   orderBy: { sequenceNumber: 'asc' },
                 },
               },

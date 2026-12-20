@@ -212,7 +212,6 @@ const waits: Array<[string, () => Promise<unknown>, () => Promise<unknown>]> = [
     },
     () => updateA({ workflowStatus: 'draft' }),
   ],
-  ['[Security] title', () => updateA({ title: '[Security] A' }), () => updateA({ title: 'A' })],
   [
     'cost halt',
     () => updateA({ haltReason: 'budget_cost_exceeded' }),

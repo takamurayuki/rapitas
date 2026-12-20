@@ -6,6 +6,10 @@
  * Types and constants only; no I/O.
  */
 import type { InvalidChoice } from '../../assistant/evidence/choice-format';
+import type {
+  DeviationReplacement,
+  DeviationSource,
+} from '../../assistant/evidence/recommendation-guard';
 import type { AnswerRecordReadDb, TransitionRow } from '../answer-records/answer-record-collect';
 import type { AnswerRecordTx } from '../answer-records/answer-record-store';
 import type { RecordCategory } from '../answer-records/answer-record-types';
@@ -51,11 +55,37 @@ export interface ShadowVariant {
   text: string;
   /** Only with `invalid_choice`; rows stored before task 1793 lack it. */
   invalidChoice?: InvalidChoice;
+  /** Departures from the recommendation that were kept, with their source (task 1934). */
+  deviationSources?: DeviationSource[];
+  /** Departures replaced by the recommendation for lack of a source; keeps the original choice. */
+  deviationReplacements?: DeviationReplacement[];
+  /** Why the operational facts were not given to this draft; absent when they were. */
+  operationalFactsUnavailable?: string;
 }
 
 export interface ShadowVerdict {
   verdict: VerdictValue;
   reason: string | null;
+}
+
+/** Who moved off the recommended option on one question. */
+export type DeviationKind =
+  | 'match'
+  | 'operator_deviated'
+  | 'rapi_deviated'
+  | 'both_deviated'
+  | 'no_recommendation';
+
+/** One question of a judged draft: both choices, the recommendation and the kind. */
+export interface QuestionDeviation {
+  questionId: string;
+  /** ラピ's key; null when the draft escalated. */
+  rapi: string | null;
+  /** The operator's key. */
+  actual: string;
+  /** Recommended key; null when the question had none. */
+  recommended: string | null;
+  kind: DeviationKind;
 }
 
 /** Stored as `AssistantAction.resultJson`, one row per question pause. */
@@ -78,6 +108,8 @@ export interface ShadowRow {
   closedReason: ShadowClosedReason | null;
   answeredAt: string | null;
   judgedAt: string | null;
+  /** Per question kinds of a judged row; absent on rows judged before task 1933. */
+  deviations?: Record<ShadowVariantName, QuestionDeviation[]>;
   /** True when the drafts were made after the operator's answer. */
   backfilled?: boolean;
   /** Set on a missed row that will never be drafted. */

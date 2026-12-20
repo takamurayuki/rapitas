@@ -27,6 +27,7 @@ import {
   takeSetupFailure,
   type MeasuredFileResult,
 } from './test-triage-measured';
+import { attributeWithoutBaseline, type findAddedTestFiles } from './test-triage-attribution';
 
 // NOTE: Re-exported so existing importers of these names keep working after the split (task 1864).
 export {
@@ -63,6 +64,8 @@ export interface TriageResult {
   passedCount?: number;
   /** Why `passedCount` is missing (first unreadable file). */
   unreadableReason?: string;
+  /** Set only without a baseline: failing files that could not be attributed. */
+  unattributed?: string[];
 }
 
 /**
@@ -81,6 +84,11 @@ export interface TriageRunnerOpts {
   setupWorktreeFn?: (dir: string) => Promise<boolean | 'no-manifest'>;
   /** Wait between baseline create/setup retries (ms). Tests pass 0 to skip the wait. */
   retryDelayMs?: number;
+  /** Branch the worktree was cut from; decides which files count as added. */
+  preferredBaseBranch?: string | null;
+  findAddedFilesFn?: typeof findAddedTestFiles;
+  /** Receives the files that failed one by one (a null result cannot carry them). */
+  onCurrentFailing?: (files: string[]) => void;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -112,9 +120,10 @@ function sumCounts(
 
 /**
  * Classifies failing tests as pre-existing or agent-introduced by running them
- * against the merge-base worktree. Returns null when the baseline comparison is
- * INDETERMINATE (infrastructure failure after retries) — the caller must treat
- * that as "could not attribute", NOT as "all failures are new" (task 659).
+ * against the merge-base worktree. When that comparison is unavailable
+ * (infrastructure failure after retries), failing files this change added are still
+ * new failures (task 2144); with none the result is null, which the caller must
+ * treat as "could not attribute", NOT as "all failures are new" (task 659).
  *
  * Strategy:
  * 1. Run each scoped test individually to determine currentFailing.
@@ -127,7 +136,7 @@ function sumCounts(
  * @param workdir - Agent's worktree root / エージェントの worktree ルート
  * @param scopedTestFiles - Test files in scope (relative to projectRoot) / スコープ内テスト
  * @param opts - Injectable dependencies for testing / テスト用依存性注入
- * @returns Classification, or null when indeterminate / 分類結果、判定不能時 null
+ * @returns Classification, or null when nothing can be attributed / 分類結果、判定不能時 null
  */
 export async function triageTestFailures(
   projectRoot: string,
@@ -163,18 +172,27 @@ export async function triageTestFailures(
     return { preExisting: [], newFailures: [], ...sumCounts(passing) };
   }
 
+  opts?.onCurrentFailing?.(currentFailing);
   log.info({ currentFailing }, 'test-triage: found failing tests, starting baseline comparison');
+  const withoutBaseline = () =>
+    attributeWithoutBaseline(
+      workdir,
+      projectRoot,
+      currentFailing,
+      opts?.preferredBaseBranch,
+      opts?.findAddedFilesFn,
+    );
 
   // Step 2: resolve merge-base commit and main repo root
   const baseCommit = await resolveBase(workdir);
   if (!baseCommit) {
     log.warn({ workdir }, 'test-triage: cannot resolve merge-base, triage indeterminate');
-    return null;
+    return await withoutBaseline();
   }
   const mainRepoRoot = await getMainRoot(workdir);
   if (!mainRepoRoot) {
     log.warn({ workdir }, 'test-triage: cannot resolve main repo root, triage indeterminate');
-    return null;
+    return await withoutBaseline();
   }
 
   let baselineDir = newBaselineDir(mainRepoRoot);
@@ -191,7 +209,7 @@ export async function triageTestFailures(
           { baselineDir, attempts: attempt, ...takeSetupFailure(baselineDir) },
           'test-triage: baseline worktree creation failed after retries, triage indeterminate',
         );
-        return null;
+        return await withoutBaseline();
       }
       log.warn(
         { baselineDir, attempt },
@@ -215,14 +233,14 @@ export async function triageTestFailures(
           { baselineDir },
           'test-triage: baseline has no project manifest, triage indeterminate',
         );
-        return null;
+        return await withoutBaseline();
       }
       if (attempt >= BASELINE_INFRA_ATTEMPTS) {
         log.warn(
           { baselineDir, attempts: attempt, ...takeSetupFailure(baselineDir) },
           'test-triage: baseline setup failed after retries, triage indeterminate',
         );
-        return null;
+        return await withoutBaseline();
       }
       log.warn({ baselineDir, attempt }, 'test-triage: baseline setup failed, retrying');
       await sleep(retryDelayMs);
@@ -251,7 +269,7 @@ export async function triageTestFailures(
     return { ...result, ...sumCounts(passing) };
   } catch (err) {
     log.warn({ err }, 'test-triage: unexpected error during triage, triage indeterminate');
-    return null;
+    return await withoutBaseline();
   } finally {
     clearSetupFailure(baselineDir);
     if (baselineCreated) {

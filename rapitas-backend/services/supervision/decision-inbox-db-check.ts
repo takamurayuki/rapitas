@@ -2,14 +2,13 @@
  * Decision inbox: database-only re-checks
  *
  * The parts of "does this task wait on a person?" that the database alone can
- * answer (a cost halt, a `[Security]` title, a gated or security question),
+ * answer (a cost halt, a gated or security question),
  * and a fingerprint of the open PR rows tied to a task. Both read through any
  * client — including a transaction — so a release can re-check them after it
  * has taken the Task row's write order (task 1537 verify, F1). GitHub is never
  * read here; the PR judgement stays outside transactions.
  */
 import { questionNeedsHuman } from './decision-inbox-question';
-import { SECURITY_TITLE_PREFIX } from './decision-inbox-security';
 import { BUDGET_COST_HALT_REASON, type DecisionKind } from './decision-inbox-types';
 
 /** The delegates the checks read; satisfied by the Prisma client and by a transaction. */
@@ -64,7 +63,7 @@ const TASK_SELECT = {
  *
  * @param db - Client or transaction / クライアントまたはトランザクション
  * @param taskId - Task to check / 対象タスク
- * @returns Pending kinds among budgetHalt, securitySpec, specDecision / DBだけで分かる判断待ち
+ * @returns Pending kinds among budgetHalt, specDecision / DBだけで分かる判断待ち
  */
 export async function findDbPendingKinds(
   db: DecisionDbReader,
@@ -74,7 +73,6 @@ export async function findDbPendingKinds(
   if (!task || task.status === 'done' || task.status === 'cancelled') return [];
   const kinds = new Set<DecisionKind>();
   if (task.parentId == null && task.haltReason === BUDGET_COST_HALT_REASON) kinds.add('budgetHalt');
-  if (task.title.startsWith(SECURITY_TITLE_PREFIX)) kinds.add('securitySpec');
   if (task.workflowStatus === 'awaiting_question') {
     const file = await db.workflowFile.findFirst({
       where: { taskId, fileType: 'question' },

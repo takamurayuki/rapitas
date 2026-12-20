@@ -82,22 +82,12 @@ async function withTxRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
  */
 export function createPrismaInboxStore(db: PrismaInstance = defaultPrisma): InboxStore {
   const budgetWhere = { parentId: null, status: UNFINISHED, haltReason: BUDGET_COST_HALT_REASON };
-  const securityWhere = { status: UNFINISHED, title: { startsWith: '[Security]' } };
   return {
     findHaltedTasks: () =>
       pageAll((afterId) =>
         db.task.findMany({
           where: { ...budgetWhere, id: { gt: afterId } },
           select: { id: true, title: true, haltReason: true },
-          orderBy: { id: 'asc' },
-          take: PAGE,
-        }),
-      ),
-    findSecurityTitledTasks: () =>
-      pageAll((afterId) =>
-        db.task.findMany({
-          where: { ...securityWhere, id: { gt: afterId } },
-          select: { id: true, title: true },
           orderBy: { id: 'asc' },
           take: PAGE,
         }),

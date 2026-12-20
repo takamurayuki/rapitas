@@ -27,6 +27,9 @@ import { loadCiRepairJudgeSection } from './ci-repair-round/judge-section';
 import { buildGroundTruthBlock } from './verifier-ground-truth';
 import { buildChosenMockSection } from './screen-mock/screen-mock-context';
 import { buildReportBodySection } from './report-deliverable/report-body';
+import { buildFiledTasksSection } from './filed-tasks-verifier-section';
+import { buildVisualDirectionSection } from './visual-direction/visual-direction-document';
+import { buildVisualRulesSection } from './visual-direction/visual-rules-task';
 import { claimTemplateGapSection } from './verifier-claim-template-section';
 import { PromptSections } from './resume-prompt/prompt-sections';
 import { buildDiffSubstitute } from './resume-prompt/resume-prompt-body';
@@ -131,10 +134,16 @@ Preserve command exit codes before formatting output: piping a command into tail
   }
   const chosenMock = await buildChosenMockSection(taskId, 'verifier', language); // 1914
   if (chosenMock) ctx += sections.add('chosenMock', `\n\n${chosenMock}`);
+  const visual = await buildVisualDirectionSection(taskId, 'verifier', language); // 2061
+  if (visual) ctx += sections.add('visualDirection', `\n\n${visual}`);
+  const rules = await buildVisualRulesSection(taskId, task.title, 'verifier', language); // 2064
+  if (rules) ctx += sections.add('visualRules', `\n\n${rules}`);
   const report = await buildReportBodySection(taskId, language);
   if (report) ctx += sections.add('reportBody', `\n\n${report}`);
-  // Append the branch diff so the verifier reviews ACTUAL changes, using the
-  // agent's worktree and getDiff's merge-base. (The old `git diff HEAD~1` at
+  const filed = await buildFiledTasksSection(taskId, language); // 2120
+  if (filed) ctx += sections.add('filedTasks', `\n\n${filed}`);
+  // Name the branch's changed files and how to diff them, so the verifier reviews
+  // ACTUAL changes, using the agent's worktree and getDiff's merge-base. (The old `git diff HEAD~1` at
   // process.cwd() was wrong: it diffed the main checkout, not the worktree,
   // and assumed exactly one commit.) Only run when a worktree session exists
   // — diffing the live checkout (cwd) is both wrong and expensive (it would
@@ -172,16 +181,12 @@ Preserve command exit codes before formatting output: piping a command into tail
       ).catch(() => []);
       const { fingerprintDiff } = await import('../agents/verification/review-diff-fingerprint');
       measuredDiffFingerprint = fingerprintDiff(records);
-      const patches = records
-        .map((r) => r.patch)
-        .filter((p): p is string => !!p && p.trim().length > 0)
-        .join('\n');
-      const fallbackList = records
-        .map((r) => `${r.status}\t${r.filename} (+${r.additions}/-${r.deletions})`)
-        .join('\n');
-      const diffText = patches || fallbackList;
-      if (diffText.trim()) {
-        diffBlock = `${texts.diffHeader}\n\n\`\`\`diff\n${diffText.substring(0, 50000)}\n\`\`\``;
+      // NOTE: Task 2071 removed the pasted diff body: a verifier with tools re-reads it
+      // on every tool call. Tool-less API verifiers get it in verifier-api-diff-section.ts.
+      if (records.length > 0) {
+        diffBlock = buildDiffSubstitute(records, preferredBaseBranchForContext, language, {
+          withLineCounts: true,
+        });
         const substitute = buildDiffSubstitute(records, preferredBaseBranchForContext, language);
         ctx += sections.add('diff', `\n\n${diffBlock}`, { policy: 'replace', substitute });
       }

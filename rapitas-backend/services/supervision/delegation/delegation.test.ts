@@ -53,11 +53,11 @@ function designMd(
   return `# 実装フェーズからの質問\n\n${body}\n\n\`\`\`json:options\n${JSON.stringify(block, null, 2)}\n\`\`\`\n`;
 }
 
-const criteriaMd = (proposed = ['テストが通る']) =>
+const criteriaMd = (added = 'テストが通る') =>
   reviewQuestion('タスク', ['動く', '速い'], {
     verdict: 'revise',
     findings: [{ index: 0, kind: 'unverifiable', problem: '作業中に確かめられない' }],
-    proposed,
+    proposed: ['動く', '速い', added],
   } as Parameters<typeof reviewQuestion>[2]);
 
 function shadowFor(content: string, picks: [string, string][], over: Partial<ShadowRow> = {}) {
@@ -91,6 +91,7 @@ function design(over: Partial<EligibilityInput> = {}, md = designMd()): Eligibil
     content: md,
     shadow: shadowFor(md, [['q1', 'B']]),
     task: TASK,
+    criteriaRevisionCurrent: false,
     ...over,
   };
 }
@@ -102,6 +103,7 @@ function criteria(over: Partial<EligibilityInput> = {}, md = criteriaMd()): Elig
     content: md,
     shadow: shadowFor(md, [['criteria', 'adopt']]),
     task: TASK,
+    criteriaRevisionCurrent: true,
     ...over,
   };
 }
@@ -271,6 +273,16 @@ const CASES: [string, EligibilityInput, string][] = [
     ]),
     'revision_route',
   ],
+  ...[[{ from: '動く', to: '速く動く' }], []].map(
+    (criteriaChanges): [string, EligibilityInput, string] => [
+      `option rewrites the criteria (${criteriaChanges.length})`,
+      withShadow(
+        designMd('x', [opt('A', 'a', { planImpact: 'none', criteriaChanges }), opt('B', 'b')]),
+        [['q1', 'B']],
+      ),
+      'revision_route',
+    ],
+  ),
   // Excluded subjects, in plain and paraphrased wording.
   ['マイグレーションで列を追加する', saying('マイグレーションで列を追加するか'), 'schema'],
   ['schema を変える', saying('schema を変える'), 'schema'],
@@ -330,12 +342,23 @@ const CASES: [string, EligibilityInput, string][] = [
   ],
   [
     'an excluded word in the proposed criteria',
-    criteria({}, criteriaMd(['スキーマを変えない'])),
+    criteria({}, criteriaMd('スキーマを変えない')),
     'schema',
   ],
 ];
 
 describe('judgeDelegationEligibility (acceptance criterion 1)', () => {
+  test('版が一致しない採用は代理回答しない', () => {
+    const stale = judgeDelegationEligibility(criteria({ criteriaRevisionCurrent: false }));
+    expect(stale.ok ? 'ok' : stale.reason).toBe('criteria_changed');
+    // Keeping the current criteria overwrites nothing, so the version does not matter.
+    const keep = criteria({
+      criteriaRevisionCurrent: false,
+      shadow: shadowFor(criteriaMd(), [['criteria', 'keep']]),
+    });
+    expect(judgeDelegationEligibility(keep).ok).toBe(true);
+  });
+
   test.each(CASES)('%s → %s', (_name, input, expected) => {
     const result = judgeDelegationEligibility(input);
     expect(result.ok ? 'ok' : result.reason).toBe(expected);

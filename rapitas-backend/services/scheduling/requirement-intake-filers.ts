@@ -17,11 +17,16 @@ import {
   toBootstrapTaskPayload,
   BOOTSTRAP_TASK_PREFIX,
 } from '../organization/project-bootstrap-task';
+import { detectBootstrapPackageManager } from '../organization/project-bootstrap-package-manager';
 import { toSpecGateTaskPayload, SPEC_GATE_TASK_PREFIX } from '../organization/spec-gate-task';
 import { toScreenTaskPayload, screenTaskTitle } from '../organization/screen-task-payload';
 import type { SpecFinding } from '../organization/spec-consistency';
 import type { ScreenTaskSpec } from '../organization/screen-task-plan';
 import type { RequirementIntakeDeps } from './requirement-intake-types';
+import {
+  readScaffoldCheckRecord,
+  type ScaffoldCheckRecord,
+} from '../organization/scaffold-check-record';
 
 const log = createLogger('scheduling:requirement-intake');
 
@@ -43,6 +48,20 @@ export function hasBootstrapTaskFiled(existing: readonly string[]): boolean {
 export function projectNameOf(workingDirectory: string): string {
   const parts = workingDirectory.replace(/[\\/]+$/, '').split(/[\\/]/);
   return parts[parts.length - 1] || workingDirectory;
+}
+
+/**
+ * Reads the install/check record; any failure means "no record" so filing is never blocked.
+ *
+ * @param workingDirectory - Project root / プロジェクトルート
+ * @returns The record, or null / 記録、無ければ null
+ */
+function readScaffoldCheckSafely(workingDirectory: string): ScaffoldCheckRecord | null {
+  try {
+    return readScaffoldCheckRecord(workingDirectory);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -85,6 +104,8 @@ export async function fileBootstrapTask(
     projectName: projectNameOf(workingDirectory),
     design,
     hasManifest: state.hasManifest,
+    scaffoldCheck: readScaffoldCheckSafely(workingDirectory),
+    packageManager: detectBootstrapPackageManager(workingDirectory),
   });
   try {
     const task = await deps.createTask(payload);
@@ -171,6 +192,7 @@ export function unfiledScreens(
  * @param outOfScope - Document-level non-goals / スコープ外の項目
  * @param limit - How many may be filed this run / 今回起票してよい件数
  * @param deps - Injected collaborators / 注入された依存
+ * @param visualRules - The project has visual rules / 見た目の決まりがあるか
  * @returns How many were filed / 起票した件数
  */
 export async function fileScreenTasks(
@@ -179,11 +201,13 @@ export async function fileScreenTasks(
   outOfScope: readonly string[],
   limit: number,
   deps: RequirementIntakeDeps,
+  visualRules = false,
 ): Promise<number> {
   let filed = 0;
   for (const spec of screens.slice(0, Math.max(0, limit))) {
     try {
-      const task = await deps.createTask(toScreenTaskPayload(spec, { themeId, outOfScope }));
+      const ctx = { themeId, outOfScope, visualRules };
+      const task = await deps.createTask(toScreenTaskPayload(spec, ctx));
       if (!task) continue;
       filed += 1;
       log.info({ themeId, screen: spec.name }, 'Filed screen task from requirements.md');

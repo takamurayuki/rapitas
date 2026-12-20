@@ -232,14 +232,17 @@ describe('loadMeasuredVerification', () => {
     await finishWith(7, 'run-loop-a', { reusedFromRunId: 'run-loop-b' });
     await finishWith(7, 'run-loop-b', { reusedFromRunId: 'run-loop-a' });
     await finishWith(7, 'run-deep-0', { acceptanceCriteria: ['a', 'b'] });
-    for (let i = 1; i <= 4; i += 1) {
+    // NOTE: The hop cap is 50 (MAX_REUSE_HOPS, raised from 3 so long reuse chains resolve).
+    for (let i = 1; i <= 51; i += 1) {
       await finishWith(7, `run-deep-${i}`, { reusedFromRunId: `run-deep-${i - 1}` });
     }
-    for (const runId of ['run-loop-a', 'run-deep-4']) {
+    for (const runId of ['run-loop-a', 'run-deep-51']) {
       const content = withRows(runId, 1);
       const measured = await loadMeasuredVerification(7, content);
       expect(measured?.job?.acceptanceCriteria).toBeUndefined();
       expect(validateVerify(content, undefined, measured).ok).toBe(true);
     }
+    const atCap = await loadMeasuredVerification(7, withRows('run-deep-50', 1, 2));
+    expect(atCap?.job?.acceptanceCriteria).toEqual(['a', 'b']);
   });
 });

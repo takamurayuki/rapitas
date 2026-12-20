@@ -92,7 +92,9 @@ describe('非コード変更の自己検証から実ゲートまで', () => {
   test.each(['rapitas-backend/.env.example', 'docs/guide.md', ''])(
     '変更パス %s を終了イベントと見落としに保持する（空文字は変更なし）',
     async (file) => {
-      const repo = makeCatalogRepo({}, { withScripts: false });
+      // NOTE: A docs-only change passes only where the project has a docs check of its own.
+      const pkg = JSON.stringify({ private: true, scripts: { 'check:docs': 'node --version' } });
+      const repo = makeCatalogRepo({ 'package.json': pkg }, { withScripts: false });
       try {
         if (file) repo.write(file, '# 説明を更新\n');
         const runId = 'non-code-run';

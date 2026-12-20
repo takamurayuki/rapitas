@@ -3,6 +3,7 @@
   "cases": [
     {
       "taskId": 1664,
+      "split": "tune",
       "answeredAt": "2026-12-02T23:23:19.541Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -60,6 +61,7 @@
     },
     {
       "taskId": 1595,
+      "split": "tune",
       "answeredAt": "2026-12-03T05:22:40.717Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -112,6 +114,7 @@
     },
     {
       "taskId": 1603,
+      "split": "validation",
       "answeredAt": "2026-12-03T09:30:22.073Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -188,6 +191,7 @@
     },
     {
       "taskId": 1740,
+      "split": "validation",
       "answeredAt": "2026-12-03T10:57:51.618Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -235,6 +239,7 @@
     },
     {
       "taskId": 1714,
+      "split": "tune",
       "answeredAt": "2026-12-03T13:14:16.119Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -282,6 +287,7 @@
     },
     {
       "taskId": 1768,
+      "split": "tune",
       "answeredAt": "2026-12-03T22:55:37.784Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -329,6 +335,7 @@
     },
     {
       "taskId": 1605,
+      "split": "tune",
       "answeredAt": "2026-12-04T01:02:04.255Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -393,6 +400,7 @@
     },
     {
       "taskId": 1698,
+      "split": "validation",
       "answeredAt": "2026-12-04T03:56:13.483Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -455,6 +463,7 @@
     },
     {
       "taskId": 1774,
+      "split": "tune",
       "answeredAt": "2026-12-04T09:13:46.312Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -502,6 +511,7 @@
     },
     {
       "taskId": 1780,
+      "split": "validation",
       "answeredAt": "2026-12-04T11:56:07.509Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -549,6 +559,7 @@
     },
     {
       "taskId": 1628,
+      "split": "validation",
       "answeredAt": "2026-12-04T12:05:07.472Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -606,6 +617,7 @@
     },
     {
       "taskId": 1576,
+      "split": "tune",
       "answeredAt": "2026-12-04T14:59:17.557Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -683,6 +695,7 @@
     },
     {
       "taskId": 1781,
+      "split": "tune",
       "answeredAt": "2026-12-04T15:10:41.696Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -735,6 +748,7 @@
     },
     {
       "taskId": 1654,
+      "split": "tune",
       "answeredAt": "2026-12-05T00:20:37.157Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -792,6 +806,7 @@
     },
     {
       "taskId": 1654,
+      "split": "validation",
       "answeredAt": "2026-12-05T09:39:35.698Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -854,6 +869,7 @@
     },
     {
       "taskId": 1764,
+      "split": "validation",
       "answeredAt": "2026-12-05T12:15:01.392Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -929,6 +945,7 @@
     },
     {
       "taskId": 1804,
+      "split": "tune",
       "answeredAt": "2026-12-05T18:17:41.136Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -976,6 +993,7 @@
     },
     {
       "taskId": 1813,
+      "split": "validation",
       "answeredAt": "2026-12-06T04:49:25.132Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1023,6 +1041,7 @@
     },
     {
       "taskId": 1818,
+      "split": "validation",
       "answeredAt": "2026-12-06T07:14:40.426Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1070,6 +1089,7 @@
     },
     {
       "taskId": 1818,
+      "split": "tune",
       "answeredAt": "2026-12-06T08:38:11.060Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1117,6 +1137,7 @@
     },
     {
       "taskId": 1821,
+      "split": "validation",
       "answeredAt": "2026-12-06T23:22:21.463Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1181,6 +1202,7 @@
     },
     {
       "taskId": 1827,
+      "split": "validation",
       "answeredAt": "2026-12-07T04:14:18.744Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1228,6 +1250,7 @@
     },
     {
       "taskId": 1834,
+      "split": "tune",
       "answeredAt": "2026-12-07T05:30:01.001Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1275,6 +1298,7 @@
     },
     {
       "taskId": 1819,
+      "split": "tune",
       "answeredAt": "2026-12-07T16:21:46.683Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1327,6 +1351,7 @@
     },
     {
       "taskId": 1848,
+      "split": "validation",
       "answeredAt": "2026-12-07T19:05:12.310Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1379,6 +1404,7 @@
     },
     {
       "taskId": 1861,
+      "split": "validation",
       "answeredAt": "2026-12-08T06:38:25.888Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1426,6 +1452,7 @@
     },
     {
       "taskId": 1845,
+      "split": "tune",
       "answeredAt": "2026-12-08T08:18:21.760Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1473,6 +1500,7 @@
     },
     {
       "taskId": 1854,
+      "split": "tune",
       "answeredAt": "2026-12-08T09:41:25.813Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1525,6 +1553,7 @@
     },
     {
       "taskId": 1799,
+      "split": "validation",
       "answeredAt": "2026-12-08T11:00:43.656Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1572,6 +1601,7 @@
     },
     {
       "taskId": 1875,
+      "split": "tune",
       "answeredAt": "2026-12-09T04:52:00.852Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1622,6 +1652,7 @@
     },
     {
       "taskId": 1888,
+      "split": "tune",
       "answeredAt": "2026-12-09T06:42:39.224Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1700,6 +1731,7 @@
     },
     {
       "taskId": 1888,
+      "split": "validation",
       "answeredAt": "2026-12-09T07:11:31.882Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1764,6 +1796,7 @@
     },
     {
       "taskId": 1888,
+      "split": "tune",
       "answeredAt": "2026-12-09T09:36:55.704Z",
       "questionId": "PD1",
       "recommended": "revise",
@@ -1835,6 +1868,7 @@
     },
     {
       "taskId": 1882,
+      "split": "validation",
       "answeredAt": "2026-12-09T21:28:40.526Z",
       "questionId": "PD1",
       "recommended": "revise",

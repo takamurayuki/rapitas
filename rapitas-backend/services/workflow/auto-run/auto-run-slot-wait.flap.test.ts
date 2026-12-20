@@ -13,6 +13,8 @@ mock.module('../../observability', () => ({ logCycleEvent: logCycleEventMock }))
 mock.module('./dev-restart-on-dry', () => ({ maybeRestartForUpdate: mock(async () => false) }));
 mock.module('./open-pr-files-cache', () => ({ getOpenAutoPrsForTheme: mock(async () => []) }));
 mock.module('./auto-run-advance-gates', () => ({
+  peekCalendarHold: async () => false,
+  peekMergeBarrierHold: () => false,
   checkResourceContentionGate: mock(async () => false),
   checkCalendarSlotGate: mock(async () => false),
   checkMergeBarrierGate: mock(() => false),
