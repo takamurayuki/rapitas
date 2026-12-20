@@ -59,9 +59,12 @@ export function isInterruptedInitLock(entry: WorktreeEntry): boolean {
  * @returns True when any line counts as work / 作業とみなす行があれば true
  */
 export function hasUncommittedWork(porcelain: string, interrupted: boolean): boolean {
-  // NOTE: An interrupted add has no index, so every file shows as `D  `. Both
+  // NOTE: An interrupted add has no index, so every file shows as `D  `, and the ones
+  // already written as `??`; the caller checks their content (interrupted-content.ts). Both
   // blanks are matched so a trimmed ` D x` (read as `D x`) still counts.
   return porcelain
     .split(/\r?\n/)
-    .some((line) => line !== '' && !(interrupted && line.startsWith('D  ')));
+    .some(
+      (line) => line !== '' && !(interrupted && (line.startsWith('D  ') || line.startsWith('?? '))),
+    );
 }
