@@ -353,6 +353,35 @@ test('gap 6: curl -o into primary', () => {
   );
 });
 
+// -c / -O must not borrow the -C / -o written for another command (or another option).
+test('option case is judged where the option is written', () => {
+  for (const root of [P, '../..']) {
+    const reads = [
+      [`tar -c ${root}/x -f a.tar`, 'tar -xf a.tar -C out'],
+      [`curl -O ${root}/x`, 'curl -o out/x https://example.com/a'],
+    ];
+    for (const [read, write] of reads) {
+      for (const sep of ['; ', ' && ', '\n', ' | ']) {
+        expectAll([`${read}${sep}${write}`, `${write}${sep}${read}`], null);
+      }
+      expectAll([`bash -c "${read}; ${write}"`], null);
+    }
+    expectAll(
+      [`tar -c ${root}/x -C out`, `curl -O ${root}/x -o out/x https://example.com/a`],
+      null,
+    );
+    // The real write option still counts, whatever the neighbouring command uses.
+    expectAll(
+      [
+        `tar -c x -f a.tar; tar -xf a.tar -C ${root}`,
+        `curl -O https://example.com/a; curl -o ${root}/x https://example.com/a`,
+        `tar -c -f a.tar x -C ${root}; tar -xf a.tar -C ${root}`,
+      ],
+      'primary_mutation',
+    );
+  }
+});
+
 test('gap 7: targets inside the worktree stay allowed', () => {
   expectAll(
     [

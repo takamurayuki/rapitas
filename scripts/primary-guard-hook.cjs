@@ -388,20 +388,23 @@ const ARG_WRITER = atCommand('tee|truncate|ln');
 const TAR = atCommand('tar');
 const CURL = atCommand('curl');
 
+/** Renames -C / -o where written, so lowercasing cannot confuse them with -c / -O elsewhere. */
+const markWriteOptions = (code) =>
+  code.replace(/(?<=\s)-([Co])(?=\s)/g, (_, flag) => (flag === 'C' ? '-_dir' : '-_out'));
+
 /** Forms the older rules miss. Called only when they allowed the command, so no kind changes. */
-function missedKind(form, code, ctx) {
+function missedKind(form, ctx) {
   const { norm, at } = primaryForm(form, ctx);
   const asCd = norm.replace(/\bpush-location\b/g, 'cd');
   const moved = asCd !== norm && pathKind(asCd, ctx);
   if (moved) return moved;
-  // `norm` is lowercased: only the written command tells -C from -c and -o from -O.
-  const tarDir = /\s-C\s/.test(code) && new RegExp(`\\s-c\\s+["']?${at}`);
-  const curlOut = /\s-o\s/.test(code) && new RegExp(`\\s-o\\s+["']?${at}`);
+  const tarDir = new RegExp(`\\s-_dir\\s+["']?${at}`);
+  const curlOut = new RegExp(`\\s-_out\\s+["']?${at}`);
   const named = new RegExp(at);
   for (const [, segment] of norm.matchAll(SEGMENT)) {
     if (ARG_WRITER.test(segment) && named.test(segment)) return 'primary_mutation';
-    if (tarDir && TAR.test(segment) && tarDir.test(segment)) return 'primary_mutation';
-    if (curlOut && CURL.test(segment) && curlOut.test(segment)) return 'primary_mutation';
+    if (TAR.test(segment) && tarDir.test(segment)) return 'primary_mutation';
+    if (CURL.test(segment) && curlOut.test(segment)) return 'primary_mutation';
   }
   return null;
 }
@@ -439,8 +442,10 @@ function classifyDetailed(command, ctx) {
   const stricter = relative && (relative === 'primary_mutation' ? written !== relative : !written);
   const older = stricter ? verdict(relative, true) : verdict(written);
   if (older.kind) return older;
-  const asWritten = missedKind(code, code, ctx);
-  const viaResolved = resolved && missedKind(resolved.text, code, ctx);
+  const marked = markWriteOptions(code);
+  const markedResolved = resolveRelativePaths(marked, ctx.cwd, ctx.primaryRoot);
+  const asWritten = missedKind(marked, ctx);
+  const viaResolved = markedResolved && missedKind(markedResolved.text, ctx);
   const worse =
     viaResolved && viaResolved !== asWritten && (!asWritten || viaResolved === 'primary_mutation');
   return worse ? verdict(viaResolved, true) : verdict(asWritten);
