@@ -172,6 +172,11 @@ export function useExecutingTasksPolling(options?: {
   useEffect(() => {
     errorCountRef.current = 0;
     failingSinceRef.current = null;
+    // Entries other screens wrote (the task detail) are checked too; otherwise a
+    // run that ended before this mount would keep its card running forever.
+    for (const id of useExecutionStateStore.getState().executingTasks.keys()) {
+      knownTaskIdsRef.current.add(id);
+    }
     // Immediate initial check
     checkExecutingTasks();
     const versions = requestVersionRef;
