@@ -29,7 +29,8 @@ import {
   getChangedCodeFiles,
   groupByProjectRoot,
 } from './verifier-changed-files';
-import { formatProject, lintProject, mergeChecks } from './verifier-project-lint';
+import { formatProject } from './verifier-project-format';
+import { lintProject, mergeChecks } from './verifier-project-lint';
 import { testProject, typecheckProject } from './verifier-project-typecheck-test';
 import { docsEvidence } from './existing-test-suite';
 import { coverageCheck, tamperCheck } from './verifier-task-gates';
@@ -61,12 +62,8 @@ export type {
   VerificationResult,
 } from './verification-check-types';
 export { diffBaseRef, getAllChangedFiles, groupByProjectRoot } from './verifier-changed-files';
-export {
-  parseEslintErrorCount,
-  lintProject,
-  formatProject,
-  mergeChecks,
-} from './verifier-project-lint';
+export { formatProject } from './verifier-project-format';
+export { parseEslintErrorCount, lintProject, mergeChecks } from './verifier-project-lint';
 export {
   parseTscErrorFiles,
   typecheckProject,
@@ -158,7 +155,12 @@ async function runChecks(
       type: () =>
         timeCheck('typecheck', () => typecheckProject(projectRoot, workdir, relFiles), at),
       test: () => timeCheck('test', () => testProject(projectRoot, workdir, relFiles), at),
-      format: () => timeCheck('format', () => formatProject(projectRoot, workdir, relFiles), at),
+      format: () =>
+        timeCheck(
+          'format',
+          () => formatProject(projectRoot, workdir, relFiles, options.preferredBaseBranch),
+          at,
+        ),
     });
     if (lint) lintParts.push(lint);
     if (type) typeParts.push(type);

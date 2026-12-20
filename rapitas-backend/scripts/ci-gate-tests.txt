@@ -93,6 +93,7 @@ services/agents/verification/related-tests.test.ts
 services/agents/verification/existing-test-suite.test.ts
 services/agents/verification/project-docs-check.test.ts
 services/agents/verification/node-script-tests.test.ts
+services/agents/verification/format-baseline.test.ts
 tests/services/related-tests-map.test.ts
 services/agents/verification/test-triage.test.ts
 services/local-llm/response-cache.test.ts
