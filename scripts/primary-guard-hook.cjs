@@ -273,10 +273,15 @@ function killTargetsOnlyUnprotectedPids(code, ctx) {
 
 /** A `..` that is a whole path segment (not `a..b` or `{1..5}`). */
 const DOTDOT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
-/** Characters that end a path word inside a command. */
-const WORD = /[^\s"'=;&|()<>`,{}]+/g;
-/** Upper bound of candidate directories; chained `cd`s could otherwise double them. */
-const MAX_CWDS = 32;
+/** A quoted span, or a run of characters up to the next one that ends a path word. */
+const PATH_TOKEN = new RegExp(`${QUOTED_SPAN.source}|[^\\s"'=;&|()<>\`,{}]+`, 'g');
+/** What may be glued before a path: `file:`, `-path:`, `-t..`, `-d@..`; `c:` is a drive. */
+const PATH_PREFIX =
+  /^(?:-[\w-]+:|[a-z][\w+.-]+:|-{1,2}[\w-]*?@?(?=\.{1,2}(?:\/|$))|[@+!^*?:[\]]+(?=\.{1,2}(?:\/|$)))?/;
+/** Upper bound of tracked directories; chained `cd`s could otherwise double them without end. */
+const MAX_CWDS = 512;
+/** Stands for "too many to track": every `..` path then counts as reaching primary. */
+const ANY_CWD = '*';
 const CD_VERB = /^(?:cd|chdir|pushd|set-location|sl|push-location)$/;
 const CD_PREFIX = /^(?:[{}!]|try|finally|then|do|else|if|while|time|command|builtin|[a-z_]\w*=.*)$/;
 
@@ -307,31 +312,56 @@ function reachesPrimary(target, primary) {
  */
 function resolvePath(rel, cwds, primary) {
   if (!DOTDOT_SEGMENT.test(rel) || /^(?:\/|~|[a-z]:)|[$%`]/.test(rel)) return null;
+  if (cwds.includes(ANY_CWD)) return primary;
   const targets = cwds.map((cwd) => resolveFrom(cwd, rel));
   return targets.find((t) => reachesPrimary(t, primary)) ?? targets[0] ?? null;
 }
 
+/**
+ * True when a quoted span holding spaces reads as a command or a list of arguments rather
+ * than one path.
+ *
+ * @param body - Text between the quotes / 引用符の中身
+ * @returns Whether its content shows it is not a single path / 単一のパスでないか
+ */
+function isCommandString(body) {
+  return MUTATION.test(body) || SUBSTITUTION.test(body) || /[;&|<>]|\s\.\.(?:[/\s]|$)/.test(body);
+}
+
+/**
+ * The resolved body of a quoted span that is one path, or null to resolve it word by word
+ * (which keeps verbs such as `rm`). Where the command can execute quoted text, the whole
+ * reading is used only when it reaches primary, so neither reading hides the other.
+ */
+function resolveQuotedPath(body, cwds, primary, runsText) {
+  if (!/\s/.test(body) || isCommandString(body)) return null;
+  const target = resolvePath(body, cwds, primary);
+  const onePath =
+    !runsText || /^(?:\/|~|[a-z]:)/.test(body) || (target && reachesPrimary(target, primary));
+  // Splitting one path at its spaces would invent paths it does not name.
+  return onePath ? (target ?? body) : null;
+}
+
 /** Replace every relative `..` path in one command segment. */
-function resolveWords(segment, cwds, primary) {
-  // A quoted path may hold spaces, which word splitting would cut into harmless halves.
-  const quoted = segment.replace(/(["'])([^"']*)\1/g, (span, quote, body) => {
-    if (!/\s/.test(body)) return span;
-    const target = resolvePath(body, cwds, primary);
-    return target && reachesPrimary(target, primary) ? `${quote}${target}${quote}` : span;
-  });
-  return quoted.replace(WORD, (word) => {
-    // `file:` / `-path:` stay in place; a single letter is a drive, not a scheme.
-    const prefix = /^(?:-[\w-]+:|[a-z][\w+.-]+:)?/.exec(word)[0];
-    const target = resolvePath(word.slice(prefix.length), cwds, primary);
-    return target ? prefix + target : word;
+function resolveWords(segment, cwds, primary, runsText) {
+  return segment.replace(PATH_TOKEN, (token) => {
+    if (token[0] === '"' || token[0] === "'") {
+      const body = token.slice(1, -1);
+      const inner =
+        resolveQuotedPath(body, cwds, primary, runsText) ??
+        resolveWords(body, cwds, primary, runsText);
+      return token[0] + inner + token[0];
+    }
+    const prefix = PATH_PREFIX.exec(token)[0];
+    const target = resolvePath(token.slice(prefix.length), cwds, primary);
+    return target ? prefix + target : token;
   });
 }
 
-/** Deduplicate, keeping the shallowest directories: those reach primary most easily. */
+/** Deduplicate. Past the bound nothing is dropped silently: the set becomes `ANY_CWD`. */
 function uniqueCwds(list) {
   const unique = [...new Set(list)];
-  if (unique.length <= MAX_CWDS) return unique;
-  return unique.sort((a, b) => a.split('/').length - b.split('/').length).slice(0, MAX_CWDS);
+  return unique.length > MAX_CWDS || unique.includes(ANY_CWD) ? [ANY_CWD] : unique;
 }
 
 /**
@@ -406,6 +436,8 @@ function resolveRelativePaths(code, cwd, primaryRoot) {
     /(^|[;&|({\n]\s*)(cd|chdir)(?=\.\.)/g,
     '$1$2 ',
   );
+  const runsText = EXEC_INDIRECTION.test(text.replace(QUOTED_SPAN, '""'));
+  const enter = (dir, target) => (dir === ANY_CWD ? dir : resolveFrom(dir, target));
   let cur = [start];
   let skipped = []; // where a broken `&&` chain may have left the shell
   let held = []; // success side of `||`, rejoined after the right side
@@ -417,7 +449,7 @@ function resolveRelativePaths(code, cwd, primaryRoot) {
     // Every message is data, not only the first one stripProse blanks. Blanked for this
     // resolved form only, so the verdict on the command as written is unaffected.
     const scanned = GIT_COMMIT.test(live) ? body.replace(COMMIT_MESSAGE, '$1""') : body;
-    const resolved = resolveWords(scanned, cur, primary);
+    const resolved = resolveWords(scanned, cur, primary, runsText);
     changed = changed || resolved !== scanned;
     out += resolved + separator;
     const move = parseMove(live);
@@ -432,7 +464,7 @@ function resolveRelativePaths(code, cwd, primaryRoot) {
       else if (/^(?:[a-z]:|\/)/.test(target)) {
         const root = /^(?:[a-z]:)?\/?/.exec(target)[0];
         cur = [resolveFrom(root, target.slice(root.length))];
-      } else cur = uniqueCwds(cur.map((dir) => resolveFrom(dir, target)));
+      } else cur = uniqueCwds(cur.map((dir) => enter(dir, target)));
     }
     if (separator === '(') {
       subshells.push(cur);

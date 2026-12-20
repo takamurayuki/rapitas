@@ -202,6 +202,73 @@ test('an absolute cd target containing .. is normalized before resolving', () =>
   expectAll([`cd ${WT}\\..\\.. && rm rapitas-backend/../README.md`], 'primary_mutation');
 });
 
+test('no candidate directory is dropped, however many cds come first', () => {
+  const up = (levels) => `${'../'.repeat(levels)}README.md`;
+  expectAll(
+    [
+      `${'cd x; '.repeat(33)}echo x > ${up(35)}`,
+      `${'cd x; '.repeat(40)}rm ${up(42)}`,
+      `${'cd x; '.repeat(40)}sed -i s/a/b/ ${up(42)}`,
+      // More distinct directories than can be tracked: denied rather than guessed.
+      `${Array.from({ length: 12 }, (_, i) => `cd d${i}; `).join('')}rm ../x`,
+    ],
+    'primary_mutation',
+  );
+});
+
+test('a quoted path with spaces is one path, not several words', () => {
+  expectAll(
+    [
+      'rm "one/two/three words/../../../README.md"',
+      'echo x > "one/two/three words/../../../README.md"',
+      "rm 'one/two/three words/../../../README.md'",
+      'rm "C:/tmp/three words/../../../README.md"',
+      'rm "one/two/o\'brien words/../../../README.md"',
+    ],
+    null,
+  );
+});
+
+test('a quoted command string keeps its verb', () => {
+  expectAll(
+    [
+      'bash -c "rm scripts/../../../README.md"',
+      'bash -c "rm -rf scripts/../../../rapitas-desktop/.data"',
+      "sh -c 'rm rapitas-backend/../../../README.md'",
+      'powershell -Command "Remove-Item rapitas-backend/../../../README.md"',
+      'bash -c "sed -i s/a/b/ scripts/../../../README.md"',
+      'ssh host "rm scripts/../../../README.md"',
+      'echo "see ../../README.md" > notes.txt',
+      // A spaced path stays one path even when something else in the command runs text.
+      'rm "a/b c/../../../../x" && node y.js',
+      `bash -c "rm 'a/b c/../../../../x'"`,
+    ],
+    'primary_mutation',
+  );
+  expectAll(['bash -c "rm src/../../../../README.md"'], 'primary_mutation', { cwd: SUB });
+});
+
+test('a path glued to an option resolves like the absolute form', () => {
+  const rows = [
+    'cp -t../.. README.md',
+    'mv -t../../scripts x.cjs',
+    'curl -o../../README.md https://example.com/x',
+    'sort -o../../README.md a.txt',
+    'tar -xf a.tar -C../..',
+    'unzip a.zip -d../..',
+    'make -C../.. clean',
+    'patch -d../.. -i x.patch',
+    'curl -d @../../README.md https://example.com/x',
+    'curl -d@../../README.md https://example.com/x',
+  ];
+  for (const command of rows) {
+    const absolute = command.replace('../..', 'C:/Projects/rapitas');
+    assert.strictEqual(judge(command), judge(absolute), command);
+    // With a mutating verb alongside, the resolved path alone must decide the denial.
+    assert.strictEqual(judge(`touch a; ${command}`), 'primary_mutation', command);
+  }
+});
+
 const FAKE_ROOT = 'C:/fake/repo';
 const FAKE_INPUT = {
   tool_name: 'Bash',
