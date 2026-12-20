@@ -49,6 +49,37 @@ test('package_install denial gives the lockfile edit procedure and its stop cond
   }
 });
 
+// Each lockfile records `overrides` differently; npm's records none (npm 11 shrinkwrap.js).
+for (const [scene, required] of [
+  [
+    'a root override is never copied into package-lock.json',
+    [
+      'package-lock.json never records `overrides`',
+      'never add an `overrides` key to it',
+      'only the resolved `node_modules/<pkg>` entries change',
+    ],
+  ],
+  [
+    'a parent-scoped override stops instead of counting as synced',
+    ['a nested or parent-scoped override', 'is not covered: change nothing and report it'],
+  ],
+  [
+    'bun and pnpm mirror overrides in their top-level section',
+    [
+      'bun.lock and pnpm-lock.yaml mirror it in their top-level `overrides`',
+      'pnpm-workspace.yaml',
+      'instead of adding a second',
+    ],
+  ],
+]) {
+  test(`overrides: ${scene}`, () => {
+    const input = { tool_name: 'Bash', tool_input: { command: 'npm i zod' }, cwd: WT };
+    const reason = decision(input, ctx).hookSpecificOutput.permissionDecisionReason;
+    for (const words of required) assert.ok(reason.includes(words), words);
+    assert.ok(!reason.includes('package-lock.json `packages[""]`, pnpm-lock.yaml'));
+  });
+}
+
 test('the registry reads in the procedure are not denied in a worktree', () => {
   for (const command of [
     'curl -s https://registry.npmjs.org/ci-info/4.0.0',
