@@ -79,7 +79,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 describe('runVerifyCommitPrPipeline — result question', () => {
   it('runVerifyCommitPrPipeline asks the result question and does not create the PR', async () => {
     mkdirSync(join(dir, '.wf-screens'));
-    writeFileSync(join(dir, '.wf-screens', 'result.png'), 'x');
+    // The PNG signature: only an image the window serves raises the question.
+    writeFileSync(join(dir, '.wf-screens', 'result.png'), Buffer.from('iVBORw0KGgo=', 'base64'));
     const out = await run();
     expect(out.newStatus).toBe('awaiting_question');
     expect(out.taskMarkedDone).toBe(false);

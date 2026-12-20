@@ -93,7 +93,8 @@ beforeEach(async () => {
   db = createResultDb();
   dir = mkdtempSync(join(tmpdir(), 'screen-result-dispatch-'));
   mkdirSync(join(dir, '.wf-screens'));
-  writeFileSync(join(dir, '.wf-screens', 'result.png'), 'x');
+  // The PNG signature: only an image the window serves raises the question.
+  writeFileSync(join(dir, '.wf-screens', 'result.png'), Buffer.from('iVBORw0KGgo=', 'base64'));
   db.state.worktreePath = dir;
   stopping = false;
   resume.mockClear();

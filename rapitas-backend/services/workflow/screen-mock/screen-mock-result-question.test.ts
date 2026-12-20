@@ -46,6 +46,7 @@ const { applyScreenMockAnswer, assertScreenMockAnswer } =
   await import('./screen-mock-result-answer');
 const { readLatestFixReason } = await import('./screen-mock-store');
 const { buildChosenMockSection } = await import('./screen-mock-context');
+const { PNG_SIGNATURE } = await import('./screen-mock-result-image');
 
 const receipt = { taskId: 1919, executionId: null, evaluatedUpdatedAt: new Date(1), review: {} };
 const gateInput = () => ({
@@ -57,9 +58,13 @@ const causes = (cause: string) => db.rows.filter((r) => r.cause === cause);
 const tick = () => new Promise((r) => setTimeout(r, 30));
 
 let dir: string;
-function shoot(bytes: number) {
+function shootRaw(body: Buffer) {
   mkdirSync(join(dir, '.wf-screens'), { recursive: true });
-  writeFileSync(join(dir, ...RESULT_SCREENSHOT_PATH.split('/')), Buffer.alloc(bytes, 1));
+  writeFileSync(join(dir, ...RESULT_SCREENSHOT_PATH.split('/')), body);
+}
+/** A PNG with `bytes` bytes after its signature; 0 leaves an empty file. */
+function shoot(bytes: number) {
+  shootRaw(bytes === 0 ? Buffer.alloc(0) : Buffer.concat([PNG_SIGNATURE, Buffer.alloc(bytes, 1)]));
 }
 const answerInput = (key: string, answer = '', round = 1) => ({
   taskId: 1919,
@@ -121,6 +126,14 @@ describe('gateScreenMockResult', () => {
   it('treats a zero-byte screenshot as missing', async () => {
     shoot(0);
     expect(await gateScreenMockResult(gateInput())).toBe('held');
+    expect(createNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a JPEG saved as result.png: the window refuses it, so nobody could approve it (task 2050)', async () => {
+    shootRaw(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1]));
+    expect(await gateScreenMockResult(gateInput())).toBe('held');
+    expect(causes('screen_result_question')).toHaveLength(0);
+    expect(db.state.task.workflowStatus).toBe('verify_done');
     expect(createNotification).toHaveBeenCalledTimes(1);
   });
 
