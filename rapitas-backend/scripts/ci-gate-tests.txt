@@ -229,6 +229,7 @@ services/workflow/workflow-planner-context.test-file-reference.test.ts
 services/workflow/workflow-implementer-context.entry-point.test.ts
 services/workflow/workflow-implementer-codeql-guidance.test.ts
 services/workflow/workflow-verifier-context.entry-point.test.ts
+services/workflow/workflow-verifier-context.filed-tasks.test.ts
 services/agents/verification/adversarial-diff-review-prompt.entry-point.test.ts
 services/agents/verification/adversarial-diff-review-prompt.report-body.test.ts
 services/agents/verification/adversarial-diff-review.report-wiring.test.ts

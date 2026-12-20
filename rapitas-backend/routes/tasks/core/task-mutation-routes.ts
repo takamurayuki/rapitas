@@ -20,6 +20,7 @@ import { createLogger } from '../../../config/logger';
 import { deleteTaskWithTrash } from '../../../services/task/task-deletion';
 import { createTask, updateTask } from '../../../services/task/task-service';
 import { buildFilingReport } from '../../../services/task/task-filing-gaps';
+import { recordTaskFiling } from '../../../services/task/task-filing-origin';
 import { warnIfSubtaskCreatedDuringDisabledSplit } from '../../../services/workflow/subtask-split-guard';
 import { TASK_NOT_FOUND, INVALID_ID } from '../../../utils/common/error-messages';
 import { retryTask } from '../task-retry-handler';
@@ -43,7 +44,10 @@ export const taskMutationRoutes = new Elysia()
     async (context) => {
       const { body, headers } = context;
       try {
-        const created = await createTask(prisma, body as Parameters<typeof createTask>[1]);
+        // NOTE: originTaskId is not a task column; it is recorded separately (task 2120).
+        const { originTaskId, ...input } = body;
+        const created = await createTask(prisma, input as Parameters<typeof createTask>[1]);
+        if (created) await recordTaskFiling(originTaskId, created.id);
         // Detection net for the disabled subtask-split chain (task 545) —
         // fire-and-forget so the guard can never delay or fail the creation.
         if (created?.parentId) {
@@ -82,6 +86,7 @@ export const taskMutationRoutes = new Elysia()
         isAiTaskAnalysis: t.Optional(t.Boolean()),
         ...CREATE_SPEC_FIELDS,
         searchMissId: t.Optional(t.Number()),
+        originTaskId: t.Optional(t.Number()),
       }),
     },
   )
@@ -98,9 +103,12 @@ export const taskMutationRoutes = new Elysia()
       // NOTE: Recorded with an autoRunExcluded change, so the decision inbox can tell a
       // person's release of a `[Security]` task from an agent's PATCH.
       const humanSource = humanSourceLabel(headers?.['x-rapitas-source'], HUMAN_SOURCES);
-      return await updateTask(prisma, taskId, body as Parameters<typeof updateTask>[2], {
+      const { originTaskId, ...input } = body;
+      const updated = await updateTask(prisma, taskId, input as Parameters<typeof updateTask>[2], {
         humanSource,
       });
+      await recordTaskFiling(originTaskId, taskId);
+      return updated;
     },
     {
       // NOTE: Length caps on free-text fields prevent an unbounded-payload DoS
@@ -127,6 +135,7 @@ export const taskMutationRoutes = new Elysia()
           expectedCriteriaRevision: t.Optional(t.String({ maxLength: 128 })),
           isProtected: t.Optional(t.Boolean()),
           autoRunExcluded: t.Optional(t.Boolean()),
+          originTaskId: t.Optional(t.Number()),
         },
         // NOTE: additionalProperties left permissive (not false) — updateTask()
         // already destructures only the whitelisted fields above and silently

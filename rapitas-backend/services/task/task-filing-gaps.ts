@@ -27,8 +27,8 @@ export interface FilingReport {
 }
 
 /**
- * The missing items of a filed task, plus the two reminders that cannot be
- * judged from its columns (dependencies and human decisions).
+ * The missing items of a filed task, plus the reminders that cannot be
+ * judged from its columns (dependencies, human decisions, the filing task).
  *
  * @param task - The created task / 作成されたタスク
  * @returns Gaps in the order goals, constraints, criteria; and the notes / 抜けと案内
@@ -60,6 +60,7 @@ export function buildFilingReport(task: FilingReportInput): FilingReport {
     filingNotes: [
       `ほかのタスクの後に始めるものは PUT /tasks/${id}/dependencies に {"dependsOn":[先に終えるタスクのID]} で登録してください。`,
       `人の判断・契約・費用が要るものは PATCH /tasks/${id} の autoRunExcluded を true にしてください。`,
+      `元のタスクの番号は POST /tasks の本文の originTaskId で指定し、この起票の分は PATCH /tasks/${id} に {"originTaskId":元の番号} を送って記録してください。`,
     ],
   };
 }
