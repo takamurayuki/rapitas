@@ -57,6 +57,7 @@
     "statusTodo": "未着手",
     "statusInProgress": "進行中",
     "statusDone": "完了",
+    "statusCancelled": "取り消し",
     "complexitySimple": "シンプル",
     "complexityStandard": "標準",
     "complexityComplex": "複雑",
