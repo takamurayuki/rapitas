@@ -35,7 +35,13 @@ const { preflightWorktree, preflightReusedWorktree } = await import('./worktree-
 // entrance tests must still run and fail on behaviour, not on the import.
 const load = () => import('./project-worktree-prepare');
 
-const HARNESS_DIRS = ['.agent-pids', '.worktrees', '.verification-logs', '.rapitas-verify-cache'];
+const HARNESS_DIRS = [
+  '.agent-pids',
+  '.worktrees',
+  '.verification-logs',
+  '.rapitas-verify-cache',
+  '.wf-screens',
+];
 const HARNESS_LINES = HARNESS_DIRS.map((d) => `${d}/`);
 
 let base: string;
@@ -246,7 +252,7 @@ describe('lockfile のコピー', () => {
 });
 
 describe('info/exclude', () => {
-  test('準備すると 4 つのフォルダは未追跡の一覧に現れない', async () => {
+  test('準備すると rapitas のフォルダは未追跡の一覧に現れない', async () => {
     await installDependencies();
 
     const worktree = await createWorktree(root, 'feature/t1-x', 1);
@@ -350,7 +356,7 @@ describe('再利用と rapitas の作業場所', () => {
     await preflightWorktree(managed);
 
     expect(existsIn(managed, 'package-lock.json')).toBe(false);
-    expect(HARNESS_LINES.map(excludeCount)).toEqual([0, 0, 0, 0]);
+    expect(HARNESS_LINES.map(excludeCount)).toEqual(HARNESS_LINES.map(() => 0));
 
     // The same repository's generated-project worktree is prepared.
     await preflightWorktree(generated);
