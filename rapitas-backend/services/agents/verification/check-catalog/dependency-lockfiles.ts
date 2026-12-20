@@ -9,8 +9,8 @@
  */
 
 /** Lockfile file names this module can read. */
-export const LOCK_KINDS = ['bun.lock', 'pnpm-lock.yaml', 'package-lock.json'] as const;
-export type LockKind = (typeof LOCK_KINDS)[number];
+export type LockKind = 'bun.lock' | 'pnpm-lock.yaml' | 'package-lock.json';
+export const LOCK_KINDS: readonly LockKind[] = ['bun.lock', 'pnpm-lock.yaml', 'package-lock.json'];
 
 /** What a lockfile records, independent of its format. */
 export interface LockModel {
