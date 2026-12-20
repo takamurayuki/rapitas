@@ -52,7 +52,7 @@ export function renderVerificationMarkdown(result: VerificationResult): string {
           `➖ CI で実行（${c.details}）`
         : !c.ran
           ? '対象外'
-          : c.indeterminate
+          : c.indeterminate && c.ok
             ? '⚠️ 判定不能（ベースライン比較不可・ブロックせず）'
             : c.ok
               ? '✅ OK'

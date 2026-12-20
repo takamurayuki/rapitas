@@ -154,7 +154,15 @@ async function runChecks(
       lint: () => timeCheck('lint', () => lintProject(projectRoot, workdir, relFiles), at),
       type: () =>
         timeCheck('typecheck', () => typecheckProject(projectRoot, workdir, relFiles), at),
-      test: () => timeCheck('test', () => testProject(projectRoot, workdir, relFiles), at),
+      test: () =>
+        timeCheck(
+          'test',
+          () =>
+            testProject(projectRoot, workdir, relFiles, {
+              triageOpts: { preferredBaseBranch: options.preferredBaseBranch },
+            }),
+          at,
+        ),
       format: () =>
         timeCheck(
           'format',
