@@ -164,7 +164,7 @@ export async function setupAskRapiDb(prefix: string) {
     });
     const config = await db.developerModeConfig.create({ data: { taskId: task.id } });
     const session = await db.agentSession.create({
-      data: { configId: config.id, status: 'running' },
+      data: { configId: config.id, status: 'running', mode: 'workflow-implementer' },
     });
     const run = await db.agentExecution.create({
       data: {
