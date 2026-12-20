@@ -274,3 +274,170 @@ test('entry decision explains the relative path and how to proceed', () => {
     else process.env.RAPITAS_PRIMARY_ROOT = previous;
   }
 });
+
+// Task 2146: spellings that reached primary while judged as allowed.
+const P = 'C:/Projects/rapitas';
+const W = `${P}/.worktrees/task-1819-aaaa`;
+const LINUX = {
+  primaryRoot: '/home/u/repo',
+  guardRepoRoot: '/home/u/repo',
+  cwd: '/home/u/repo/.worktrees/t1',
+};
+
+test('gap 1: absolute path with .. reaches primary', () => {
+  expectAll(
+    [
+      `rm ${W}/../../README.md`,
+      `rm ${WT}\\..\\..\\README.md`,
+      'rm /c/Projects/rapitas/.worktrees/task-1819-aaaa/../../README.md',
+      `rm -rf ${W}/../..`,
+      `cd "$D" && rm ${W}/../../README.md`,
+    ],
+    'primary_mutation',
+  );
+  expectAll([`rm ${LINUX.cwd}/../../README.md`], 'primary_mutation', LINUX);
+  // `..` above the root stops at the root instead of wrapping into primary.
+  expectAll([`rm ${W}/../../../../../../etc/x`], null);
+});
+
+test('gap 2: Push-Location is judged like cd', () => {
+  expectAll(
+    [`Push-Location ${P}; python fix.py`, 'Push-Location ../..; python fix.py'],
+    'primary_mutation',
+  );
+  expectAll(
+    [`Push-Location ${P}; git status`, 'Push-Location ../..; git status'],
+    'primary_readonly',
+  );
+});
+
+test('gap 3: tee into primary', () => {
+  expectAll(
+    [
+      `echo x | tee ${P}/README.md`,
+      'echo x | tee ../../README.md',
+      'ECHO x | TEE ../../Readme.MD',
+      'echo x | tee -a ../../資料/メモ.md',
+    ],
+    'primary_mutation',
+  );
+});
+
+test('gap 4: truncate and ln into primary', () => {
+  expectAll(
+    [
+      `truncate -s 0 ${P}/x`,
+      'truncate -s 0 ../../x',
+      `ln -s a ${P}/x`,
+      'ln -s a ../../x',
+      `ln -s ${P}/x b`,
+      `bash -c "tee ${P}/x"`,
+    ],
+    'primary_mutation',
+  );
+});
+
+test('gap 5: tar -C into primary', () => {
+  expectAll([`tar -xf a.tar -C ${P}`, 'tar -xf a.tar -C ../..'], 'primary_mutation');
+});
+
+test('gap 6: curl -o into primary', () => {
+  expectAll(
+    [
+      `curl -o ${P}/x https://example.com/a`,
+      'curl -o ../../x https://example.com/a',
+      `curl "https://example.com/a?b=1&c=2" -o ${P}/x`,
+      `curl.exe -o ${P}/x https://example.com/a`,
+    ],
+    'primary_mutation',
+  );
+});
+
+test('gap 7: targets inside the worktree stay allowed', () => {
+  expectAll(
+    [
+      'echo x | tee out.log',
+      'truncate -s 0 a.log',
+      'ln -s a b',
+      'tar -xf a.tar -C out',
+      'curl -o out/x https://example.com/a',
+      `rm ${W}/sub/../x`,
+    ],
+    null,
+  );
+});
+
+test('gap 7: absolute worktree targets stay allowed', () => {
+  const verbs = [
+    (t) => `echo x | tee ${t}`,
+    (t) => `truncate -s 0 ${t}`,
+    (t) => `ln -s a ${t}`,
+    (t) => `tar -xf a.tar -C ${t}`,
+    (t) => `curl -o ${t} https://example.com/a`,
+  ];
+  const roots = [
+    [WT, '\\', {}],
+    [W, '/', {}],
+    ['/c/Projects/rapitas/.worktrees/task-1819-aaaa', '/', {}],
+    [LINUX.cwd, '/', LINUX],
+  ];
+  for (const [root, sep, over] of roots) {
+    for (const target of [root, `${root}${sep}out`, `${root}${sep}sub${sep}..${sep}x`]) {
+      expectAll(
+        verbs.map((verb) => verb(target)),
+        null,
+        over,
+      );
+    }
+  }
+  expectAll(['tee ../a.log', 'tar -xf a.tar -C ..', 'curl -o ../x https://example.com/a'], null, {
+    cwd: `${W}/sub`,
+  });
+});
+
+test('older kinds and reads are unchanged', () => {
+  expectAll(
+    [
+      `tar -c ${P}/x -f a.tar`,
+      `curl -O ${P}/x`,
+      `echo x | tee ${P}-other/x`,
+      `git log --grep "tee" ${P}`,
+      `cat ${P}/tee`,
+    ],
+    null,
+  );
+  expectAll(
+    [`Push-Location ${P}; grep rm f`, `cd ${P} && Push-Location x && git status`],
+    'primary_mutation',
+  );
+});
+
+test('gap entry: the hook process denies tee into primary', () => {
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-gap-'));
+  try {
+    const run = spawnSync(process.execPath, [path.join(__dirname, 'primary-guard-hook.cjs')], {
+      input: JSON.stringify({
+        ...FAKE_INPUT,
+        tool_input: { command: 'echo x | tee ../../README.md' },
+      }),
+      encoding: 'utf8',
+      env: { ...process.env, RAPITAS_PRIMARY_ROOT: FAKE_ROOT, RAPITAS_GUARD_LOG_DIR: logDir },
+    });
+    assert.strictEqual(JSON.parse(run.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  } finally {
+    fs.rmSync(logDir, { recursive: true, force: true });
+  }
+});
+
+test('gap entry: the entry decision denies an absolute .. path', () => {
+  const previous = process.env.RAPITAS_PRIMARY_ROOT;
+  process.env.RAPITAS_PRIMARY_ROOT = FAKE_ROOT;
+  try {
+    const command = `rm ${FAKE_INPUT.cwd}/../../README.md`;
+    const result = entry.decision({ ...FAKE_INPUT, tool_input: { command } });
+    assert.strictEqual(result?.hookSpecificOutput.permissionDecision, 'deny');
+  } finally {
+    if (previous === undefined) delete process.env.RAPITAS_PRIMARY_ROOT;
+    else process.env.RAPITAS_PRIMARY_ROOT = previous;
+  }
+});
