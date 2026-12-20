@@ -34,6 +34,7 @@ import {
 } from './parallel-filter';
 
 import { countGlobalActiveSlots } from './global-active-slots';
+import { findThemeToYieldTo } from './headless-theme-yield';
 import { markPlanlessCompanion } from './recheck/recheck-companion-mark';
 import type { PlanlessAdmission } from './parallel-filter';
 import { timeStage, withTimedPlanReads } from '../tick/tick-stage-timer';
@@ -79,6 +80,7 @@ export type CompanionSelectionResult =
         | 'empty'
         | 'theme_full'
         | 'concurrency_limit'
+        | 'yield_headless_theme'
         | 'companion_write_failed'
         | 'enqueue_failed'
         | 'recheck_mark_failed'
@@ -142,6 +144,11 @@ async function selectCompanionTaskOnce(
     resolveAutoRunMaxConcurrency(prisma),
   );
   if (globalActive >= limit) return { selected: null, reason: 'concurrency_limit' };
+  // Task 2098: the last slot goes to a headless theme that could use it. Judged
+  // before the candidate walk, which would claim this theme's parked marks.
+  if (limit - globalActive === 1 && (await findThemeToYieldTo(prisma, themeId, globalActive))) {
+    return { selected: null, reason: 'yield_headless_theme' };
+  }
 
   const theme = await prisma.theme
     .findUnique({ where: { id: themeId }, select: { workingDirectory: true } })
