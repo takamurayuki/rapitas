@@ -466,6 +466,8 @@ services/goals/goal-insights.test.ts
 services/goals/goal-reflection.test.ts
 services/goals/reflection-prompt-settings.test.ts
 services/goals/reflection-prompt.test.ts
+services/goals/goal-stall-notice.test.ts
+src/services/behavior-scheduler.goal-stall.test.ts
 services/intake/criteria-autofix.reachable.test.ts
 services/intake/criteria-autofix.test.ts
 services/intake/criteria-autofix.prior-artifact.test.ts
