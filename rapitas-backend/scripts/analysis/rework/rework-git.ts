@@ -25,17 +25,6 @@ function git(repo: string, args: string[]): string {
 }
 
 /**
- * Resolves a ref to a commit hash.
- *
- * @param repo - Repository directory / リポジトリ
- * @param ref - Branch or remote ref / ref
- * @throws {Error} When the ref does not exist / ref が無い場合
- */
-export function resolveRef(repo: string, ref: string): string {
-  return git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).trim();
-}
-
-/**
  * Reads every commit reachable from `ref` with one `git log` call.
  *
  * @param repo - Repository directory / リポジトリ

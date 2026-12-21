@@ -10,7 +10,7 @@
  *     --as-of 2026-12-22 [--days 14] [--ref origin/develop] [--repo .] [--json]
  */
 import { assignEntries, classify } from './rework-classify';
-import { changedFiles, loadCommits, resolveRef } from './rework-git';
+import { changedFiles, loadCommits } from './rework-git';
 import { DEFAULT_REWORK_DAYS, type ReworkCount, type ReworkReport } from './rework-types';
 
 const DEFAULT_REF = 'origin/develop';
@@ -102,11 +102,11 @@ export function run(argv: string[]): { code: number; stdout: string; stderr: str
     return { code: 2, stdout: '', stderr: `rework report: ${message}\n` };
   }
   try {
-    const head = resolveRef(args.repo, args.ref);
+    // NOTE: The tip comes from the same git log call as the commits; a separate rev-parse could see a moved ref.
     const commits = loadCommits(args.repo, args.ref);
     const cache = new Map<string, string[]>();
     const result = classify({
-      entries: assignEntries(commits, head),
+      entries: assignEntries(commits, commits[0]?.hash ?? ''),
       asOfEpoch: args.asOfEpoch,
       days: args.days,
       filesOf: (c) => {
