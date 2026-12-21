@@ -660,3 +660,5 @@ services/workflow/awaiting-ci-display.test.ts
 routes/workflow/theme-auto-run.merge-wait.test.ts
 services/task/merge-wait-reason-status.test.ts
 routes/workflow/handlers/verification-status-wait.test.ts
+services/workflow/workflow-worktree-setup.test.ts
+services/workflow/workflow-cli-executor.worktree-setup.test.ts

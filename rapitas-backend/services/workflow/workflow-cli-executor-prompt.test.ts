@@ -134,3 +134,32 @@ describe('buildCliAgentPrompt — 実行役別の AGENTS.md 注入', () => {
     },
   );
 });
+
+describe('buildCliAgentPrompt — worktreeReady（準備済みの文面）', () => {
+  it('worktreeReady=true なら準備済みの文面が入る', () => {
+    const prompt = buildCliAgentPrompt({
+      ...baseParams,
+      transition: transitionFor('implementer', null),
+      worktreeReady: true,
+    });
+    expect(prompt).toContain('作業場所の準備は済んでいます');
+  });
+
+  it('prompt is unchanged when worktreeReady is absent', () => {
+    const t = transitionFor('verifier', null);
+    const without = buildCliAgentPrompt({ ...baseParams, transition: t });
+    const off = buildCliAgentPrompt({ ...baseParams, transition: t, worktreeReady: false });
+    expect(off).toBe(without);
+    expect(without).not.toContain('作業場所の準備は済んでいます');
+  });
+
+  it('英語でも固定の文面が入る', () => {
+    const prompt = buildCliAgentPrompt({
+      ...baseParams,
+      language: 'en',
+      transition: transitionFor('implementer', null),
+      worktreeReady: true,
+    });
+    expect(prompt).toContain('Worktree setup is already done');
+  });
+});

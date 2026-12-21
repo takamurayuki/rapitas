@@ -17,6 +17,7 @@ import { getAgentTimeoutMs } from '../agents/execution-timeouts';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
 import { resolveExecutionWorkdir } from './workflow-cli-executor-worktree';
 import { selectExecutionPrompt } from './resume-prompt/resume-prompt-select';
+import { prepareWorktreeForAgent } from './workflow-worktree-setup';
 import { readAgentsMdConstraints } from './workflow-agents-md-context';
 import { harvestInvestigationOutput, runPhaseEpilogue } from './workflow-cli-executor-epilogue';
 import { runPostProcessing } from './workflow-cli-executor-postprocess';
@@ -86,6 +87,12 @@ export async function executeCLIAgent(
   // #4: fixing rapitas-specific rules onto other themes previously caused a
   // false-investigation incident, task580 in workflow-cli-executor-worktree.ts).
   const agentsMd = readAgentsMdConstraints(effectiveWorkDir, agentConfig.agentType);
+  // Runs once before launch for implementer / verifier; never throws, so a failed
+  // setup leaves the prompt as before and the agent runs the script itself.
+  const { ready: worktreeReady } = await prepareWorktreeForAgent({
+    workdir: resolvedWorktreePath ?? null,
+    role: transition.role,
+  });
 
   const devConfig = await getOrCreateDevConfig(taskId);
   assertOwnership?.();
@@ -133,6 +140,7 @@ export async function executeCLIAgent(
     workflowStatus: taskWithTheme?.workflowStatus,
     resumeDecision,
     forceFullPrompt,
+    worktreeReady,
   });
 
   // For the harvest guard below: a critic rejection recorded AFTER this point
