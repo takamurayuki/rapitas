@@ -7123,6 +7123,22 @@
     "resume": "再開する",
     "delete": "節目を削除",
     "deleteConfirm": "この節目を削除しますか？ 中のタスクは削除されず、節目から外れます。",
+    "deleteGoal": {
+      "section": "ゴールの削除",
+      "description": "このゴールと、節目、結び付いたタスクをまとめて消します。",
+      "button": "ゴールを削除",
+      "dialogTitle": "ゴールを削除しますか",
+      "willGo": "消えるもの",
+      "rowGoal": "ゴール",
+      "rowMilestones": "節目",
+      "rowTasks": "結び付いたタスク",
+      "count": "{count}件",
+      "noteTasks": "タスクは、画面のタスクの削除と同じ扱いで消えます。",
+      "noteAtomic": "どれか1つでも消せないと、何も消えません。",
+      "protected": "保護されたタスクが{count}件あるため、削除できません。",
+      "cancel": "取りやめる",
+      "submit": "削除する"
+    },
     "unassigned": {
       "title": "節目に入っていないタスク（{count}件）",
       "description": "どの節目に向けたタスクかを選ぶと、節目ごとの進み具合が分かります",

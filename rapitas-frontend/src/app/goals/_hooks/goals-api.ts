@@ -14,6 +14,15 @@ import type {
 } from './goals.types';
 import type { InsightPeriod, InsightsResponse } from '../insights/_hooks/insights.types';
 
+/** What deleting a goal would remove; the same count the delete uses. */
+export interface GoalDeletionPreview {
+  goalId: number;
+  name: string;
+  milestones: number;
+  tasks: number;
+  protectedCount: number;
+}
+
 const fresh = { skipCache: true } as const;
 const send = (method: string, body?: unknown) => ({
   method,
@@ -54,6 +63,9 @@ export const goalsApi = {
     ),
   updateGoal: (id: number, patch: { name?: string; description?: string }) =>
     apiFetch(`/projects/${id}`, send('PATCH', patch)),
+  deletionPreview: (id: number) =>
+    apiFetch<GoalDeletionPreview>(`/goals/${id}/deletion-preview`, fresh),
+  deleteGoal: (id: number) => apiFetch(`/goals/${id}`, send('DELETE')),
   unassignedTasks: async (goalId: number) => {
     const tasks = await apiFetch<
       Array<UnassignedTask & { milestoneId: number | null; parentId: number | null }>
