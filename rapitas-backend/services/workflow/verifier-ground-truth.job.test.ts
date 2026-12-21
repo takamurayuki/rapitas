@@ -15,8 +15,9 @@ mock.module('../../config/database', () => ({
   },
 }));
 mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => null }));
+let criteriaForGate: string[] = [];
 mock.module('../agents/verification/acceptance-self-check', () => ({
-  resolveAcceptanceCriteria: () => [],
+  resolveAcceptanceCriteria: () => criteriaForGate,
 }));
 const record = mock(async (..._a: unknown[]) => {});
 mock.module('../agents/verification/verification-measurement-record', () => ({
@@ -96,6 +97,7 @@ beforeEach(() => {
   beginFails = false;
   beginRefuses = false;
   lookupFails = false;
+  criteriaForGate = [];
   storedJob = completedJob;
   record.mockClear();
   jobResult = { ok: true, verdict: 'pass', summary: 'via-job', changedFiles: [], checks: [] };
@@ -177,4 +179,33 @@ test('ひな形が null なら理由を書く', async () => {
     expect(block).toContain('RENDERED via-job'); // 実測は残る
     expect(block).not.toContain('```json:verify-claim');
   }
+});
+
+test('appends the reuse table to the job-path block', async () => {
+  for (const language of ['ja', 'en'] as const) {
+    const block = await buildGroundTruthBlock({ ...args, language });
+    expect(block).toContain('| test | passed 42 | run-1 |');
+    expect(block.indexOf('| test | passed 42')).toBeGreaterThan(block.indexOf('json:verify-claim'));
+  }
+});
+
+test('adds nothing on the direct-measurement path', async () => {
+  beginFails = true;
+  const block = await buildGroundTruthBlock(args);
+  expect(block).toContain('RENDERED direct');
+  expect(block).not.toContain('| run-1 |');
+  expect(block).not.toContain('self-verification passed');
+});
+
+test('adds no table when the job ran on code that changed afterwards', async () => {
+  storedJob = { ...completedJob, unverifiable: true };
+  const block = await buildGroundTruthBlock(args);
+  expect(block).not.toContain('self-verification passed');
+});
+
+test('keeps a criterion-named check in the table without the ban', async () => {
+  criteriaForGate = ['`bun test --isolate x.test.ts` が通る'];
+  const block = await buildGroundTruthBlock(args);
+  expect(block).toContain('| test | passed 42 | run-1 | named by the acceptance criteria');
+  expect(block).not.toMatch(/do not re-run/i);
 });

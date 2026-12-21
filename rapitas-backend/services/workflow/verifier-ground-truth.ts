@@ -22,6 +22,7 @@ import {
   claimTemplateGapSection,
   jobClaimTemplateSection,
 } from './verifier-claim-template-section';
+import { jobReuseTableSection } from './verifier-reuse-table-section';
 
 /** Newest real run of the task (the one whose output is being measured), for audit. */
 async function latestRunExecutionId(taskId: number): Promise<number | null> {
@@ -158,7 +159,12 @@ export async function buildGroundTruthBlock(p: {
       viaJob && !(viaJob instanceof VerificationRefusedError)
         ? await jobClaimTemplateSection(taskId, viaJob.runId, language)
         : claimTemplateGapSection(language, { kind: 'job-unavailable' });
-    return `${body}\n\n${claim}`;
+    // NOTE: only the job path has a runId to cite; the direct path keeps its old text.
+    const reuse =
+      viaJob && !(viaJob instanceof VerificationRefusedError)
+        ? await jobReuseTableSection(taskId, viaJob.runId, gateCriteria, language)
+        : '';
+    return `${body}\n\n${claim}${reuse ? `\n\n${reuse}` : ''}`;
   } catch {
     // Fail-soft — verify.md can still be written from the agent's own checks.
     return '';
