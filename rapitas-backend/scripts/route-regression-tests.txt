@@ -109,3 +109,4 @@ routes/tasks/task-create-filing-gaps.test.ts
 routes/tasks/task-create-origin.test.ts
 routes/ai/assistant-roadmap.goal-promotion.test.ts
 routes/ai/assistant-roadmap.development.test.ts
+routes/system/notifications.goal-stall.test.ts
