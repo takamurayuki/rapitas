@@ -177,7 +177,9 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
       }
       state = 'pending'; // waits, and still reaches the CI-timeout path below
       held = { reason: gate.reason, detail: gate.detail };
-      readFailed = gate.reason === 'gate_error';
+      // NOTE: workflows_pending is retried on the clock too — a required workflow this watcher
+      // dispatched itself may not change the PR fingerprint, so a held memo would sit up to 30 min.
+      readFailed = gate.reason === 'gate_error' || gate.reason === 'workflows_pending';
       await recordAutoMergeHold(c, held.reason, held.detail);
     }
   }
@@ -223,6 +225,7 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
     : `CI checks not finished: state=${state}`;
   const outcome = await handlePendingTimeout(c, { mark }, waitDetail);
   if (outcome !== 'waiting') return 'clear';
-  // A failed gate or draft read is retried on its own clock, not trusted as a stable wait.
+  // Gate/draft read failures and pending required workflows are waits the fingerprint cannot
+  // track, so they retry on their own clock rather than being trusted as a stable wait.
   return readFailed || mergeStateUnreadable ? 'error' : 'hold';
 }
