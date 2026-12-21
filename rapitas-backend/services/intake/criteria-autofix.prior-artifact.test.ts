@@ -197,4 +197,23 @@ describe('criteria_auto_fixed records prior_artifact', () => {
       metadata: { changes: [{ rule: 'prior_artifact' }] },
     });
   });
+
+  it('writes nothing through the intake gate for docs/release-plan.md (task 2192)', async () => {
+    row = {
+      id: 8,
+      title: 'ログに理由を残す',
+      description: null,
+      workflowStatus: 'draft',
+      deliverable: 'pr',
+      acceptanceCriteria: '["docs/release-plan.md に手順の表が追加されている"]',
+      theme: { isDevelopment: true },
+    };
+    await ensureIntakeReady(8);
+    expect(writeTaskCriteria).not.toHaveBeenCalled();
+  });
+
+  it('rewrites an already rewritten criterion zero more times', () => {
+    const once = 'plan.md か verify.md に手順がある';
+    expect(fix(once)).toEqual({ acceptanceCriteria: [once], changes: [] });
+  });
 });
