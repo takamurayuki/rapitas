@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { run } from './rework-report';
-import type { ReworkReport } from './rework-types';
+import { DEFAULT_REWORK_DAYS, type ReworkReport } from './rework-types';
 import { DAY, TempRepo, epoch } from './rework-test-helpers';
 
 const BASE = epoch('2026-01-01T00:00:00Z');
@@ -124,9 +124,14 @@ describe('rework-report scenes', () => {
 
   test('scene 5: revert or fix after the window is not rework', () => {
     const task = addTask(10, { 'src/a.ts': 'a\n' }, MERGE_AT);
-    repo.revert(task.commits[0], MERGE_AT + 15 * DAY);
+    repo.revert(task.commits[0], MERGE_AT + (DEFAULT_REWORK_DAYS + 1) * DAY);
     addTask(12, { 'src/b.ts': 'b\n' }, MERGE_AT + 20 * DAY);
-    addFix(13, 'fix: late', { 'src/b.ts': 'b2\n' }, MERGE_AT + 36 * DAY);
+    addFix(
+      13,
+      'fix: late',
+      { 'src/b.ts': 'b2\n' },
+      MERGE_AT + (20 + DEFAULT_REWORK_DAYS + 2) * DAY,
+    );
 
     const r = report('2026-06-01');
     expect(r.denominator).toBe(3);
@@ -136,9 +141,9 @@ describe('rework-report scenes', () => {
 
   test('window boundary includes exactly days seconds and excludes one second later', () => {
     const a = addTask(10, { 'src/a.ts': 'a\n' }, MERGE_AT);
-    repo.revert(a.commits[0], MERGE_AT + 14 * DAY);
+    repo.revert(a.commits[0], MERGE_AT + DEFAULT_REWORK_DAYS * DAY);
     const b = addTask(12, { 'src/b.ts': 'b\n' }, MERGE_AT + 20 * DAY);
-    repo.revert(b.commits[0], MERGE_AT + 34 * DAY + 1);
+    repo.revert(b.commits[0], MERGE_AT + (20 + DEFAULT_REWORK_DAYS) * DAY + 1);
 
     const r = report('2026-06-01');
     expect(r.strict.count).toBe(1);
@@ -261,11 +266,11 @@ describe('rework-report edge cases', () => {
     expect(r.tasks.map((t) => t.taskId)).toEqual([10]);
   });
 
-  test('--days overrides the default window and defaults to 14', () => {
+  test('--days overrides the default window and defaults to DEFAULT_REWORK_DAYS', () => {
     const task = addTask(10, { 'src/a.ts': 'a\n' }, MERGE_AT);
     repo.revert(task.commits[0], MERGE_AT + 10 * DAY);
 
-    expect(report().days).toBe(14);
+    expect(report().days).toBe(DEFAULT_REWORK_DAYS);
     expect(report().strict.count).toBe(1);
     const short = report(AS_OF, ['--days', '7']);
     expect(short.days).toBe(7);
@@ -290,6 +295,43 @@ describe('rework-report edge cases', () => {
     expect(missing.code).toBe(1);
     expect(missing.stdout).toBe('');
     expect(missing.stderr).not.toBe('');
+  });
+
+  test('commit bodies containing U+001E do not break loading', () => {
+    const task = addTask(10, { 'src/a.ts': 'a\n' }, MERGE_AT);
+    repo.git(
+      [
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'chore: odd',
+        '-m',
+        'body with \u001e and \u001f inside',
+      ],
+      MERGE_AT + DAY / 2,
+    );
+    repo.revert(task.commits[0], MERGE_AT + DAY);
+
+    const r = report();
+    expect(r.strict.count).toBe(1);
+    expect(r.denominator).toBe(1);
+  });
+
+  test('options given without a value exit 2 instead of using defaults', () => {
+    const d = repo.dir;
+    for (const argv of [
+      ['--as-of', AS_OF, '--ref', 'main', '--repo'],
+      ['--as-of', AS_OF, '--repo', d, '--ref'],
+      ['--repo', d, '--ref', 'main', '--as-of'],
+      ['--as-of', AS_OF, '--repo', '--ref', 'main'],
+      ['--as-of', AS_OF, '--ref', 'main', '--repo', d, '--days'],
+      ['--as-of', AS_OF, '--ref', 'main', '--repo', d, '--days', '--json'],
+    ]) {
+      const r = run(argv);
+      expect(r.code).toBe(2);
+      expect(r.stdout).toBe('');
+    }
   });
 
   test('same input twice gives identical json', () => {

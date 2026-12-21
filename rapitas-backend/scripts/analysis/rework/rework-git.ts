@@ -32,20 +32,21 @@ function git(repo: string, args: string[]): string {
  * @returns Commits, newest first / 新しい順のコミット
  */
 export function loadCommits(repo: string, ref: string): GitCommit[] {
-  const out = git(repo, ['log', ref, '--format=%x1e%H%x1f%P%x1f%ct%x1f%s%x1f%b']);
-  return out
-    .split('\x1e')
-    .filter((rec) => rec.trim() !== '')
-    .map((rec) => {
-      const [hash, parents, time, subject, ...rest] = rec.split('\x1f');
-      return {
-        hash: hash.trim(),
-        parents: parents.trim() === '' ? [] : parents.trim().split(' '),
-        time: Number(time),
-        subject: subject.replace(/\r/g, ''),
-        body: rest.join('\x1f').replace(/\r/g, ''),
-      };
+  // NOTE: Fields end with NUL, which a commit message can never contain; a
+  // text separator such as U+001E can appear in a body and shift every field.
+  const fields = git(repo, ['log', ref, '--format=%H%x00%P%x00%ct%x00%s%x00%b%x00']).split('\0');
+  const commits: GitCommit[] = [];
+  for (let i = 0; i + 4 < fields.length; i += 5) {
+    const [hash, parents, time, subject, body] = fields.slice(i, i + 5);
+    commits.push({
+      hash: hash.trim(),
+      parents: parents.trim() === '' ? [] : parents.trim().split(' '),
+      time: Number(time),
+      subject: subject.replace(/\r/g, ''),
+      body: body.replace(/\r/g, ''),
     });
+  }
+  return commits;
 }
 
 /**

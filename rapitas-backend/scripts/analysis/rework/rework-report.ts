@@ -29,7 +29,11 @@ class UsageError extends Error {}
 function parseArgs(argv: string[]): Args {
   const value = (name: string): string | undefined => {
     const i = argv.indexOf(name);
-    return i >= 0 ? argv[i + 1] : undefined;
+    if (i < 0) return undefined;
+    const next = argv[i + 1];
+    // A flag with no value (or followed by another flag) must not fall back to a default.
+    if (next === undefined || next.startsWith('--')) throw new UsageError(`${name} needs a value`);
+    return next;
   };
   const asOf = value('--as-of');
   const match = asOf ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(asOf) : null;

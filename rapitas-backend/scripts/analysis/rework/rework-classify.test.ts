@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { assignEntries, classify, isProductFile, parseMergeSubject } from './rework-classify';
-import type { GitCommit } from './rework-types';
+import { DEFAULT_REWORK_DAYS, type GitCommit } from './rework-types';
 
 const DAY = 86400;
 
@@ -77,7 +77,7 @@ describe('assignEntries + classify', () => {
     );
     return [r1, m1, b1, base];
   }
-  const run = (revertTime: number, asOf = 100 + 40 * DAY, days = 14) => {
+  const run = (revertTime: number, asOf = 100 + 40 * DAY, days = DEFAULT_REWORK_DAYS) => {
     const commits = history(revertTime);
     return classify({
       entries: assignEntries(commits, commits[0].hash),
@@ -98,14 +98,14 @@ describe('assignEntries + classify', () => {
   });
 
   test('revert exactly days seconds after merge is inside, one second later is outside', () => {
-    expect(run(100 + 14 * DAY).strict.count).toBe(1);
-    expect(run(100 + 14 * DAY + 1).strict.count).toBe(0);
+    expect(run(100 + DEFAULT_REWORK_DAYS * DAY).strict.count).toBe(1);
+    expect(run(100 + DEFAULT_REWORK_DAYS * DAY + 1).strict.count).toBe(0);
   });
 
   test('merge exactly days old at as-of is judged, one second younger is observing', () => {
-    const judged = run(200, 100 + 14 * DAY);
+    const judged = run(200, 100 + DEFAULT_REWORK_DAYS * DAY);
     expect(judged.denominator).toBe(1);
-    const observing = run(200, 100 + 14 * DAY - 1);
+    const observing = run(200, 100 + DEFAULT_REWORK_DAYS * DAY - 1);
     expect(observing.observing).toBe(1);
     expect(observing.denominator).toBe(0);
   });
@@ -130,14 +130,19 @@ describe('assignEntries + classify', () => {
     const result = classify({
       entries: assignEntries(commits, m1.hash),
       asOfEpoch: 100 + 40 * DAY,
-      days: 14,
+      days: DEFAULT_REWORK_DAYS,
       filesOf: () => [],
     });
     expect(result.strict.count).toBe(0);
   });
 
   test('empty history yields zero counts and null rates', () => {
-    const result = classify({ entries: [], asOfEpoch: 1, days: 14, filesOf: () => [] });
+    const result = classify({
+      entries: [],
+      asOfEpoch: 1,
+      days: DEFAULT_REWORK_DAYS,
+      filesOf: () => [],
+    });
     expect(result.denominator).toBe(0);
     expect(result.wide.rate).toBeNull();
   });
