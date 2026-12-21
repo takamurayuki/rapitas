@@ -659,3 +659,4 @@ services/workflow/auto-run/auto-run-selection.read-only.test.ts
 services/workflow/awaiting-ci-display.test.ts
 routes/workflow/theme-auto-run.merge-wait.test.ts
 services/task/merge-wait-reason-status.test.ts
+routes/workflow/handlers/verification-status-wait.test.ts
