@@ -132,7 +132,7 @@ export async function runAIReview(title: string, diff: string): Promise<ReviewRe
     const prompt = REVIEW_PROMPT.replace('{title}', title).replace('{diff}', diff);
 
     const response = await sendAIMessage({
-    caller: AI_CALLER.diffReview,
+      caller: AI_CALLER.diffReview,
       provider: useLocal ? 'ollama' : 'claude',
       model: useLocal ? 'llama3.2' : 'claude-haiku-4-5-20251001',
       messages: [{ role: 'user', content: prompt }],

@@ -162,7 +162,7 @@ export async function judgePlanAgainstDecisions(
         await import('../../../utils/ai-client');
       const provider = await getDefaultProvider();
       return sendAIMessage({
-      caller: AI_CALLER.planDecision,
+        caller: AI_CALLER.planDecision,
         provider,
         model: await getDefaultModel(provider),
         messages: [{ role: 'user', content: buildMessage(plan, decisions) }],

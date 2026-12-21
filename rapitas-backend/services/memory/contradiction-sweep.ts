@@ -104,7 +104,7 @@ export async function revalidateStaleConflicts(
       }
 
       const response = await sendAIMessage({
-      caller: AI_CALLER.contradiction,
+        caller: AI_CALLER.contradiction,
         provider: 'ollama',
         messages: [
           {

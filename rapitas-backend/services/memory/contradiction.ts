@@ -173,7 +173,7 @@ export async function detectContradictions(
       // Determine contradiction via LLM
       try {
         const response = await sendAIMessage({
-        caller: AI_CALLER.contradiction,
+          caller: AI_CALLER.contradiction,
           provider: 'ollama',
           messages: [
             {

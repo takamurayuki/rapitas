@@ -114,7 +114,7 @@ export async function judgePurposeDefect(
         await import('../../../utils/ai-client');
       const provider = await getDefaultProvider();
       return sendAIMessage({
-      caller: AI_CALLER.planGrowth,
+        caller: AI_CALLER.planGrowth,
         provider,
         model: await getDefaultModel(provider),
         messages: [{ role: 'user', content: buildPurposeDefectMessage(input) }],
