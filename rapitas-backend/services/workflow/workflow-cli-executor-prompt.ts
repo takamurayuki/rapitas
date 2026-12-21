@@ -9,6 +9,7 @@
  */
 import type { RoleTransition } from './workflow-types';
 import { buildAgentsMdSection, type AgentsMdReadResult } from './workflow-agents-md-context';
+import { WORKTREE_READY_NOTE } from './workflow-worktree-ready-note';
 
 /**
  * Build the full prompt for a CLI agent phase run.
@@ -24,6 +25,8 @@ export function buildCliAgentPrompt(params: {
   transition: RoleTransition;
   /** Target repository's own AGENTS.md read result (task 892); omitted = no injection. */
   agentsMd?: AgentsMdReadResult;
+  /** The machine already ran the worktree setup successfully; omitted = agent runs it itself. */
+  worktreeReady?: boolean;
 }): string {
   const { taskId, language, systemPrompt, context, transition } = params;
   // NOTE: Derived from transition.role here (not passed as booleans) so the
@@ -124,6 +127,7 @@ Always include an "Existing-feature check" section in the research / plan output
       language,
     },
   );
+  if (params.worktreeReady) fullPrompt += `\n\n${WORKTREE_READY_NOTE[language]}\n`;
 
   if (isInvestigationPhase && transition.outputFile) {
     // Strict research-only contract. No curl, no implementation, no test exec.

@@ -51,6 +51,8 @@ export interface PromptSelectionParams {
   resumeDecision: PhaseResumeDecision;
   /** Set when another agent config takes over: it holds no previous conversation. */
   forceFullPrompt?: boolean;
+  /** The machine already ran the worktree setup; the body then says so. */
+  worktreeReady?: boolean;
 }
 
 const noCommit = async (): Promise<void> => {};
@@ -156,6 +158,7 @@ export async function selectExecutionPrompt(p: PromptSelectionParams): Promise<P
     context,
     transition,
     agentsMd,
+    worktreeReady: p.worktreeReady,
   });
   const asFull: PromptSelection = { prompt: full, mode: 'full', commit: noCommit };
   const role = transition.role;
