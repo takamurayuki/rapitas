@@ -139,3 +139,18 @@ export async function writeIsolatedResult(
   await writeFile(outPath, JSON.stringify(safe, null, 2), 'utf8');
   return safe;
 }
+
+/**
+ * Entry of the isolated run's save step: collect the observations, rebuild them from the
+ * allow-list and write the result. Nothing is written when collecting throws.
+ *
+ * @param outPath - Result file (a mkdtemp path or the operator's --out) / 結果ファイル
+ * @param collect - Produces the raw observations, including child-controlled values / 観測値の収集
+ * @returns The object that was written / 書き込んだ結果
+ */
+export async function collectAndSaveIsolatedResult(
+  outPath: string,
+  collect: () => Promise<Record<string, unknown>>,
+): Promise<IsolatedResult> {
+  return writeIsolatedResult(outPath, await collect());
+}

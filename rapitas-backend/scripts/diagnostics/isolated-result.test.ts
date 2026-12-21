@@ -4,10 +4,14 @@
  * Covers the allow-list rebuild of the isolated diagnostic result (CodeQL js/http-to-file-access).
  */
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildIsolatedResult, sanitizeJsonValue, writeIsolatedResult } from './isolated-result';
+import {
+  buildIsolatedResult,
+  sanitizeJsonValue,
+  collectAndSaveIsolatedResult,
+} from './isolated-result';
 
 const base = {
   childPid: 42,
@@ -94,30 +98,70 @@ describe('sanitizeJsonValue', () => {
   });
 });
 
-describe('profile-isolated-run.ts result writing', () => {
-  test('profile-isolated-run.ts persists only through writeIsolatedResult', () => {
-    const src = readFileSync(join(import.meta.dir, 'profile-isolated-run.ts'), 'utf8');
-    expect(src).toContain('writeIsolatedResult(outPath, result)');
-    expect(src).not.toMatch(/writeFile\(/);
-  });
-
-  test('the written file holds only the allow-listed, sanitized shape', async () => {
+describe('collectAndSaveIsolatedResult (entry of profile-isolated-run.ts)', () => {
+  const inTemp = async (run: (out: string) => Promise<void>) => {
     const dir = mkdtempSync(join(tmpdir(), 'isolated-result-'));
     try {
-      const out = join(dir, 'result.json');
-      await writeIsolatedResult(out, {
-        ...base,
-        injected: 'x',
-        logTail: ['a\u0000b'],
-        operator: { status: 200, body: [1, 2] },
-      });
-      const parsed = JSON.parse(readFileSync(out, 'utf8')) as Record<string, unknown>;
-      expect(Object.keys(parsed).sort()).toEqual(Object.keys(buildIsolatedResult(base)).sort());
-      expect(parsed.injected).toBeUndefined();
-      expect(parsed.logTail).toEqual(['ab']);
-      expect(parsed.operator).toEqual({ status: 200, body: null });
+      await run(join(dir, 'result.json'));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  };
+  const read = (out: string) => JSON.parse(readFileSync(out, 'utf8')) as Record<string, unknown>;
+
+  test('collectAndSaveIsolatedResult writes only allowed keys', async () => {
+    await inTemp(async (out) => {
+      const saved = await collectAndSaveIsolatedResult(out, async () => ({
+        ...base,
+        injected: 'x',
+      }));
+      const parsed = read(out);
+      expect(Object.keys(parsed).sort()).toEqual(Object.keys(buildIsolatedResult(base)).sort());
+      expect(parsed.injected).toBeUndefined();
+      expect(saved).toEqual(parsed as never);
+    });
+  });
+
+  test('falls back for malformed child responses', async () => {
+    await inTemp(async (out) => {
+      await collectAndSaveIsolatedResult(out, async () => ({
+        ...base,
+        healthAtReady: [1],
+        operator: { status: 'x', body: [1, 2] },
+        refusals: null,
+        cpu: 'bad',
+      }));
+      const parsed = read(out);
+      expect(parsed.healthAtReady).toBeNull();
+      expect(parsed.operator).toEqual({ status: null, body: null });
+      expect(parsed.cpu).toEqual([]);
+    });
+  });
+
+  test('strips control characters from log lines', async () => {
+    await inTemp(async (out) => {
+      await collectAndSaveIsolatedResult(out, async () => ({
+        ...base,
+        logTail: ['a\u0000b\u001b'],
+      }));
+      expect(read(out).logTail).toEqual(['ab']);
+    });
+  });
+
+  test('writes nothing when collecting fails', async () => {
+    await inTemp(async (out) => {
+      await expect(
+        collectAndSaveIsolatedResult(out, async () => {
+          throw new Error('child gone');
+        }),
+      ).rejects.toThrow('child gone');
+      expect(existsSync(out)).toBe(false);
+    });
+  });
+
+  test('profile-isolated-run.ts calls collectAndSaveIsolatedResult exactly once', () => {
+    const src = readFileSync(join(import.meta.dir, 'profile-isolated-run.ts'), 'utf8');
+    expect(src.match(/collectAndSaveIsolatedResult\(outPath,/g)).toHaveLength(1);
+    expect(src).not.toMatch(/writeFile\(/);
   });
 });

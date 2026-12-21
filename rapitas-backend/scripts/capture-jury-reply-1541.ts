@@ -45,11 +45,7 @@ import {
 import { buildPanel } from '../services/agents/verification/jury-panel';
 import { parseAcceptanceCriteria } from '../services/agents/verification/review-acceptance-criteria';
 import { sendAIMessage } from '../utils/ai-client';
-import {
-  buildFixtureText,
-  readJsonOrEmpty,
-  writeFileAtomic,
-} from './capture-jury-reply-1541-fixture';
+import { saveCapturedFixture } from './capture-jury-reply-1541-fixture';
 
 const API = process.env.RAPITAS_API_URL ?? 'http://127.0.0.1:3001';
 const TASK_ID = 1541;
@@ -255,46 +251,46 @@ async function main(): Promise<void> {
       : `${target.impact ?? 'blocking'}, examples ${target.examples?.length ?? 0} 件`;
     console.log(`[capture-1541] attempt ${attempt}: ${summary}`);
 
-    const prev = readJsonOrEmpty<{ _capture?: { attempts?: unknown[] } }>(FIXTURE);
-    const prior = prev._capture?.attempts ?? [];
     const capturedAt = new Date().toISOString();
-    const fixture = {
-      _capture: {
-        reconstruction: {
-          reconstructed: true,
-          note: '遷移 22030 の時点の版は残っていないため、3d770fba3 の分類器の否定の判定だけを、22030 の evidence が引用する正規表現に戻した再構成',
-          sourceTransitionId: TRANSITION_ID,
-          sourceField: 'metadata.reason',
-          quotedText: QUOTES,
-          sourceCommit: COMMIT,
-          file: FILE,
-          revertedDiff,
-          reproductionCheck,
+    saveCapturedFixture(FIXTURE, (prev) => {
+      const prior = (prev as { _capture?: { attempts?: unknown[] } })._capture?.attempts ?? [];
+      return {
+        _capture: {
+          reconstruction: {
+            reconstructed: true,
+            note: '遷移 22030 の時点の版は残っていないため、3d770fba3 の分類器の否定の判定だけを、22030 の evidence が引用する正規表現に戻した再構成',
+            sourceTransitionId: TRANSITION_ID,
+            sourceField: 'metadata.reason',
+            quotedText: QUOTES,
+            sourceCommit: COMMIT,
+            file: FILE,
+            revertedDiff,
+            reproductionCheck,
+          },
+          input: {
+            taskId: TASK_ID,
+            sourceTransitionId: TRANSITION_ID,
+            transitionCreatedAt: row.createdAt,
+            commit: COMMIT,
+            baseCommit: base,
+            changedFiles: files.map((f) => f.filename),
+            diffChars: diffText.length,
+            diffSha256: sha256(diffText),
+            promptChars: prompt.length,
+            promptSha256: sha256(prompt),
+            criteria: acceptanceCriteria,
+            planSource: '採取時点の GET /workflow/tasks/1541/files/plan（22030 当時の版ではない）',
+            promptRevision: git('rev-parse', 'HEAD').trim(),
+          },
+          model: { provider: seat.provider, model: seat.model, modelName: res.modelName ?? null },
+          capturedAt,
+          script: 'scripts/capture-jury-reply-1541.ts',
+          attempts: [...prior, { attempt, capturedAt, result: summary }],
+          rawReplySha256: sha256(rawReply),
         },
-        input: {
-          taskId: TASK_ID,
-          sourceTransitionId: TRANSITION_ID,
-          transitionCreatedAt: row.createdAt,
-          commit: COMMIT,
-          baseCommit: base,
-          changedFiles: files.map((f) => f.filename),
-          diffChars: diffText.length,
-          diffSha256: sha256(diffText),
-          promptChars: prompt.length,
-          promptSha256: sha256(prompt),
-          criteria: acceptanceCriteria,
-          planSource: '採取時点の GET /workflow/tasks/1541/files/plan（22030 当時の版ではない）',
-          promptRevision: git('rev-parse', 'HEAD').trim(),
-        },
-        model: { provider: seat.provider, model: seat.model, modelName: res.modelName ?? null },
-        capturedAt,
-        script: 'scripts/capture-jury-reply-1541.ts',
-        attempts: [...prior, { attempt, capturedAt, result: summary }],
-        rawReplySha256: sha256(rawReply),
-      },
-      rawReply,
-    };
-    writeFileAtomic(FIXTURE, buildFixtureText(fixture));
+        rawReply,
+      };
+    });
     console.log(`[capture-1541] wrote ${FIXTURE}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });

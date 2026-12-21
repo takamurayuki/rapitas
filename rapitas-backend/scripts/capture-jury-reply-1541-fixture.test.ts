@@ -21,6 +21,7 @@ import {
   MAX_REPLY_CHARS,
   buildFixtureText,
   readJsonOrEmpty,
+  saveCapturedFixture,
   writeFileAtomic,
 } from './capture-jury-reply-1541-fixture';
 
@@ -163,9 +164,53 @@ describe('fixture content validation (CodeQL js/http-to-file-access)', () => {
     expect(JSON.parse(readFileSync(p, 'utf8')).rawReply).toBe(rawReply);
   });
 
-  test('capture-jury-reply-1541.ts builds and writes the fixture only through these helpers', () => {
+  test('capture-jury-reply-1541.ts calls saveCapturedFixture exactly once', () => {
     const src = readFileSync(join(import.meta.dir, 'capture-jury-reply-1541.ts'), 'utf8');
-    expect(src).toContain('writeFileAtomic(FIXTURE, buildFixtureText(fixture))');
+    expect(src.match(/saveCapturedFixture\(FIXTURE,/g)).toHaveLength(1);
     expect(src).not.toMatch(/writeFileSync\(FIXTURE/);
+  });
+});
+
+describe('saveCapturedFixture (entry of the capture script)', () => {
+  const fixtureOf = (rawReply: unknown) => () => ({ _capture: { note: 'n' }, rawReply });
+
+  test('saveCapturedFixture rejects oversized reply and writes nothing', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    expect(() => saveCapturedFixture(p, fixtureOf('a'.repeat(MAX_REPLY_CHARS + 1)))).toThrow(
+      RangeError,
+    );
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  test('rejects non-string content and creates no file', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    for (const bad of [123, { a: 1 }, null, undefined]) {
+      expect(() => saveCapturedFixture(p, fixtureOf(bad))).toThrow(TypeError);
+    }
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  test('rejects an oversized reply without touching the previous fixture', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    writeFileSync(p, '{"rawReply":"old"}');
+    expect(() => saveCapturedFixture(p, fixtureOf('a'.repeat(MAX_REPLY_CHARS + 1)))).toThrow();
+    expect(readFileSync(p, 'utf8')).toBe('{"rawReply":"old"}');
+  });
+
+  test('writes a reply of exactly 512KB and hands the previous fixture to the builder', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    writeFileSync(p, '{"_capture":{"attempts":[1]}}');
+    let seen: unknown;
+    saveCapturedFixture(p, (prev) => {
+      seen = prev;
+      return { rawReply: 'a'.repeat(MAX_REPLY_CHARS) };
+    });
+    expect(seen).toEqual({ _capture: { attempts: [1] } });
+    expect(JSON.parse(readFileSync(p, 'utf8')).rawReply).toHaveLength(MAX_REPLY_CHARS);
+    expect(readdirSync(d)).toEqual(['f.json']);
   });
 });

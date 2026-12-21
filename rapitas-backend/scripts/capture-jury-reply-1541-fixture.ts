@@ -81,3 +81,20 @@ export function writeFileAtomic(
     if (created) rmSync(tmp, { force: true });
   }
 }
+
+/**
+ * Entry of the capture script's save step: read the previous fixture, let the caller build the
+ * next one, validate its model-supplied rawReply, then replace the file atomically. Nothing is
+ * created when validation fails.
+ *
+ * @param path - Fixture destination (a fixed path chosen by the caller, never external input) / fixture の保存先
+ * @param build - Builds the next fixture from the previous one / 前回の fixture から次を作る
+ * @throws {TypeError | RangeError} When rawReply is not a string or is too long / rawReply が不正
+ */
+export function saveCapturedFixture(
+  path: string,
+  build: (prev: Record<string, unknown>) => { rawReply: unknown },
+): void {
+  const prev = readJsonOrEmpty<Record<string, unknown>>(path);
+  writeFileAtomic(path, buildFixtureText(build(prev)));
+}
