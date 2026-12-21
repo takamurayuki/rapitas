@@ -136,7 +136,7 @@ export function resolvePlacement(
  */
 export function resolveSteps(
   raw: unknown,
-  dates: { today: Date; deadlineInDays?: number },
+  dates: { today: Date; deadlineInDays?: number; isDevelopment?: boolean },
 ): RoadmapStep[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -163,7 +163,13 @@ export function resolveSteps(
       const legacy = action ? undefined : (asText(step.description, MAX_BODY) ?? '');
       const listed = action ? done : criteriaFromDescription(legacy);
       const body = action ?? withoutCriteriaSection(legacy ?? '');
-      const proposed = proposeCriteria({ title, proposed: listed, description: body });
+      const proposed = proposeCriteria({
+        title,
+        proposed: listed,
+        description: body,
+        // NOTE: Only passed when known; omitted means development rules, as before.
+        ...(dates.isDevelopment !== undefined ? { isDevelopment: dates.isDevelopment } : {}),
+      });
       // NOTE: Always re-composed from the final criteria set, never kept as
       // sent. Comparing the normalised list against the final set could not
       // see a duplicate the normaliser had already dropped, so `A／B／C／A`

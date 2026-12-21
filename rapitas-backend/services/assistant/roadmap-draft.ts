@@ -130,9 +130,20 @@ export async function draftRoadmap(
   if (!raw) return null;
 
   const deadlineInDays = asDayCount(raw.deadlineInDays);
+  // NOTE: Resolved before the steps — their criteria are checked by the theme's kind.
+  // A new theme is created with isDevelopment's schema default (false), so it counts as
+  // non-development; an existing one missing the flag, or no theme, keeps development rules.
+  const themeChoice = resolvePlacement(raw.themeChoice, world.themes, 'new');
+  const isDevelopment =
+    themeChoice.kind === 'new'
+      ? false
+      : themeChoice.kind === 'existing'
+        ? world.themes.find((t) => t.id === themeChoice.id)?.isDevelopment !== false
+        : undefined;
   const steps = resolveSteps(raw.steps, {
     today,
     ...(deadlineInDays !== undefined ? { deadlineInDays } : {}),
+    ...(isDevelopment !== undefined ? { isDevelopment } : {}),
   });
   // Asking again once the answers are in is a loop with no exit, and the
   // screen has no second place to put the questions.
@@ -164,7 +175,7 @@ export async function draftRoadmap(
   const indexes = stepMilestoneIndexes(raw.steps, milestones.length);
   const draft: RoadmapDraft = {
     goal,
-    themeChoice: resolvePlacement(raw.themeChoice, world.themes, 'new'),
+    themeChoice,
     projectChoice,
     questions,
     steps: steps.map((step, i) =>
