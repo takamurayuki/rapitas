@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'bun:test';
 import { spawnSync } from 'child_process';
-import { existsSync, mkdtempSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -18,12 +18,15 @@ const OPEN_COUNT = 1100;
 const CHILD_TIMEOUT_MS = 20_000;
 const MARKER = '__KEYRING_GUARD_RESULT__';
 
+// NOTE: Constant source text on purpose — paths, count and marker arrive as
+// process.argv[1..4], never interpolated into the code (CodeQL js/shell-command-injection-from-environment).
 const CHILD_SCRIPT = `
 const fs = require('fs');
-const { resolveStoredSecret } = await import(${JSON.stringify(join(import.meta.dir, 'secret-store.ts'))});
-const resolver = await import(${JSON.stringify(join(import.meta.dir, 'encryption-key-resolver.ts'))});
+const [secretStorePath, resolverPath, openCountArg, marker] = process.argv.slice(1);
+const { resolveStoredSecret } = await import(secretStorePath);
+const resolver = await import(resolverPath);
 let maxFd = 0;
-for (let i = 0; i < ${OPEN_COUNT}; i += 1) maxFd = Math.max(maxFd, fs.openSync('/dev/null', 'r'));
+for (let i = 0; i < Number(openCountArg); i += 1) maxFd = Math.max(maxFd, fs.openSync('/dev/null', 'r'));
 const secret = resolveStoredSecret('keychain:x');
 delete process.env.ENCRYPTION_KEY;
 resolver.__resetKeyCache();
@@ -33,9 +36,21 @@ try {
 } catch (e) {
   error = e.message;
 }
-fs.writeSync(1, '\\n${MARKER}' + JSON.stringify({ maxFd, secret, error }) + '\\n');
+fs.writeSync(1, '\\n' + marker + JSON.stringify({ maxFd, secret, error }) + '\\n');
 process.exit(0);
 `;
+
+describe('child script source (runs on every platform)', () => {
+  it('keeps CHILD_SCRIPT constant: no template interpolation of paths or counts', () => {
+    const source = readFileSync(import.meta.path, 'utf8');
+    const start = source.indexOf('const CHILD_SCRIPT = `');
+    const end = source.indexOf('`;', start + 1);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    // NOTE: The marker is assembled from two parts so this check never matches its own text.
+    expect(source.slice(start, end)).not.toContain('$' + '{');
+  });
+});
 
 describe.skipIf(process.platform !== 'linux')('keyring paths with 1100 open descriptors', () => {
   it('return within the time limit without calling the keyring', () => {
@@ -48,7 +63,17 @@ describe.skipIf(process.platform !== 'linux')('keyring paths with 1100 open desc
     try {
       const child = spawnSync(
         'bash',
-        ['-c', 'ulimit -n 4096 && exec "$0" "$@"', process.execPath, '-e', CHILD_SCRIPT],
+        [
+          '-c',
+          'ulimit -n 4096 && exec "$0" "$@"',
+          process.execPath,
+          '-e',
+          CHILD_SCRIPT,
+          join(import.meta.dir, 'secret-store.ts'),
+          join(import.meta.dir, 'encryption-key-resolver.ts'),
+          String(OPEN_COUNT),
+          MARKER,
+        ],
         {
           cwd: BACKEND_DIR,
           env: {
