@@ -242,3 +242,7 @@ routes/tasks/core/task-query-routes.merge-wait.test.ts
 services/self-improvement/ci-green-keeper-osv.test.ts
 # Task 2131: the running implementer may ask ラピ, judged through the handler (real SQLite).
 routes/workflow/handlers/ask-rapi/ask-rapi-phase.sqlite.test.ts
+
+# task 2178: ゴール削除 (実 SQLite)
+services/goals/goal-deletion.test.ts
+tests/routes/organization/goals-delete-routes.test.ts
