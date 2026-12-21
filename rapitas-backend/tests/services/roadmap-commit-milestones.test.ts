@@ -105,13 +105,58 @@ describe('commitRoadmap — milestones', () => {
     expect(orders).toEqual([5, 6]);
   });
 
-  test('creates no milestones when the plan has no project', async () => {
-    const result = await commitRoadmap({ ...PLAN, projectChoice: { kind: 'none' } });
+  test('creates no milestones when a small plan has no project', async () => {
+    const result = await commitRoadmap({
+      ...PLAN,
+      projectChoice: { kind: 'none' },
+      steps: [step('a'), step('b')],
+    });
     expect(created.some((c) => c.model === 'milestone')).toBe(false);
+    expect(created.some((c) => c.model === 'project')).toBe(false);
     expect(
       created.filter((c) => c.model === 'task').every((c) => c.data.milestoneId === undefined),
     ).toBe(true);
     expect(result.milestoneIds).toEqual([]);
+    expect(result.projectId).toBeNull();
+  });
+
+  test('files steps under milestones when promoted', async () => {
+    const result = await commitRoadmap({ ...PLAN, projectChoice: { kind: 'none' } });
+    const project = created.find((c) => c.model === 'project');
+    expect(project?.data.name).toBe('基本情報に合格する');
+    expect(result.projectId).not.toBeNull();
+    expect(created.filter((c) => c.model === 'milestone')).toHaveLength(2);
+    const tasks = created.filter((c) => c.model === 'task').map((c) => c.data);
+    expect(tasks.every((t) => t.projectId === result.projectId)).toBe(true);
+    expect(tasks.map((t) => t.milestoneId)).toEqual([101, 101, 102, undefined]);
+  });
+
+  test('creates a project without milestones for three steps', async () => {
+    const { milestones: _m, ...flat } = PLAN;
+    const result = await commitRoadmap({
+      ...flat,
+      projectChoice: { kind: 'none' },
+      steps: [step('a'), step('b'), step('c')],
+    });
+    expect(result.projectId).not.toBeNull();
+    expect(created.some((c) => c.model === 'milestone')).toBe(false);
+    expect(created.filter((c) => c.model === 'task')).toHaveLength(3);
+  });
+
+  test('cuts the goal name at MAX_TITLE', async () => {
+    await commitRoadmap({
+      ...PLAN,
+      goal: 'あ'.repeat(130),
+      projectChoice: { kind: 'none' },
+    });
+    const project = created.find((c) => c.model === 'project');
+    expect((project?.data.name as string).length).toBe(120);
+  });
+
+  test('does not create a project from a blank goal', async () => {
+    const result = await commitRoadmap({ ...PLAN, goal: '   ', projectChoice: { kind: 'none' } });
+    expect(created.some((c) => c.model === 'project')).toBe(false);
+    expect(result.projectId).toBeNull();
   });
 
   test('a plan without milestones commits exactly as before', async () => {

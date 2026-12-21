@@ -55,6 +55,7 @@ import {
   composeDescription,
   type RawDraft,
 } from './roadmap-resolve';
+import { promoteNoneToGoal } from './roadmap-goal-rule';
 import { resolveRoadmapMilestones, stepMilestoneIndexes } from '../goals/roadmap-milestones';
 import type {
   Placement,
@@ -146,7 +147,11 @@ export async function draftRoadmap(
   if (steps.length === 0 && questions.length === 0) return null;
 
   const goal = asText(raw.goal, MAX_TITLE) ?? utterance.slice(0, MAX_TITLE);
-  const projectChoice = resolvePlacement(raw.projectChoice, world.projects, 'none');
+  const projectChoice = promoteNoneToGoal(
+    resolvePlacement(raw.projectChoice, world.projects, 'none'),
+    goal,
+    steps.length,
+  );
   // Milestones live under a project (the goal); with no project there is
   // nowhere to put them, so the plan stays a flat list of steps.
   const milestones =

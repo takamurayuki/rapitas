@@ -81,10 +81,33 @@ describe('roadmap draft — milestones', () => {
     expect(result?.steps.map((s) => s.milestoneIndex)).toEqual([0, 0, 1]);
   });
 
-  test('drops milestones when the work is not filed under a project', async () => {
-    reply = JSON.stringify({ ...PLAN, projectChoice: { kind: 'none', reason: '単発' } });
+  test('drops milestones when a small plan is not filed under a project', async () => {
+    reply = JSON.stringify({
+      ...PLAN,
+      projectChoice: { kind: 'none', reason: '単発' },
+      steps: PLAN.steps.slice(0, 2),
+    });
     const result = await draft();
+    expect(result?.projectChoice.kind).toBe('none');
     expect(result?.milestones).toEqual([]);
     expect(result?.steps.every((s) => s.milestoneIndex === undefined)).toBe(true);
+  });
+
+  test('draft route returns new and milestones for none with three or more steps', async () => {
+    reply = JSON.stringify({ ...PLAN, projectChoice: { kind: 'none', reason: '具体化前' } });
+    const result = await draft();
+    expect(result?.projectChoice).toEqual({
+      kind: 'new',
+      name: '基本情報に合格する',
+      reason: '具体化前',
+    });
+    expect(result?.milestones).toHaveLength(2);
+    expect(result?.steps.map((s) => s.milestoneIndex)).toEqual([0, 0, 1]);
+  });
+
+  test('plan prompt no longer empties milestones for none', async () => {
+    reply = JSON.stringify(PLAN);
+    await draft();
+    expect(sent[0].systemPrompt).not.toContain('projectChoice が none のとき');
   });
 });

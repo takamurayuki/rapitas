@@ -29,6 +29,7 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { createTask } from '../task/task-mutations';
 import { normalizeCriteria } from './criteria-text';
+import { promoteNoneToGoal } from './roadmap-goal-rule';
 
 const logger = createLogger('assistant-roadmap-commit');
 
@@ -163,7 +164,9 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
   const themeId = await resolve(plan.themeChoice, (name) =>
     prisma.theme.create({ data: { name, description: plan.goal } }),
   );
-  const projectId = await resolve(plan.projectChoice, (name) =>
+  // A none with enough steps is still a goal; see roadmap-goal-rule.ts.
+  const projectChoice = promoteNoneToGoal(plan.projectChoice, plan.goal, plan.steps.length);
+  const projectId = await resolve(projectChoice, (name) =>
     prisma.project.create({ data: { name, description: plan.goal } }),
   );
 
