@@ -1,6 +1,6 @@
 {
   "name": "rapitas",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "階層型タスク管理システム",
   "private": true,
   "scripts": {
