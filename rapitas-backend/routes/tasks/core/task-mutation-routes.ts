@@ -20,6 +20,7 @@ import { createLogger } from '../../../config/logger';
 import { deleteTaskWithTrash } from '../../../services/task/task-deletion';
 import { createTask, updateTask } from '../../../services/task/task-service';
 import { buildFilingReport } from '../../../services/task/task-filing-gaps';
+import { buildFilingIssues } from '../../../services/task/task-filing-issues';
 import { recordTaskFiling } from '../../../services/task/task-filing-origin';
 import { warnIfSubtaskCreatedDuringDisabledSplit } from '../../../services/workflow/subtask-split-guard';
 import { TASK_NOT_FOUND, INVALID_ID } from '../../../utils/common/error-messages';
@@ -35,6 +36,22 @@ const HUMAN_SOURCES: Record<string, string> = {
   ui: 'ユーザー操作',
   operator: 'オペレーター代理',
 };
+
+/**
+ * The created task with its writing findings; the task alone when the
+ * inspection throws, with the failure logged.
+ *
+ * @param created - The created task / 作成されたタスク
+ * @returns The task, with `filingIssues` when the inspection ran / 点検結果つきのタスク
+ */
+function withFilingIssues<T extends Parameters<typeof buildFilingIssues>[0]>(created: T): T {
+  try {
+    return { ...created, filingIssues: buildFilingIssues(created) };
+  } catch (err) {
+    logger.warn({ err, taskId: created.id }, '[tasks] Filing inspection failed — task kept');
+    return created;
+  }
+}
 
 /** Task create, update, retry and delete routes. */
 export const taskMutationRoutes = new Elysia()
@@ -56,8 +73,12 @@ export const taskMutationRoutes = new Elysia()
         // NOTE: Only an agent's own top-level filing is told what is missing
         // (task 2119): every source but ui/operator counts as an agent.
         const human = humanSourceLabel(headers?.['x-rapitas-source'], HUMAN_SOURCES);
-        if (!created || created.parentId || human) return created;
-        return { ...created, ...buildFilingReport(created) };
+        if (!created) return created;
+        // NOTE: filingIssues goes to every source and subtask (task 2183); only the
+        // inspection's own failure may drop it — advice never fails a filing.
+        const withIssues = withFilingIssues(created);
+        if (created.parentId || human) return withIssues;
+        return { ...withIssues, ...buildFilingReport(created) };
       } catch (error) {
         if (error instanceof AppError) throw error;
         if (error instanceof Error && error.message.includes('見つかりません')) {

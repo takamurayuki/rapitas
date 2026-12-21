@@ -1,0 +1,107 @@
+/**
+ * criteria-autofix.prior-artifact.test
+ *
+ * The prior_artifact rule (task 2183): a criterion that names only research.md
+ * or plan.md as where something is written is rewritten to also accept
+ * verify.md, and the rewrite is recorded under that rule name.
+ */
+import { describe, it, expect, mock, beforeEach } from 'bun:test';
+
+type Row = Record<string, unknown>;
+let row: Row | null = null;
+mock.module('../../config', () => ({
+  prisma: { task: { findUnique: async () => row, update: async () => ({}) } },
+  createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
+}));
+mock.module('../../config/logger', () => ({
+  createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
+}));
+const recordTransition = mock(async (_p: Record<string, unknown>) => undefined);
+mock.module('../workflow/transition-recorder', () => ({ recordTransition }));
+const writeTaskCriteria = mock(async (_db: unknown, _input: Record<string, unknown>) => ({
+  ok: true,
+  revision: 'rev-after',
+}));
+mock.module('../task/task-criteria-write', () => ({ writeTaskCriteria }));
+
+const { autoFixCriteria } = await import('./criteria-autofix');
+const { namesPriorArtifactOnly } = await import('./prior-artifact-rule');
+const { applyCriteriaRuleFixes } = await import('./intake-criteria-check');
+
+const fix = (...criteria: string[]) =>
+  autoFixCriteria({
+    title: 'ログに理由を残す',
+    description: null,
+    deliverable: 'pr',
+    acceptanceCriteria: criteria,
+    scanNamedTests: () => ({ names: [], rejected: [] }),
+  });
+
+beforeEach(() => {
+  writeTaskCriteria.mockClear();
+  recordTransition.mockClear();
+});
+
+describe('prior_artifact auto fix', () => {
+  it('scene3 prior_artifact: research.md becomes research.md か verify.md', () => {
+    const result = fix('research.md に原因の表がある');
+    expect(result.acceptanceCriteria).toEqual(['research.md か verify.md に原因の表がある']);
+    expect(result.changes.map((c) => c.rule)).toEqual(['prior_artifact']);
+  });
+
+  it('plan.md rewrite: plan.md becomes plan.md か verify.md', () => {
+    expect(fix('plan.md に手順が書かれている').acceptanceCriteria).toEqual([
+      'plan.md か verify.md に手順が書かれている',
+    ]);
+  });
+
+  it('scene4 both named: nothing is rewritten', () => {
+    const text = 'research.md と verify.md に原因の表がある';
+    expect(fix(text)).toEqual({ acceptanceCriteria: [text], changes: [] });
+    expect(namesPriorArtifactOnly(text)).toBe(false);
+  });
+
+  it('quoted artifact untouched: a name inside 「」 is neither judged nor rewritten', () => {
+    const text = '「research.md に原因の表がある」という文を条件の例として docs に載せる';
+    expect(namesPriorArtifactOnly(text)).toBe(false);
+    expect(fix(text).changes).toEqual([]);
+  });
+
+  it('autofix is idempotent: a second run changes nothing', () => {
+    const once = fix('research.md に原因の表がある').acceptanceCriteria;
+    expect(fix(...once)).toEqual({ acceptanceCriteria: once, changes: [] });
+  });
+
+  it('inserts once after the last unquoted name when several are named', () => {
+    expect(fix('research.md と plan.md に表がある').acceptanceCriteria).toEqual([
+      'research.md と plan.md か verify.md に表がある',
+    ]);
+  });
+
+  it('empty criteria no crash: no criteria and a blank text hit nothing', () => {
+    expect(fix().changes).toEqual([]);
+    expect(namesPriorArtifactOnly('')).toBe(false);
+  });
+});
+
+describe('criteria_auto_fixed records prior_artifact', () => {
+  it('writes the rewrite and records the rule name through the intake check', async () => {
+    row = {
+      id: 7,
+      title: 'ログに理由を残す',
+      description: null,
+      workflowStatus: 'draft',
+      deliverable: 'pr',
+      acceptanceCriteria: '["research.md に原因の表がある"]',
+      theme: { isDevelopment: true },
+    };
+    expect(await applyCriteriaRuleFixes(7)).toEqual(['prior_artifact']);
+    expect(writeTaskCriteria.mock.calls[0][1].next).toEqual({
+      acceptanceCriteria: ['research.md か verify.md に原因の表がある'],
+    });
+    expect(recordTransition.mock.calls[0][0]).toMatchObject({
+      cause: 'criteria_auto_fixed',
+      metadata: { changes: [{ rule: 'prior_artifact' }] },
+    });
+  });
+});

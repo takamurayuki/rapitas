@@ -468,6 +468,7 @@ services/goals/reflection-prompt-settings.test.ts
 services/goals/reflection-prompt.test.ts
 services/intake/criteria-autofix.reachable.test.ts
 services/intake/criteria-autofix.test.ts
+services/intake/criteria-autofix.prior-artifact.test.ts
 services/intake/intake-criteria-check.test.ts
 services/intake/intake-gate.enrich-cap.test.ts
 services/intake/intake-gate.test.ts
