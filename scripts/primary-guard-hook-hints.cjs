@@ -8,7 +8,9 @@
 
 // Tools whose quoted program text (sed script, jq filter, awk/perl source) can hold a `../`
 // that the path scanner reads as a relative path.
-const QUOTING_TOOL = /\b(?:sed|jq|awk|perl)\b/i;
+// Matched only in command position (line start or after a separator), so a path element such as
+// `perl-cache` or `used` never counts.
+const QUOTING_TOOL = /(?:^|[\s;&|(])(?:sed|jq|awk|perl)(?=\s)/i;
 
 // NOTE: names the cause and one next step. Only the Edit tool is offered because no shell
 // rewrite that keeps `../` in a quoted program is known to pass the classifier (task 2162).

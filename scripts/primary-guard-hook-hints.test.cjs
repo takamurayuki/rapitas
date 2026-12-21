@@ -49,6 +49,11 @@ test('hints respects word boundary', () => {
   assert.equal(quotedDotDotHint('used ../../x; jquery ../..', true), '');
 });
 
+test('hints ignores a tool name inside a path element', () => {
+  assert.equal(quotedDotDotHint('cat ../../.worktrees/perl-cache/x', true), '');
+  assert.equal(quotedDotDotHint('cat ../../sed-notes ../../a.jq', true), '');
+});
+
 test('decision denies task 2162 style sed with hint', () => {
   assert.notEqual(classify(SED_2162, ctx), null);
   const reason = reasonOf(SED_2162);
