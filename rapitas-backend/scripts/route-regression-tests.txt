@@ -107,3 +107,4 @@ routes/workflow/screen-result-image.routes.test.ts
 routes/tasks/task-create-filing-gaps.test.ts
 # Task 2120: originTaskId records which task filed a task.
 routes/tasks/task-create-origin.test.ts
+routes/ai/assistant-roadmap.goal-promotion.test.ts

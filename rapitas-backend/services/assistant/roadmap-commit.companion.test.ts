@@ -41,7 +41,7 @@ const step = (n: number) => ({
 const PLAN = {
   goal: '三つの手順で終える',
   themeChoice: { kind: 'existing' as const, id: 1, name: 'rapitas' },
-  projectChoice: { kind: 'none' as const },
+  projectChoice: { kind: 'existing' as const, id: 7 },
   steps: [step(1), step(2), step(3)],
 };
 

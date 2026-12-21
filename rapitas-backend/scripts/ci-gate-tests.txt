@@ -203,6 +203,7 @@ services/goals/milestone-achievement.test.ts
 tests/routes/organization/goals-routes.test.ts
 tests/routes/organization/milestone-achievement-routes.test.ts
 services/goals/roadmap-milestones.test.ts
+services/assistant/roadmap-goal-rule.test.ts
 tests/services/roadmap-draft-milestones.test.ts
 tests/services/roadmap-commit-milestones.test.ts
 routes/ai/assistant-roadmap.milestones.test.ts
