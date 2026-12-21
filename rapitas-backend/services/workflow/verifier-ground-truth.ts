@@ -22,7 +22,7 @@ import {
   claimTemplateGapSection,
   jobClaimTemplateSection,
 } from './verifier-claim-template-section';
-import { jobReuseTableSection } from './verifier-reuse-table-section';
+import { extractPlanCompletionLines, jobReuseTableSection } from './verifier-reuse-table-section';
 
 /** Newest real run of the task (the one whose output is being measured), for audit. */
 async function latestRunExecutionId(taskId: number): Promise<number | null> {
@@ -162,7 +162,13 @@ export async function buildGroundTruthBlock(p: {
     // NOTE: only the job path has a runId to cite; the direct path keeps its old text.
     const reuse =
       viaJob && !(viaJob instanceof VerificationRefusedError)
-        ? await jobReuseTableSection(taskId, viaJob.runId, gateCriteria, language)
+        ? await jobReuseTableSection(
+            taskId,
+            viaJob.runId,
+            [...gateCriteria, ...extractPlanCompletionLines(planForGate)],
+            language,
+            worktreePath,
+          )
         : '';
     return `${body}\n\n${claim}${reuse ? `\n\n${reuse}` : ''}`;
   } catch {

@@ -18,7 +18,18 @@ mock.module('./verification-job-store', () => ({
   },
 }));
 
-const { buildReuseSection, jobReuseTableSection } = await import('./verifier-reuse-table-section');
+let currentKey: string | null = 'fp-1';
+let keyFails = false;
+mock.module('./verification-job-runner', () => ({
+  buildCacheInputs: async () => ({}),
+  computeVerificationCacheKey: async () => {
+    if (keyFails) throw new Error('git down');
+    return currentKey;
+  },
+}));
+
+const { buildReuseSection, jobReuseTableSection, extractPlanCompletionLines } =
+  await import('./verifier-reuse-table-section');
 
 const passingChecks = [
   { name: 'lint', ran: true, ok: true, errorCount: 0 },
@@ -29,6 +40,8 @@ const passingChecks = [
 const job = (over: Partial<ReuseJob> = {}): ReuseJob => ({
   runId: 'run-abc',
   status: 'completed',
+  fingerprintAtFinish: 'fp-1',
+  currentFingerprint: 'fp-1',
   checks: passingChecks,
   ...over,
 });
@@ -171,17 +184,6 @@ test('falls back to the error count when no pass count exists', () => {
   expect(rowOf(buildReuseSection(job(), [], 'en'), 'lint')).toContain('0 errors');
 });
 
-test('returns empty when the job record is missing or unreadable', async () => {
-  stored = null;
-  lookupFails = false;
-  expect(await jobReuseTableSection(1, 'run-abc', [], 'en')).toBe('');
-  stored = job();
-  lookupFails = true;
-  expect(await jobReuseTableSection(1, 'run-abc', [], 'en')).toBe('');
-  lookupFails = false;
-  expect(await jobReuseTableSection(1, 'run-abc', [], 'en')).toContain('| test |');
-});
-
 test('lists a check name once, and never as passed when another row of it failed', () => {
   const checks = [
     { name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 4 },
@@ -204,4 +206,93 @@ test('does not cite a test check that passed zero tests', () => {
   const out = buildReuseSection(job({ checks }), [], 'en');
   expect(rowOf(out, 'test')).toBe('');
   expect(rowOf(out, 'lint')).not.toBe('');
+});
+
+const fresh = () => ({ ...job(), currentFingerprint: undefined });
+
+test('returns empty when the job record is missing or unreadable', async () => {
+  stored = null;
+  lookupFails = false;
+  currentKey = 'fp-1';
+  keyFails = false;
+  expect(await jobReuseTableSection(1, 'run-abc', [], 'en', '/wt')).toBe('');
+  stored = fresh();
+  lookupFails = true;
+  expect(await jobReuseTableSection(1, 'run-abc', [], 'en', '/wt')).toBe('');
+  lookupFails = false;
+  expect(await jobReuseTableSection(1, 'run-abc', [], 'en', '/wt')).toContain('| test |');
+});
+
+test('adds no table when the fingerprint changed after the job finished', async () => {
+  stored = fresh();
+  currentKey = 'fp-2';
+  expect(await jobReuseTableSection(1, 'run-abc', [], 'en', '/wt')).toBe('');
+  expect(buildReuseSection(job({ currentFingerprint: 'fp-2' }), [], 'ja')).toBe('');
+  currentKey = 'fp-1';
+});
+
+test('adds no table when the finish fingerprint is missing', async () => {
+  for (const fingerprintAtFinish of [null, undefined]) {
+    expect(buildReuseSection(job({ fingerprintAtFinish }), [], 'en')).toBe('');
+  }
+  stored = { ...fresh(), fingerprintAtFinish: null };
+  expect(await jobReuseTableSection(1, 'run-abc', [], 'en', '/wt')).toBe('');
+});
+
+test('adds no table when the current fingerprint cannot be computed', async () => {
+  stored = fresh();
+  keyFails = true;
+  expect(await jobReuseTableSection(1, 'run-abc', [], 'en', '/wt')).toBe('');
+  keyFails = false;
+  currentKey = null;
+  expect(await jobReuseTableSection(1, 'run-abc', [], 'en', '/wt')).toBe('');
+  currentKey = 'fp-1';
+  expect(buildReuseSection(job({ currentFingerprint: undefined }), [], 'en')).toBe('');
+});
+
+test('treats other test-runner spellings as naming the test check', () => {
+  const spellings = [
+    'npm test を実行して通過する',
+    'npm run test が通る',
+    'pnpm exec playwright test が通る',
+    'node --test が通る',
+    'yarn test が通る',
+    'pytest が通る',
+    'cargo test が通る',
+    'ＮＰＭ　ＴＥＳＴ が通る',
+    'テストを実行して通過する',
+  ];
+  for (const criterion of spellings) {
+    for (const language of ['ja', 'en'] as const) {
+      const out = buildReuseSection(job(), [criterion], language);
+      expect(rowOf(out, 'test')).toMatch(language === 'ja' ? NAMED_JA : NAMED_EN);
+    }
+  }
+});
+
+test('does not note rows when the criteria name no runner', () => {
+  const out = buildReuseSection(job(), ['lint が通る'], 'en');
+  expect(rowOf(out, 'test')).not.toMatch(NAMED_EN);
+  expect(rowOf(out, 'lint')).toMatch(NAMED_EN);
+});
+
+test('tells the verifier to run a command written without backticks', () => {
+  const out = buildReuseSection(job(), ['pnpm build が成功する'], 'en');
+  expect(out).toContain('pnpm build');
+  expect(out).toMatch(/you run/i);
+});
+
+test('honours a command named only in the plan completion conditions', () => {
+  const plan =
+    '# 計画\n\n## 完了条件 (Definition of Done)\n\n- [ ] `bun test` が通る\n\n## 実装順序\n- pnpm build\n';
+  const lines = extractPlanCompletionLines(plan).join('\n');
+  expect(lines).toContain('bun test');
+  expect(lines).not.toContain('pnpm build');
+  const out = buildReuseSection(job(), extractPlanCompletionLines(plan), 'en');
+  expect(rowOf(out, 'test')).toMatch(NAMED_EN);
+});
+
+test('extracts nothing when the plan has no completion section', () => {
+  expect(extractPlanCompletionLines('# 計画\n\n## 変更予定\n- bun test')).toEqual([]);
+  expect(extractPlanCompletionLines(null)).toEqual([]);
 });

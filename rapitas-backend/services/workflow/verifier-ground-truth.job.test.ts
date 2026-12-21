@@ -14,7 +14,8 @@ mock.module('../../config/database', () => ({
     task: { findUnique: async () => ({ acceptanceCriteria: null }) },
   },
 }));
-mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => null }));
+let planText: string | null = null;
+mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => planText }));
 let criteriaForGate: string[] = [];
 mock.module('../agents/verification/acceptance-self-check', () => ({
   resolveAcceptanceCriteria: () => criteriaForGate,
@@ -43,6 +44,7 @@ const begin = mock(async (..._a: unknown[]) => ({
 }));
 let jobResult: unknown = null;
 const runAndRecord = mock(async (..._a: unknown[]) => jobResult);
+let currentKey: string | null = 'fp-1';
 let beginFails = false;
 let beginRefuses = false;
 // Mirrors every value export of the module.
@@ -54,13 +56,14 @@ mock.module('./verification-job-runner', () => ({
   },
   runVerificationGateAndRecord: runAndRecord,
   buildCacheInputs: async () => ({}),
-  computeVerificationCacheKey: async () => null,
+  computeVerificationCacheKey: async () => currentKey,
 }));
 
 const completedJob = {
   runId: 'run-1',
   status: 'completed',
   revision: 'abc123',
+  fingerprintAtFinish: 'fp-1',
   acceptanceCriteria: ['c1', 'c2'],
   checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 42 }],
 };
@@ -98,6 +101,8 @@ beforeEach(() => {
   beginRefuses = false;
   lookupFails = false;
   criteriaForGate = [];
+  planText = null;
+  currentKey = 'fp-1';
   storedJob = completedJob;
   record.mockClear();
   jobResult = { ok: true, verdict: 'pass', summary: 'via-job', changedFiles: [], checks: [] };
@@ -205,6 +210,21 @@ test('adds no table when the job ran on code that changed afterwards', async () 
 
 test('keeps a criterion-named check in the table without the ban', async () => {
   criteriaForGate = ['`bun test --isolate x.test.ts` が通る'];
+  const block = await buildGroundTruthBlock(args);
+  expect(block).toContain('| test | passed 42 | run-1 | named by the acceptance criteria');
+  expect(block).not.toMatch(/do not re-run/i);
+});
+
+test('adds no table when the code changed after the job finished', async () => {
+  currentKey = 'fp-2'; // an edit landed between the job finishing and the block being built
+  const block = await buildGroundTruthBlock(args);
+  expect(block).toContain('RENDERED via-job');
+  expect(block).not.toContain('self-verification passed');
+});
+
+test('keeps a test row noted when only the plan names the test command', async () => {
+  criteriaForGate = ['lint が通る'];
+  planText = '# 計画\n\n## 完了条件\n\n- [ ] `bun test` が通る\n\n## 実装順序\n- x\n';
   const block = await buildGroundTruthBlock(args);
   expect(block).toContain('| test | passed 42 | run-1 | named by the acceptance criteria');
   expect(block).not.toMatch(/do not re-run/i);

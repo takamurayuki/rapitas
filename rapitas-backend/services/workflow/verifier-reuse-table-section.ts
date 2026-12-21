@@ -13,6 +13,10 @@ export interface ReuseJob {
   runId: string;
   status: 'running' | 'completed' | 'failed' | 'interrupted';
   unverifiable?: boolean;
+  /** Code fingerprint when the job finished. / ジョブ終了時のコード指紋 */
+  fingerprintAtFinish?: string | null;
+  /** Code fingerprint when the table is built; set by the wrapper. / 表を作る時点の指紋 */
+  currentFingerprint?: string | null;
   checks?: VerificationCheck[];
 }
 
@@ -24,12 +28,19 @@ const NAMING_PATTERNS: ReadonlyArray<{ check: string; pattern: RegExp }> = [
   { check: 'lint', pattern: /eslint|\blint\b/ },
   { check: 'typecheck', pattern: /\btsc\b|typecheck|型検査|型チェック/ },
   { check: 'format', pattern: /prettier/ },
-  { check: 'test', pattern: /bun test|vitest|\bjest\b|\.test\./ },
+  {
+    check: 'test',
+    // NOTE: other runners count too — a wrongly kept ban costs a check, a wrongly dropped one only a re-run.
+    pattern:
+      /(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?test\b|vitest|\bjest\b|\.test\.|node\s+--test|playwright\s+test|pytest|cargo\s+test|go\s+test|テストを実行|テストが通/,
+  },
 ];
 
 /** Commands a criterion may name that self-verification has no check for. */
 const COMMAND_SPAN =
   /`((?:bunx?|npm|pnpm|yarn|npx|node|cargo|pytest|python3?|go|make|playwright)\s[^`]*)`/gi;
+/** The same commands written in prose, without backticks: at most two argument words. */
+const BARE_COMMAND = /(?:^|[\s(（])((?:bunx?|npm|pnpm|yarn|npx|cargo)(?:\s+[\w:./=-]+){1,2})/gi;
 
 interface Analysis {
   passed: Array<{ name: string; count: string; named: boolean }>;
@@ -68,7 +79,8 @@ function countOf(c: VerificationCheck): string {
 
 function extraCommandsOf(criteria: readonly string[]): string[] {
   const found: string[] = [];
-  for (const m of criteria.join('\n').matchAll(COMMAND_SPAN)) {
+  const text0 = criteria.join('\n').normalize('NFKC');
+  for (const m of [...text0.matchAll(COMMAND_SPAN), ...text0.matchAll(BARE_COMMAND)]) {
     const command = (m[1] ?? '').trim();
     const text = normalize(command);
     if (NAMING_PATTERNS.some((n) => n.pattern.test(text))) continue;
@@ -80,6 +92,8 @@ function extraCommandsOf(criteria: readonly string[]): string[] {
 /** One language-independent judgement: both languages render the same analysis. */
 function analyze(job: ReuseJob, criteria: readonly string[]): Analysis | null {
   if (job.status !== 'completed' || job.unverifiable === true) return null;
+  // NOTE: the job's own flag is fixed when it finishes; code edited after that is only caught here.
+  if (!job.fingerprintAtFinish || job.fingerprintAtFinish !== job.currentFingerprint) return null;
   const checks = (job.checks ?? []).filter((c) => !NON_DECIDING.has(c.name));
   const named = namedChecks(criteria);
   const notPassed = [
@@ -151,13 +165,31 @@ export function buildReuseSection(
 }
 
 /**
+ * Lines of the plan's `## 完了条件` section: where a criterion may name a command the
+ * task text does not.
+ *
+ * @param plan - plan.md content / 計画の本文
+ * @returns Non-empty lines of that section, or [] / その節の行（無ければ空）
+ */
+export function extractPlanCompletionLines(plan: string | null | undefined): string[] {
+  if (!plan) return [];
+  const lines = plan.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^##\s+完了条件/.test(l));
+  if (start < 0) return [];
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^##\s/.test(l));
+  return (end < 0 ? rest : rest.slice(0, end)).filter((l) => l.trim() !== '');
+}
+
+/**
  * The reuse section for the job that measured the worktree. Never throws: the
- * verifier context must still be built when the record cannot be read.
+ * verifier context must still be built when the record or fingerprint cannot be read.
  *
  * @param taskId - Task of the job / タスクID
  * @param runId - Job that measured the worktree / 測定したジョブ
  * @param criteria - Acceptance criteria text / 完了条件の文
  * @param language - Output language / 出力言語
+ * @param worktreePath - Worktree whose current code is compared with the job's / 現在のコードを照合する作業ツリー
  * @returns Markdown section, or '' / セクション（無ければ空）
  */
 export async function jobReuseTableSection(
@@ -165,12 +197,20 @@ export async function jobReuseTableSection(
   runId: string,
   criteria: readonly string[],
   language: 'ja' | 'en',
+  worktreePath: string,
 ): Promise<string> {
   try {
     // NOTE: dynamic, like the claim template section, so a partial store mock fails here, not at load.
     const { getJobByRunId } = await import('./verification-job-store');
     const job = await getJobByRunId(taskId, runId);
-    return job ? buildReuseSection(job as ReuseJob, criteria, language) : '';
+    if (!job) return '';
+    // NOTE: same expression as the job's own keyAfter, computed last so no await sits between it and the render.
+    const { buildCacheInputs, computeVerificationCacheKey } =
+      await import('./verification-job-runner');
+    const currentFingerprint = await computeVerificationCacheKey(
+      await buildCacheInputs(taskId, worktreePath),
+    );
+    return buildReuseSection({ ...(job as ReuseJob), currentFingerprint }, criteria, language);
   } catch {
     return '';
   }
