@@ -9,8 +9,25 @@
  */
 import { QUOTED } from '../assistant/criteria-rules';
 
-const PRIOR_ARTIFACT = /research\.md|plan\.md/g;
+// NOTE: Boundaries are lookarounds, not \b — \b treats "-" and "." as edges, so
+// release-plan.md would match (task 2192). Before: not [\w.-]; after: not [\w-] and
+// not ".<word>", so "plan.md。" / "plan.md." still match but plan.md.bak / plan.mdx do not.
+const ARTIFACT_SOURCE = String.raw`(?<![\w.-])(research|plan|verify)\.md(?![\w-]|\.\w)`;
 const VERIFY = 'verify.md';
+
+interface ArtifactHit {
+  name: 'research.md' | 'plan.md' | 'verify.md';
+  index: number;
+}
+
+/** Boundary-checked artifact names in one text, with their positions. */
+function findArtifacts(part: string): ArtifactHit[] {
+  // A fresh RegExp per call avoids sharing lastIndex of a /g regex between callers.
+  return [...part.matchAll(new RegExp(ARTIFACT_SOURCE, 'g'))].map((m) => ({
+    name: m[0] as ArtifactHit['name'],
+    index: m.index ?? 0,
+  }));
+}
 
 /** The wording both the filing advice and the rewrite use. */
 export const PRIOR_ARTIFACT_MESSAGE =
@@ -29,8 +46,12 @@ function unquotedParts(text: string): string[] {
  * @returns Whether prior_artifact applies / prior_artifact に当たるか
  */
 export function namesPriorArtifactOnly(text: string): boolean {
-  if (text.includes(VERIFY)) return false;
-  return unquotedParts(text).some((part) => new RegExp(PRIOR_ARTIFACT.source).test(part));
+  const hits = unquotedParts(text).flatMap(findArtifacts);
+  // verify.md is looked for anywhere, quoted or not, as before — but with boundaries.
+  if (text.split(QUOTED).some((part) => findArtifacts(part).some((h) => h.name === VERIFY))) {
+    return false;
+  }
+  return hits.some((h) => h.name !== VERIFY);
 }
 
 /**
@@ -42,11 +63,10 @@ export function namesPriorArtifactOnly(text: string): boolean {
  */
 export function lastPriorArtifactName(text: string): 'research.md' | 'plan.md' | null {
   if (!namesPriorArtifactOnly(text)) return null;
-  let last: string | null = null;
-  for (const part of unquotedParts(text)) {
-    for (const m of part.matchAll(PRIOR_ARTIFACT)) last = m[0];
-  }
-  return last as 'research.md' | 'plan.md' | null;
+  const hits = unquotedParts(text)
+    .flatMap(findArtifacts)
+    .filter((h) => h.name !== VERIFY);
+  return (hits[hits.length - 1]?.name as 'research.md' | 'plan.md' | undefined) ?? null;
 }
 
 /**
@@ -68,16 +88,22 @@ export function priorArtifactSuggestion(text: string): string | null {
  * @returns The rewritten criterion, or the same text / 書き換えた条件
  */
 export function rewritePriorArtifact(text: string): string {
-  const name = lastPriorArtifactName(text);
-  if (!name) return text;
+  if (!lastPriorArtifactName(text)) return text;
   const parts = text.split(QUOTED);
-  // The last unquoted part that holds the name; the odd parts are quoted examples.
+  // The last unquoted part holding a real artifact name; odd parts are quoted examples.
   let target = -1;
+  let hit: ArtifactHit | undefined;
   for (let i = 0; i < parts.length; i += 2) {
-    if (parts[i]!.includes(name)) target = i;
+    const last = findArtifacts(parts[i]!)
+      .filter((h) => h.name !== VERIFY)
+      .pop();
+    if (last) {
+      target = i;
+      hit = last;
+    }
   }
   const part = parts[target]!;
-  const at = part.lastIndexOf(name) + name.length;
+  const at = hit!.index + hit!.name.length;
   parts[target] = `${part.slice(0, at)} か ${VERIFY}${part.slice(at)}`;
   return parts.join('');
 }
