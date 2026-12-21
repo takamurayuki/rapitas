@@ -106,6 +106,37 @@ describe('POST /tasks filing issues', () => {
     expect(issue.suggestion).toContain('research.md か verify.md に');
   });
 
+  // Task 2192: the filing route must apply the boundary-checked rule, not a substring match.
+  it.each([
+    'docs/release-plan.md に手順の表が追加されている',
+    'docs/release-research.md に調査の表が追加されている',
+    'my-plan.md に手順がある',
+    'plan.md.bak に手順がある',
+  ])('2192 alias file name does not raise prior_artifact: %s', async (criterion) => {
+    const { json } = await post({ ...FULL, acceptanceCriteria: [criterion] });
+    expect(codes(json)).not.toContain('prior_artifact');
+  });
+
+  it('2192 a real plan.md beside an alias still raises prior_artifact with its own name', async () => {
+    const { json } = await post({
+      ...FULL,
+      acceptanceCriteria: ['plan.md に手順があり docs/release-verify.md も更新する'],
+    });
+    const issue = json.filingIssues.find((i) => i.code === 'prior_artifact');
+    expect(issue).toBeDefined();
+    expect(issue.suggestion).toContain('plan.md か verify.md に');
+  });
+
+  it('2192 only the offending criterion of several is flagged', async () => {
+    const { json } = await post({
+      ...FULL,
+      acceptanceCriteria: ['docs/release-plan.md に表がある', 'research.md に原因がある'],
+    });
+    const hits = json.filingIssues.filter((i) => i.code === 'prior_artifact');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].suggestion).toContain('research.md か verify.md に');
+  });
+
   it('scene4 both named: prior_artifact does not hit', async () => {
     const { json } = await post({
       ...FULL,
