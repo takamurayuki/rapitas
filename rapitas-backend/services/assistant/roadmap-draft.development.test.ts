@@ -31,6 +31,7 @@ mock.module('../system/rapi-profile-store', () => ({
 }));
 
 const { draftRoadmap } = await import('./roadmap-draft');
+const { resolveSteps } = await import('./roadmap-resolve');
 
 const THEMES = [
   { id: 1, name: 'rapitas', description: 'app', isDevelopment: true },
@@ -95,8 +96,26 @@ describe('roadmap step criteria by theme kind', () => {
     expect(r.codes).toContain('no_check_method');
   });
 
-  test('draftRoadmap に isDevelopment つきのテーマが届いてもモデルへの入力に出ない', async () => {
-    await draftWith({ kind: 'existing', id: 2 });
+  test('draftRoadmap に isDevelopment つきのテーマが届く', async () => {
+    const r = await draftWith({ kind: 'existing', id: 2 });
+    // The flag reached the check (no development finding) yet is not shown to the model.
+    expect(r.codes).not.toContain('no_check_method');
+    expect(sentContent).toContain('成長');
     expect(sentContent).not.toContain('isDevelopment');
+  });
+});
+
+describe('resolveSteps entry', () => {
+  const steps = [{ title: '技術の棚卸し', action: '使える技術を整理する', done: ['一覧を作る'] }];
+  const codesOf = (isDevelopment?: boolean) =>
+    resolveSteps(steps, {
+      today: new Date('2026-12-21T00:00:00Z'),
+      ...(isDevelopment !== undefined ? { isDevelopment } : {}),
+    })[0].criteriaItems!.flatMap((i) => (i.issues ?? []).map((x) => x.code));
+
+  test('場面2: existing かつ非開発は開発向けの指摘が出ない', () => {
+    expect(codesOf(false)).not.toContain('no_check_method');
+    expect(codesOf(true)).toContain('no_check_method');
+    expect(codesOf()).toContain('no_check_method');
   });
 });
