@@ -10,7 +10,8 @@
  * until the CI timeout parked the PR, without one repair (tsunagu PR #78,
  * check `verify`, 2026-12-20).
  *
- * It also tells a green PR that only fell behind its base from one still waiting for CI.
+ * It also tells a green PR that only fell behind its base from one still waiting for CI, and names
+ * the checks that gate one PR for the readers that show or record its CI state.
  */
 import type { PrCheck } from '../auto-merge-checks';
 import { readRequiredCheckNames } from './project-required-checks';
@@ -79,4 +80,29 @@ export async function isGreenButBehind(
     const own = checks.filter((c) => c.name === name);
     return own.length > 0 && own.every((c) => c.bucket === 'pass' || c.bucket === 'skipping');
   });
+}
+
+/**
+ * The check names that gate one PR. A PR that runs any of this app's gates is judged by them,
+ * as before; a PR of another repository by its own required checks, or by every check it runs when
+ * it requires none. Without this, every reader judging by this app's names answered `unknown` for
+ * another project's PR whatever its CI did (tsunagu PR #84 showed unknown with both checks green).
+ *
+ * @param pr - Checkout and number of the PR / PR の作業ディレクトリと番号
+ * @param checks - All checks reported for the PR / PR の全チェック
+ * @param blocking - This app's gate names, null when unreadable / このアプリのゲート名
+ * @param readRequired - Reader of the repository's required names / 必須の検査名の読み取り
+ * @returns The names to judge by, or null when they cannot be read / 判定に使う名前。読めなければ null
+ */
+export async function resolveGatingNames(
+  pr: { cwd: string; prNumber: number },
+  checks: PrCheck[],
+  blocking: Set<string> | null,
+  readRequired: typeof readRequiredCheckNames = readRequiredCheckNames,
+): Promise<Set<string> | null> {
+  if (!blocking) return null;
+  if (checks.length === 0 || checks.some((c) => blocking.has(c.name))) return blocking;
+  const required = await readRequired(pr.cwd, pr.prNumber);
+  if (required === null) return null;
+  return new Set(required.length > 0 ? required : checks.map((c) => c.name));
 }
