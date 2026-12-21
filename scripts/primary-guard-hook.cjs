@@ -9,6 +9,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { blankSafeSedScript } = require('./primary-guard-hook-sed.cjs');
 
 const MAX_COMMAND_CHARS = 200;
 
@@ -330,7 +331,15 @@ function resolveRelativePaths(code, cwd, primaryRoot) {
     found.writes ||= GLUED_WRITE.test(option);
     return option + target;
   };
-  const text = normalizePaths(code.replace(/\\["']|\\(?=\r?\n)/g, ' '));
+  // NOTE: resolved form only (the as-written verdict is unchanged). An s-only sed script is data,
+  // so its `../` is not a path; anything else stays as is. Done before normalizePaths, which turns
+  // backslashes into `/` and lowercases, hiding escaped delimiters and `-E` vs `-e` (fail closed).
+  // NOTE: blank on the command as written; the escape stripping below would erase the very
+  // quote/backslash structure the safety check has to see.
+  const cleaned = code
+    .replace(SEGMENT, (_, segment, separator) => blankSafeSedScript(segment) + separator)
+    .replace(/\\["']|\\(?=\r?\n)/g, ' ');
+  const text = normalizePaths(cleaned);
   const rewritten = text.replace(SEGMENT, (_, segment, separator) => {
     // Every message is data, not only the first one stripProse blanks (resolved form only).
     const scanned = GIT_COMMIT.test(segment) ? segment.replace(COMMIT_MESSAGE, '$1""') : segment;
