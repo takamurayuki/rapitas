@@ -14,6 +14,9 @@ const log = createLogger('workflow:pre-pr-base-sync');
 // unresolved path (conflict task / manual) instead of risking a mangled merge.
 const MAX_CONFLICT_PROMPT_CHARS = 160_000;
 
+// Upper bound on one resolved file written back from the AI reply (CodeQL js/http-to-file-access).
+const MAX_RESOLVED_FILE_CHARS = 1024 * 1024;
+
 /** Delimiters the aux CLI must echo around each resolved file. */
 const FILE_BLOCK_RE = /<<<RAPITAS_FILE:\s*(.+?)\s*>>>\r?\n([\s\S]*?)<<<RAPITAS_FILE_END>>>/g;
 
@@ -102,6 +105,11 @@ export async function resolveConflictsWithAuxCli(p: {
       const content = resolved.get(file.replace(/\\/g, '/'));
       if (content === undefined || /^(<{7}|={7}|>{7})/m.test(content)) {
         log.warn({ taskId: p.taskId, file }, '[base-sync] aux resolution missing/markered file');
+        return false;
+      }
+      // NUL never appears in source text; an oversized reply is a runaway model output.
+      if (content.length > MAX_RESOLVED_FILE_CHARS || content.includes('\u0000')) {
+        log.warn({ taskId: p.taskId, file }, '[base-sync] aux resolution content rejected');
         return false;
       }
       await writeFile(join(p.gitCwd, file), content, 'utf8');

@@ -7,6 +7,9 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 
+/** Largest fixture body the capture script writes (the jury reply is stored whole). */
+export const MAX_FIXTURE_CHARS = 512 * 1024;
+
 /**
  * Read and parse a JSON file, treating a missing file as an empty record.
  *
@@ -38,6 +41,10 @@ export function writeFileAtomic(
 ): void {
   // Unpredictable name plus 'wx': a pre-planted file or symlink makes the write fail instead of
   // being followed and truncated.
+  // Validate before any file exists: the content comes from an AI reply (CodeQL js/http-to-file-access).
+  if (typeof content !== 'string') throw new TypeError('fixture content must be a string');
+  if (content.length > MAX_FIXTURE_CHARS)
+    throw new RangeError(`fixture content exceeds ${MAX_FIXTURE_CHARS} chars`);
   const tmp = `${path}.${newSuffix()}.tmp`;
   // Only a file this call created may be removed: when the exclusive open fails, the path belongs
   // to someone else (a planted file or symlink) and must be left alone.

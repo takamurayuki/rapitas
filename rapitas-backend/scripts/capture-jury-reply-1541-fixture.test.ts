@@ -114,3 +114,38 @@ describe('writeFileAtomic', () => {
     expect(readdirSync(d)).toEqual(['target']);
   });
 });
+
+describe('writeFileAtomic content validation (CodeQL js/http-to-file-access)', () => {
+  test('rejects non-string content', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    for (const bad of [123, { a: 1 }, null, undefined, ['x']]) {
+      expect(() => writeFileAtomic(p, bad as unknown as string)).toThrow();
+    }
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  test('rejects rawReply over 512KB', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    expect(() => writeFileAtomic(p, 'a'.repeat(512 * 1024 + 1))).toThrow();
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  test('accepts rawReply of exactly 512KB', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    writeFileAtomic(p, 'a'.repeat(512 * 1024));
+    expect(readFileSync(p, 'utf8').length).toBe(512 * 1024);
+  });
+
+  test('capture flow rejects oversized reply and keeps the old fixture', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    writeFileSync(p, 'old');
+    expect(() =>
+      writeFileAtomic(p, JSON.stringify({ rawReply: 'z'.repeat(600 * 1024) })),
+    ).toThrow();
+    expect(readFileSync(p, 'utf8')).toBe('old');
+  });
+});

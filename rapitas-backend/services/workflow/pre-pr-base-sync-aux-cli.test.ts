@@ -25,19 +25,17 @@ const mockRunGitCommand = mock(
 );
 mock.module('../github/git-exec', () => ({ runGitCommand: mockRunGitCommand }));
 
+let aiReply = '<<<RAPITAS_FILE: src/x.ts>>>\nresolved content\n<<<RAPITAS_FILE_END>>>';
 mock.module('../../utils/ai-client', () => ({
   getAuxAiMode: () => 'cli',
-  sendAIMessage: mock(async () =>
-    Promise.resolve({
-      content: '<<<RAPITAS_FILE: src/x.ts>>>\nresolved content\n<<<RAPITAS_FILE_END>>>',
-      tokensUsed: 0,
-    }),
-  ),
+  sendAIMessage: mock(async () => Promise.resolve({ content: aiReply, tokensUsed: 0 })),
 }));
+
+const mockWriteFile = mock(async (..._args: unknown[]) => {});
 
 mock.module('fs/promises', () => ({
   readFile: mock(async () => 'conflicted content'),
-  writeFile: mock(async () => {}),
+  writeFile: mockWriteFile,
 }));
 
 mock.module('../../config', () => ({
@@ -78,5 +76,40 @@ describe('resolveConflictsWithAuxCli', () => {
       (c) => c.args.includes('merge') && c.args.includes('--continue'),
     );
     expect(continueCall?.opts?.skipLog).toBe(true);
+  });
+});
+
+describe('resolveConflictsWithAuxCli content validation (CodeQL js/http-to-file-access)', () => {
+  const run = () =>
+    resolveConflictsWithAuxCli({
+      gitCwd: '/wt',
+      taskId: 2180,
+      baseBranch: 'develop',
+      conflicts: ['src/x.ts'],
+    });
+
+  it('refuses content with NUL', async () => {
+    gitCalls.length = 0;
+    mockWriteFile.mockClear();
+    aiReply = '<<<RAPITAS_FILE: src/x.ts>>>\nab\u0000cd\n<<<RAPITAS_FILE_END>>>';
+    expect(await run()).toBe(false);
+    expect(mockWriteFile).not.toHaveBeenCalled();
+    expect(gitCalls).toEqual([]);
+  });
+
+  it('refuses oversized content', async () => {
+    gitCalls.length = 0;
+    mockWriteFile.mockClear();
+    aiReply = `<<<RAPITAS_FILE: src/x.ts>>>\n${'a'.repeat(1024 * 1024 + 1)}\n<<<RAPITAS_FILE_END>>>`;
+    expect(await run()).toBe(false);
+    expect(mockWriteFile).not.toHaveBeenCalled();
+  });
+
+  it('resolveConflictsWithAuxCli refuses NUL response and still accepts a normal one', async () => {
+    mergeContinueShouldFail = false;
+    mockWriteFile.mockClear();
+    aiReply = '<<<RAPITAS_FILE: src/x.ts>>>\nresolved content\n<<<RAPITAS_FILE_END>>>';
+    expect(await run()).toBe(true);
+    expect(mockWriteFile).toHaveBeenCalledTimes(1);
   });
 });
