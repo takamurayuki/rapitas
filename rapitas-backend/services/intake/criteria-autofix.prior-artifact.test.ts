@@ -41,7 +41,8 @@ mock.module('./intake-required-spec', () => ({
 }));
 
 const { autoFixCriteria } = await import('./criteria-autofix');
-const { namesPriorArtifactOnly } = await import('./prior-artifact-rule');
+const { namesPriorArtifactOnly, rewritePriorArtifact, priorArtifactSuggestion } =
+  await import('./prior-artifact-rule');
 const { ensureIntakeReady } = await import('./intake-gate');
 
 const fix = (...criteria: string[]) =>
@@ -100,6 +101,81 @@ describe('prior_artifact auto fix', () => {
   });
 });
 
+describe('artifact name boundaries (task 2192)', () => {
+  const untouched = (text: string) => {
+    expect(namesPriorArtifactOnly(text)).toBe(false);
+    expect(fix(text)).toEqual({ acceptanceCriteria: [text], changes: [] });
+  };
+
+  it('does not treat release-plan.md as plan.md', () => {
+    untouched('docs/release-plan.md に手順の表が追加されている');
+  });
+
+  it('does not treat release-research.md as research.md', () => {
+    untouched('docs/release-research.md に調査の表が追加されている');
+  });
+
+  it('requires a boundary before the artifact name', () => {
+    untouched('my-plan.md に手順がある');
+    untouched('plan_v2plan.md に手順がある');
+  });
+
+  it('still rewrites a path-qualified plan.md', () => {
+    expect(fix('docs/plan.md に手順がある').acceptanceCriteria).toEqual([
+      'docs/plan.md か verify.md に手順がある',
+    ]);
+  });
+
+  it('still rewrites a name next to brackets and Japanese text', () => {
+    expect(fix('（plan.md）に手順がある').acceptanceCriteria).toEqual([
+      '（plan.md か verify.md）に手順がある',
+    ]);
+  });
+
+  it('requires a boundary after the artifact name', () => {
+    untouched('plan.md.bak に手順がある');
+    untouched('plan.mdx に手順がある');
+  });
+
+  it('treats a trailing period as punctuation', () => {
+    expect(fix('手順は plan.md。').acceptanceCriteria).toEqual(['手順は plan.md か verify.md。']);
+    expect(fix('手順は plan.md.').acceptanceCriteria).toEqual(['手順は plan.md か verify.md.']);
+  });
+
+  it('release-verify.md does not suppress the rewrite', () => {
+    expect(
+      fix('plan.md に手順があり docs/release-verify.md も更新する').acceptanceCriteria,
+    ).toEqual(['plan.md か verify.md に手順があり docs/release-verify.md も更新する']);
+  });
+
+  it('inserts after the real artifact, not the alias', () => {
+    expect(fix('release-plan.md と plan.md に表がある').acceptanceCriteria).toEqual([
+      'release-plan.md と plan.md か verify.md に表がある',
+    ]);
+  });
+
+  it('inserts at the match index, not lastIndexOf', () => {
+    expect(fix('plan.md と release-plan.md に表がある').acceptanceCriteria).toEqual([
+      'plan.md か verify.md と release-plan.md に表がある',
+    ]);
+  });
+
+  it('returns empty text unchanged', () => {
+    expect(rewritePriorArtifact('')).toBe('');
+  });
+
+  it('autoFixCriteria leaves docs/release-plan.md criteria unchanged', () => {
+    expect(fix('docs/release-plan.md に手順の表が追加されている').changes).toEqual([]);
+  });
+
+  it('does not advise plan.md か verify.md for release-plan.md', () => {
+    expect(priorArtifactSuggestion('docs/release-plan.md に手順の表がある')).toBeNull();
+    expect(priorArtifactSuggestion('plan.md に表がある')).toBe(
+      '「plan.md か verify.md に」と書いてください。',
+    );
+  });
+});
+
 describe('criteria_auto_fixed records prior_artifact', () => {
   it('writes the rewrite and records the rule name through the intake gate', async () => {
     row = {
@@ -120,5 +196,24 @@ describe('criteria_auto_fixed records prior_artifact', () => {
       cause: 'criteria_auto_fixed',
       metadata: { changes: [{ rule: 'prior_artifact' }] },
     });
+  });
+
+  it('writes nothing through the intake gate for docs/release-plan.md (task 2192)', async () => {
+    row = {
+      id: 8,
+      title: 'ログに理由を残す',
+      description: null,
+      workflowStatus: 'draft',
+      deliverable: 'pr',
+      acceptanceCriteria: '["docs/release-plan.md に手順の表が追加されている"]',
+      theme: { isDevelopment: true },
+    };
+    await ensureIntakeReady(8);
+    expect(writeTaskCriteria).not.toHaveBeenCalled();
+  });
+
+  it('rewrites an already rewritten criterion zero more times', () => {
+    const once = 'plan.md か verify.md に手順がある';
+    expect(fix(once)).toEqual({ acceptanceCriteria: [once], changes: [] });
   });
 });
