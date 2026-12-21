@@ -40,12 +40,17 @@ async function currentCriteria(
     const { resolveAcceptanceCriteria } =
       await import('../agents/verification/acceptance-self-check');
     // NOTE: no .catch here — a failed read must not look like "the criteria name nothing".
-    const [plan, row] = await Promise.all([
-      readWorkflowFile(taskId, 'plan'),
+    // The plan row is read directly because readWorkflowFile turns a DB error into null, which
+    // cannot be told from "no plan"; it is only used for the legacy-file fallback when no row exists.
+    const [planRow, row] = await Promise.all([
+      prisma.workflowFile.findUnique({
+        where: { taskId_fileType: { taskId, fileType: 'plan' } },
+        select: { content: true },
+      }),
       prisma.task.findUnique({ where: { id: taskId }, select: { acceptanceCriteria: true } }),
     ]);
-    // NOTE: readWorkflowFile turns a DB error into null, so a plan that was there at the
-    // first read and is gone now is a failed read, not a deleted plan. The task row cannot be absent.
+    const plan = planRow ? planRow.content : await readWorkflowFile(taskId, 'plan');
+    // NOTE: the task row cannot be absent; a plan seen at the first read and gone now is a failed read.
     if (!row || (planBefore && !plan)) return null;
     return [
       ...resolveAcceptanceCriteria({ acceptanceCriteria: row.acceptanceCriteria, description }),

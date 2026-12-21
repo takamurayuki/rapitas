@@ -332,3 +332,36 @@ test('treats other runners and test files named in the criteria as naming the te
     expect(rowOf(out, 'test'), criterion).toMatch(NAMED_EN);
   }
 });
+
+test('treats a package-manager option before test as naming the test check', () => {
+  for (const criterion of [
+    '`npm --prefix rapitas-backend test` が通る',
+    '`pnpm --filter backend run test` が通る',
+    '`pnpm -r test` が通る',
+    '`yarn workspace backend test` が通る',
+  ]) {
+    const out = buildReuseSection(job(), [criterion], 'en');
+    expect(rowOf(out, 'test'), criterion).toMatch(NAMED_EN);
+  }
+});
+
+test('treats any check named in the criteria as named, not only lint, type, format and test', () => {
+  const checks = [
+    { name: 'file-size', ran: true, ok: true, errorCount: 0 },
+    { name: 'docs-drift', ran: true, ok: true, errorCount: 0 },
+    { name: 'import-graph', ran: true, ok: true, errorCount: 0 },
+    { name: 'coverage', ran: true, ok: true, errorCount: 0 },
+    { name: 'todos', ran: true, ok: true, errorCount: 0 },
+  ] as ReuseJob['checks'];
+  const criteria = [
+    'file-size 検査が通る',
+    'docs_drift を確認する',
+    'import graph の検査',
+    'カバレッジが下がらない',
+  ];
+  const out = buildReuseSection(job({ checks }), criteria, 'en');
+  for (const name of ['file-size', 'docs-drift', 'import-graph', 'coverage']) {
+    expect(rowOf(out, name), name).toMatch(NAMED_EN);
+  }
+  expect(rowOf(out, 'todos')).not.toMatch(NAMED_EN);
+});

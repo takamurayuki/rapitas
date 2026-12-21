@@ -32,7 +32,7 @@ const NAMING_PATTERNS: ReadonlyArray<{ check: string; pattern: RegExp }> = [
     check: 'test',
     // NOTE: other runners count too — a wrongly kept ban costs a check, a wrongly dropped one only a re-run.
     pattern:
-      /(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?test\b|(?:deno|mvn|dotnet|gradle|make|ctest)\s+test\b|\.(?:spec|test)\.|mocha|phpunit|rspec|vitest|\bjest\b|\.test\.|node\s+--test|playwright\s+test|pytest|cargo\s+test|go\s+test|テストを実行|テストが通/,
+      /(?:bun|npm|pnpm|yarn)\b[^\n`]{0,60}?\s(?:run\s+)?test\b|(?:deno|mvn|dotnet|gradle|make|ctest)\s+test\b|\.(?:spec|test)\.|mocha|phpunit|rspec|vitest|\bjest\b|\.test\.|node\s+--test|playwright\s+test|pytest|cargo\s+test|go\s+test|テストを実行|テストが通/,
   },
 ];
 
@@ -56,9 +56,28 @@ function normalize(text: string): string {
   return text.normalize('NFKC').toLowerCase();
 }
 
-function namedChecks(criteria: readonly string[]): Set<string> {
+/** Extra words that name a check besides its own name. */
+const CHECK_ALIASES: Readonly<Record<string, RegExp>> = {
+  coverage: /カバレッジ/,
+  format: /整形/,
+};
+
+/** A check is named when the criteria write its own name, with - _ or a space between words. */
+function mentionsCheckName(text: string, name: string): boolean {
+  // Check names are plain lowercase words joined by hyphens, so nothing needs regex escaping.
+  const words = name.split('-');
+  return (
+    new RegExp(`\\b${words.join('[-_ ]?')}\\b`).test(text) || !!CHECK_ALIASES[name]?.test(text)
+  );
+}
+
+function namedChecks(criteria: readonly string[], checkNames: readonly string[]): Set<string> {
   const text = normalize(criteria.join('\n'));
-  return new Set(NAMING_PATTERNS.filter((n) => n.pattern.test(text)).map((n) => n.check));
+  const named = new Set(NAMING_PATTERNS.filter((n) => n.pattern.test(text)).map((n) => n.check));
+  // NOTE: every check can be named, not only the four with a command pattern: the table lists
+  // all passed checks, and a criterion naming one of them must not be banned.
+  for (const name of checkNames) if (mentionsCheckName(text, name)) named.add(name);
+  return named;
 }
 
 function isCleanPass(c: VerificationCheck): boolean {
@@ -98,7 +117,10 @@ function analyze(job: ReuseJob, criteria: readonly string[]): Analysis | null {
   // NOTE: the job's own flag is fixed when it finishes; code edited after that is only caught here.
   if (!job.fingerprintAtFinish || job.fingerprintAtFinish !== job.currentFingerprint) return null;
   const checks = (job.checks ?? []).filter((c) => !NON_DECIDING.has(c.name));
-  const named = namedChecks(criteria);
+  const named = namedChecks(
+    criteria,
+    checks.map((c) => c.name),
+  );
   const nonClean = checks.filter((c) => !c.advisory && !isCleanPass(c));
   // NOTE: a not-run row of a name still blocks it: one row passing does not prove the whole check.
   const blocked = new Set(nonClean.map((c) => c.name));
