@@ -334,9 +334,11 @@ function resolveRelativePaths(code, cwd, primaryRoot) {
   // NOTE: resolved form only (the as-written verdict is unchanged). An s-only sed script is data,
   // so its `../` is not a path; anything else stays as is. Done before normalizePaths, which turns
   // backslashes into `/` and lowercases, hiding escaped delimiters and `-E` vs `-e` (fail closed).
+  // NOTE: blank on the command as written; the escape stripping below would erase the very
+  // quote/backslash structure the safety check has to see.
   const cleaned = code
-    .replace(/\\["']|\\(?=\r?\n)/g, ' ')
-    .replace(SEGMENT, (_, segment, separator) => blankSafeSedScript(segment) + separator);
+    .replace(SEGMENT, (_, segment, separator) => blankSafeSedScript(segment) + separator)
+    .replace(/\\["']|\\(?=\r?\n)/g, ' ');
   const text = normalizePaths(cleaned);
   const rewritten = text.replace(SEGMENT, (_, segment, separator) => {
     // Every message is data, not only the first one stripProse blanks (resolved form only).

@@ -83,6 +83,8 @@ function blankSafeSedScript(segment) {
   let positionalFirst = false;
   for (let i = 1; i < tokens.length; i += 1) {
     const word = tokens[i].text;
+    // The shell strips quotes, so a quoted `-e`/`-s` is still an option; do not guess, refuse.
+    if (/^["']-/.test(word)) return segment;
     if (word === SCRIPT_OPTION) {
       explicit = true;
       i += 1;

@@ -123,6 +123,15 @@ test('an escaped delimiter cannot hide a w flag or a second command', () => {
   ]);
 });
 
+test('quoted options and escaped quotes are not guessed', () => {
+  denyAll([
+    `sed -i "s#${Q}#b#" "-e" "s#c#d#"`,
+    `sed "-n" "s#${Q}#b#" "-s" ${FILE}`,
+    `sed -i "s#${Q}#b#\\"" ${FILE}`,
+    `sed -i -- "s#${Q}#b#" ${FILE}`,
+  ]);
+});
+
 test('a missing -e operand and a positional script before -e are denied', () => {
   denyAll([`sed -i ../../x -e`, `sed -i "s#${Q}#b#" -e "s#c#d#" ../../x`]);
 });
