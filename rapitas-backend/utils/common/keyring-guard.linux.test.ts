@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'bun:test';
 import { spawnSync } from 'child_process';
-import { existsSync, mkdtempSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -39,6 +39,18 @@ try {
 fs.writeSync(1, '\\n' + marker + JSON.stringify({ maxFd, secret, error }) + '\\n');
 process.exit(0);
 `;
+
+describe('child script source (runs on every platform)', () => {
+  it('keeps CHILD_SCRIPT constant: no template interpolation of paths or counts', () => {
+    const source = readFileSync(import.meta.path, 'utf8');
+    const start = source.indexOf('const CHILD_SCRIPT = `');
+    const end = source.indexOf('`;', start + 1);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    // NOTE: The marker is assembled from two parts so this check never matches its own text.
+    expect(source.slice(start, end)).not.toContain('$' + '{');
+  });
+});
 
 describe.skipIf(process.platform !== 'linux')('keyring paths with 1100 open descriptors', () => {
   it('return within the time limit without calling the keyring', () => {
