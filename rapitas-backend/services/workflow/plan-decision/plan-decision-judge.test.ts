@@ -15,7 +15,15 @@ let respond = async (): Promise<{ content: string; tokensUsed: number }> => ({
   content: '{"conflicts": []}',
   tokensUsed: 1,
 });
-mock.module('../../../utils/ai-client', () => aiClientStub({ sendAIMessage: () => respond() }));
+const callers: Array<string | undefined> = [];
+mock.module('../../../utils/ai-client', () =>
+  aiClientStub({
+    sendAIMessage: (opts?: { caller?: string }) => {
+      callers.push(opts?.caller);
+      return respond();
+    },
+  }),
+);
 
 const { parseJudgeReply, judgePlanAgainstDecisions } = await import('./plan-decision-judge');
 
@@ -38,6 +46,7 @@ const conflict = (over: Record<string, unknown> = {}) =>
   });
 
 beforeEach(() => {
+  callers.length = 0;
   respond = async () => ({ content: '{"conflicts": []}', tokensUsed: 1 });
 });
 
@@ -67,6 +76,11 @@ describe('parseJudgeReply', () => {
 });
 
 describe('judgePlanAgainstDecisions', () => {
+  test('sendAIMessage に caller として plan-decision を渡す', async () => {
+    await judgePlanAgainstDecisions(PLAN, DECISIONS);
+    expect(callers).toEqual(['plan-decision']);
+  });
+
   test('passes the reply through the parser', async () => {
     expect((await judgePlanAgainstDecisions(PLAN, DECISIONS)).result).toBe('consistent');
   });

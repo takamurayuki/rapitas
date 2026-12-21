@@ -25,6 +25,15 @@ const { detectContradictions } = await import('./contradiction');
 beforeEach(resetMocks);
 
 describe('detectContradictions', () => {
+  test('矛盾の判定は caller に contradiction を渡す', async () => {
+    state.entries.set(2, entry(2, {}));
+    state.aiResponse = structuredContradiction(0.9);
+    await detectContradictions(1);
+    expect(sendAIMessage).toHaveBeenCalledTimes(1);
+    const sent = (sendAIMessage.mock.calls[0] as unknown as [{ caller?: string }])[0];
+    expect(sent.caller).toBe('contradiction');
+  });
+
   test('矛盾の照会中に教訓を取り消したら旧判定を保存しない', async () => {
     state.entries.set(
       2,
