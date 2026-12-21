@@ -7,11 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  buildIsolatedResult,
-  sanitizeJsonValue,
-  collectAndSaveIsolatedResult,
-} from './isolated-result';
+import { buildIsolatedResult, collectAndSaveIsolatedResult } from './isolated-result';
 
 const base = {
   childPid: 42,
@@ -23,7 +19,13 @@ const base = {
   healthAtReady: { ready: true, status: 'ok' },
   operator: {
     status: 200,
-    body: { pid: 42, seconds: 25, topFunctions: [{ name: 'f', pct: 1.5 }] },
+    body: {
+      pid: 42,
+      seconds: 25,
+      topFunctions: [
+        { name: 'f', location: 'x.ts:1', selfMs: 1, selfPercent: 1.5, totalPercent: 2 },
+      ],
+    },
   },
   refusals: { noHeader: 403, ui: 403, seconds26: 400 },
   childExitCode: 0,
@@ -79,22 +81,60 @@ describe('buildIsolatedResult', () => {
   });
 });
 
-describe('sanitizeJsonValue', () => {
-  test('rebuilds nested values and drops functions, symbols and bigint', () => {
-    const out = sanitizeJsonValue({ a: [1, 'b\u0007', true, null, () => 1, 3n] });
-    expect(out).toEqual({ a: [1, 'b', true, null, null, null] });
+describe('response contracts (healthAtReady and operator.body)', () => {
+  const body = (b: unknown) =>
+    buildIsolatedResult({ ...base, operator: { status: 200, body: b } }).operator.body;
+  const health = (h: unknown) => buildIsolatedResult({ ...base, healthAtReady: h }).healthAtReady;
+
+  test.each([
+    ['ready as a string', { ready: 'yes', status: 'ok' }, { ready: null, status: 'ok' }],
+    ['status as a number', { ready: true, status: 123 }, { ready: true, status: null }],
+    ['an unknown key', { ready: true, extra: 'unexpected' }, { ready: true }],
+  ])('health: %s', (_name, input, expected) => {
+    expect(health(input)).toEqual(expected);
   });
 
-  test('bounds depth and array length', () => {
-    let deep: unknown = 'leaf';
-    for (let i = 0; i < 30; i++) deep = { n: deep };
-    expect(JSON.stringify(sanitizeJsonValue(deep))).not.toContain('leaf');
-    const arr = sanitizeJsonValue(Array.from({ length: 5000 }, (_, i) => i)) as unknown[];
-    expect(arr.length).toBeLessThanOrEqual(1000);
+  test.each([
+    ['pid as a string', { pid: '42' }, { pid: null }],
+    ['seconds as a boolean', { seconds: false }, { seconds: null }],
+    ['topFunctions as a string', { topFunctions: 'not-an-array' }, { topFunctions: null }],
+    ['an unknown nested object', { pid: 42, extra: { arbitrary: 'value' } }, { pid: 42 }],
+    [
+      'unknown keys and wrong types inside list items',
+      { topFunctions: [{ name: 'f', selfMs: 'x', pct: 1 }, 'junk', null] },
+      { topFunctions: [{ name: 'f', selfMs: null }] },
+    ],
+    [
+      'nested process with a wrong type and an extra key',
+      { process: { cpuMs: 5, userMs: '1', evil: 1 } },
+      { process: { cpuMs: 5, userMs: null } },
+    ],
+    [
+      'heap.jsc null is kept',
+      { heap: { jsc: null, process: { rss: 1, x: 2 } } },
+      { heap: { jsc: null, process: { rss: 1 } } },
+    ],
+    [
+      'stack frames keep only strings',
+      { topStacks: [{ frames: ['a', 1, 'b'], percent: 2 }] },
+      { topStacks: [{ frames: ['a', 'b'], percent: 2 }] },
+    ],
+  ])('profile body: %s', (_name, input, expected) => {
+    expect(body(input)).toEqual(expected);
   });
 
-  test('replaces non-finite numbers with null', () => {
-    expect(sanitizeJsonValue([Infinity, NaN, 2])).toEqual([null, null, 2]);
+  test('non-record bodies become null', () => {
+    for (const bad of ['x', 5, [1], undefined]) expect(body(bad)).toBeNull();
+  });
+
+  test('strings are stripped of control characters and capped', () => {
+    const out = body({ error: 'a\u0000b' + 'x'.repeat(5000) }) as { error: string };
+    expect(out.error.startsWith('ab')).toBe(true);
+    expect(out.error.length).toBeLessThanOrEqual(2000);
+  });
+
+  test('non-finite numbers become null', () => {
+    expect(body({ pid: Infinity })).toEqual({ pid: null });
   });
 });
 

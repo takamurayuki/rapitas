@@ -10,38 +10,12 @@ import { writeFile } from 'node:fs/promises';
 
 const MAX_STRING = 2000;
 const MAX_ITEMS = 1000;
-const MAX_KEYS = 200;
-const MAX_DEPTH = 8;
 const MAX_LOG_LINES = 40;
 // C0 controls and DEL; tab (\u0009) and LF (\u000a) are kept so multi-line text stays readable.
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
 function cleanString(value: string): string {
   return value.replace(CONTROL, '').slice(0, MAX_STRING);
-}
-
-/**
- * Rebuild an untrusted JSON value as a fresh, bounded structure.
- *
- * @param value - Untrusted value / 信頼できない値
- * @param depth - Current nesting depth / 現在の深さ
- * @returns A new value with only JSON primitives, plain arrays and plain objects / 組み直した値
- */
-export function sanitizeJsonValue(value: unknown, depth = 0): unknown {
-  if (typeof value === 'string') return cleanString(value);
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'boolean') return value;
-  if (depth >= MAX_DEPTH) return null;
-  if (Array.isArray(value))
-    return value.slice(0, MAX_ITEMS).map((v) => sanitizeJsonValue(v, depth + 1));
-  if (typeof value === 'object' && value !== null) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).slice(0, MAX_KEYS)) {
-      out[cleanString(key)] = sanitizeJsonValue((value as Record<string, unknown>)[key], depth + 1);
-    }
-    return out;
-  }
-  return null;
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -56,6 +30,91 @@ const lines = (v: unknown, keep = MAX_LOG_LINES): string[] =>
     : [];
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Contract of the two child HTTP responses: only listed keys survive, each with its expected type.
+ * A listed key that is absent stays absent; one that has the wrong type becomes null.
+ */
+type Spec =
+  | 'number'
+  | 'string'
+  | 'boolean'
+  | { fields: { [key: string]: Spec } }
+  | { list: Spec; max: number }
+  | { nullable: Spec };
+
+const NUMBERS = (...keys: string[]): { fields: { [key: string]: Spec } } => ({
+  fields: Object.fromEntries(keys.map((k) => [k, 'number' as Spec])),
+});
+
+/** GET /health, as far as the isolated run reads it. */
+export const HEALTH_SPEC: Spec = {
+  fields: { ready: 'boolean', status: 'string', uptime: 'number', uptimeMs: 'number' },
+};
+
+/** GET /cpu-profile (CpuProfileReport) plus the error body of a refusal. */
+export const PROFILE_SPEC: Spec = {
+  fields: {
+    error: 'string',
+    pid: 'number',
+    seconds: 'number',
+    wallMs: 'number',
+    process: NUMBERS('cpuMs', 'userMs', 'systemMs', 'percentOfOneCore', 'cpuCount'),
+    js: NUMBERS('sampledMs', 'sampleCount', 'intervalMicros', 'percentOfProcessCpu'),
+    gc: {
+      fields: { available: 'boolean', reason: 'string', nonJsCpuMs: 'number', note: 'string' },
+    },
+    heap: {
+      fields: {
+        jsc: { nullable: NUMBERS('heapSize', 'heapCapacity', 'objectCount') },
+        process: NUMBERS('rss', 'heapTotal', 'heapUsed', 'external', 'arrayBuffers'),
+      },
+    },
+    topFunctions: {
+      list: {
+        fields: {
+          name: 'string',
+          location: 'string',
+          selfMs: 'number',
+          selfPercent: 'number',
+          totalPercent: 'number',
+        },
+      },
+      max: 50,
+    },
+    topStacks: {
+      list: { fields: { frames: { list: 'string', max: 100 }, percent: 'number', ms: 'number' } },
+      max: 50,
+    },
+  },
+};
+
+/**
+ * Rebuild an untrusted value from a contract, copying only listed keys of the expected type.
+ *
+ * @param value - Untrusted value / 信頼できない値
+ * @param spec - Expected shape / 期待する形
+ * @returns A fresh value of that shape, or null on a type mismatch / 組み直した値、型違いは null
+ */
+export function pickBySpec(value: unknown, spec: Spec): unknown {
+  if (spec === 'number') return num(value);
+  if (spec === 'string') return str(value);
+  if (spec === 'boolean') return bool(value);
+  if ('nullable' in spec) return value === null ? null : pickBySpec(value, spec.nullable);
+  if ('list' in spec) {
+    if (!Array.isArray(value)) return null;
+    return value
+      .slice(0, spec.max)
+      .map((v) => pickBySpec(v, spec.list))
+      .filter((v) => v !== null);
+  }
+  if (!isRecord(value)) return null;
+  const out: Record<string, unknown> = {};
+  for (const [key, sub] of Object.entries(spec.fields)) {
+    if (Object.prototype.hasOwnProperty.call(value, key)) out[key] = pickBySpec(value[key], sub);
+  }
+  return out;
+}
 
 /** The allow-listed shape written to the result file. */
 export interface IsolatedResult {
@@ -93,10 +152,10 @@ export function buildIsolatedResult(raw: Record<string, unknown>): IsolatedResul
     ttlSeconds: num(raw.ttlSeconds),
     withSse: bool(raw.withSse),
     readyAfterMs: num(raw.readyAfterMs),
-    healthAtReady: isRecord(raw.healthAtReady) ? sanitizeJsonValue(raw.healthAtReady) : null,
+    healthAtReady: pickBySpec(raw.healthAtReady, HEALTH_SPEC),
     operator: {
       status: num(operator.status),
-      body: isRecord(operator.body) ? sanitizeJsonValue(operator.body) : null,
+      body: pickBySpec(operator.body, PROFILE_SPEC),
     },
     refusals: refusals
       ? {
