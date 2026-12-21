@@ -120,6 +120,19 @@ describe('commitRoadmap — milestones', () => {
     expect(result.projectId).toBeNull();
   });
 
+  test('creates a project for an explicit new choice, unchanged by the rule', async () => {
+    const result = await commitRoadmap({
+      ...PLAN,
+      projectChoice: { kind: 'new', name: '資格取得' },
+    });
+    const projects = created.filter((c) => c.model === 'project');
+    expect(projects).toHaveLength(1);
+    expect(projects[0].data.name).toBe('資格取得');
+    expect(result.projectId).toBe(100);
+    const tasks = created.filter((c) => c.model === 'task').map((c) => c.data);
+    expect(tasks.every((t) => t.projectId === 100)).toBe(true);
+  });
+
   test('files steps under milestones when promoted', async () => {
     const result = await commitRoadmap({ ...PLAN, projectChoice: { kind: 'none' } });
     const project = created.find((c) => c.model === 'project');
