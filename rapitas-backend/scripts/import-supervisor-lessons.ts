@@ -19,6 +19,55 @@
  */
 import { readFileSync } from 'fs';
 
+const MAX_LESSONS = 500;
+const MAX_TITLE_CHARS = 500;
+const MAX_CONTENT_CHARS = 100_000;
+// C0 controls except tab / LF / CR, plus DEL — none belong in lesson text.
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
+function textField(value: unknown, name: string, max: number): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > max)
+    throw new Error(`lesson ${name} must be a non-empty string of at most ${max} chars`);
+  if (CONTROL_CHARS.test(value)) throw new Error(`lesson ${name} contains a control character`);
+  return value;
+}
+
+/**
+ * Rebuild raw lessons as fresh `{ slug, title, content, date }` objects, so unchecked file
+ * content is never forwarded as-is (CodeQL js/file-access-to-http).
+ *
+ * @param raw - Parsed lessons / 読み込んだ教訓
+ * @returns Validated lessons holding only the four known keys / 検証済みの教訓
+ * @throws {Error} When empty, too many, or any lesson is malformed / 空・過多・不正な要素
+ */
+export function validateLessons(raw: unknown[]): SupervisorLesson[] {
+  if (raw.length === 0 || raw.length > MAX_LESSONS)
+    throw new Error(`lessons must hold 1 to ${MAX_LESSONS} entries`);
+  return raw.map((item) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item))
+      throw new Error('each lesson must be an object');
+    const o = item as Record<string, unknown>;
+    const slug = textField(o.slug, 'slug', 80);
+    const date = textField(o.date, 'date', 10);
+    if (!/^[a-z0-9-]{1,80}$/.test(slug)) throw new Error('lesson slug must match [a-z0-9-]{1,80}');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('lesson date must be YYYY-MM-DD');
+    return {
+      slug,
+      title: textField(o.title, 'title', MAX_TITLE_CHARS),
+      content: textField(o.content, 'content', MAX_CONTENT_CHARS),
+      date,
+    };
+  });
+}
+
+/** One validated supervisor lesson. */
+export interface SupervisorLesson {
+  slug: string;
+  title: string;
+  content: string;
+  date: string;
+}
+
 /**
  * Read lessons from a JSON file (array or `{ lessons }`).
  *
@@ -51,7 +100,7 @@ export async function sendLessonRequest(
   } else {
     const file = args[0];
     if (!file) return { status: 2 };
-    body = JSON.stringify({ lessons: readLessonsFile(file) });
+    body = JSON.stringify({ lessons: validateLessons(readLessonsFile(file)) });
   }
   const response = await request(new URL(path, base), {
     method: 'POST',

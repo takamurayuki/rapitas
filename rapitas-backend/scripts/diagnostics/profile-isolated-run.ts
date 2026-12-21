@@ -9,7 +9,7 @@
  *
  *   bun run diagnose:cpu-profile -- [--port 3917] [--ttl 180] [--sse] [--out result.json]
  */
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -24,6 +24,7 @@ import {
   waitFor,
   type RunObservation,
 } from './isolated-env';
+import { collectAndSaveIsolatedResult } from './isolated-result';
 
 const SETTLE_MS = 30_000;
 const MIN_IDLE_CPU_SAMPLES = 3;
@@ -214,24 +215,27 @@ const exitCode = await Promise.race([
   sleep((ttlSeconds + 60) * 1000).then(() => null),
 ]);
 await Promise.race([pumps, sleep(5000)]);
-result.childExitCode = exitCode;
-result.cpu = cpu;
-result.portFreeAfterExit = exitCode === null ? false : await portIsFree(port);
-result.logTail = logLines.slice(-40);
-// Evidence that nothing reached git/gh: with the trimmed PATH those spawns should fail.
-result.spawnRelatedLines = logLines
-  .filter((l) => /ratchet|ENOENT|\bgit\b|\bgh\b/i.test(l))
-  .slice(0, 40);
-const failures = judgeRun({
-  earlyFailure,
-  operatorStatus,
-  refusals,
-  childExitCode: exitCode,
-  portFreeAfterExit: result.portFreeAfterExit as boolean,
+const saved = await collectAndSaveIsolatedResult(outPath, async () => {
+  result.childExitCode = exitCode;
+  result.cpu = cpu;
+  result.portFreeAfterExit = exitCode === null ? false : await portIsFree(port);
+  result.logTail = logLines.slice(-40);
+  // Evidence that nothing reached git/gh: with the trimmed PATH those spawns should fail.
+  result.spawnRelatedLines = logLines
+    .filter((l) => /ratchet|ENOENT|\bgit\b|\bgh\b/i.test(l))
+    .slice(0, 40);
+  const found = judgeRun({
+    earlyFailure,
+    operatorStatus,
+    refusals,
+    childExitCode: exitCode,
+    portFreeAfterExit: result.portFreeAfterExit as boolean,
+  });
+  result.failures = found;
+  result.ok = found.length === 0;
+  return result;
 });
-result.failures = failures;
-result.ok = failures.length === 0;
-await writeFile(outPath, JSON.stringify(result, null, 2), 'utf8');
+const failures = saved.failures;
 console.log(`[runner] result written to ${outPath}`);
 if (exitCode === null) {
   console.error(`[runner] child pid=${child.pid} did not exit; temp root kept at ${tempRoot}`);

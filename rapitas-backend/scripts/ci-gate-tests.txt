@@ -674,5 +674,6 @@ services/workflow/workflow-worktree-setup.test.ts
 services/workflow/workflow-cli-executor.worktree-setup.test.ts
 services/assistant/criteria-proposal.development.test.ts
 services/assistant/roadmap-draft.development.test.ts
+scripts/diagnostics/isolated-result.test.ts
 scripts/analysis/rework/rework-classify.test.ts
 scripts/analysis/rework/rework-report.test.ts
