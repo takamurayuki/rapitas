@@ -128,3 +128,64 @@ export async function buildCriticFeedback(
     return '';
   }
 }
+
+const EXHAUSTED_MAX_REASONS = 12; // matches the 12-reason cap the critic itself stores
+const EXHAUSTED_MAX_REASON_CHARS = 400;
+const PHASE_ROLE: Record<CriticPhase, string> = { research: 'researcher', plan: 'planner' };
+
+/**
+ * Build the "unresolved critic issues" section from the latest `<phase>_critic_exhausted`
+ * transition. The gate lets the artifact through once the retry budget is spent, so these
+ * reasons would otherwise be dropped; a separate heading keeps them apart from the
+ * "must address" feedback of buildCriticFeedback (whose behaviour is unchanged).
+ * Empty when there is no exhausted row, its reasons are empty or malformed, the phase was
+ * re-completed after it (stale), or the lookup fails.
+ *
+ * @param taskId - Task being regenerated. / 対象タスク
+ * @param phase - Phase whose critic was exhausted. / 批評が上限に達したフェーズ
+ * @param language - Output language. / 出力言語
+ * @returns Markdown section, or ''. / 未解決指摘の節
+ */
+export async function buildCriticExhaustedFeedback(
+  taskId: number,
+  phase: CriticPhase,
+  language: 'ja' | 'en' = 'ja',
+): Promise<string> {
+  try {
+    const last = await prisma.workflowTransition.findFirst({
+      where: { taskId, cause: `${phase}_critic_exhausted` },
+      orderBy: { createdAt: 'desc' },
+      select: { metadata: true, createdAt: true },
+    });
+    if (!last?.metadata) return '';
+    const redone = await prisma.workflowTransition.findFirst({
+      where: {
+        taskId,
+        cause: `phase_completed:${PHASE_ROLE[phase]}`,
+        createdAt: { gt: last.createdAt },
+      },
+      select: { id: true },
+    });
+    if (redone) return '';
+    let reasons: string[] = [];
+    try {
+      const meta = JSON.parse(last.metadata) as { reasons?: unknown };
+      if (Array.isArray(meta.reasons)) {
+        reasons = meta.reasons.filter((r): r is string => typeof r === 'string');
+      }
+    } catch {
+      return '';
+    }
+    reasons = reasons
+      .slice(0, EXHAUSTED_MAX_REASONS)
+      .map((r) => r.slice(0, EXHAUSTED_MAX_REASON_CHARS));
+    if (reasons.length === 0) return '';
+    const header =
+      language === 'en'
+        ? `# Unresolved ${phase}-stage issues (critic retry limit reached)`
+        : `# ${phase === 'research' ? '調査' : '計画'}段階の未解決指摘(批評の上限到達)`;
+    return `${header}\n\n${reasons.map((r) => `- ${r}`).join('\n')}`;
+  } catch {
+    return '';
+  }
+}
