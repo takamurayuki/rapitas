@@ -5,6 +5,7 @@
  * then a mechanical check that every quoted counterexample really is in the
  * source text. Does not record or act on the result (plan-decision-gate does).
  */
+import { AI_CALLER } from '../../../utils/ai-client/ai-call-log';
 import { createLogger } from '../../../config/logger';
 import type { OperatorDecision } from './operator-decisions';
 
@@ -161,6 +162,7 @@ export async function judgePlanAgainstDecisions(
         await import('../../../utils/ai-client');
       const provider = await getDefaultProvider();
       return sendAIMessage({
+      caller: AI_CALLER.planDecision,
         provider,
         model: await getDefaultModel(provider),
         messages: [{ role: 'user', content: buildMessage(plan, decisions) }],

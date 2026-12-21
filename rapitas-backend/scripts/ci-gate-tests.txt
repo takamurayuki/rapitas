@@ -659,3 +659,7 @@ services/workflow/auto-run/auto-run-selection.read-only.test.ts
 services/workflow/awaiting-ci-display.test.ts
 routes/workflow/theme-auto-run.merge-wait.test.ts
 services/task/merge-wait-reason-status.test.ts
+utils/ai-client/ai-call-log.test.ts
+utils/ai-client/index.ai-call-log.test.ts
+utils/ai-client/caller-names.test.ts
+services/ai/error-diagnosis/diagnose-error.ai-call-log.test.ts

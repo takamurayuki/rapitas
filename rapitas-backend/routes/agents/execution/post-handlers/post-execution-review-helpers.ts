@@ -7,6 +7,7 @@
  * Not responsible for the pipeline's ordering or its publication gates — see
  * post-execution-review.ts.
  */
+import { AI_CALLER } from '../../../../utils/ai-client/ai-call-log';
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import { prisma } from '../../../../config/database';
@@ -131,6 +132,7 @@ export async function runAIReview(title: string, diff: string): Promise<ReviewRe
     const prompt = REVIEW_PROMPT.replace('{title}', title).replace('{diff}', diff);
 
     const response = await sendAIMessage({
+    caller: AI_CALLER.diffReview,
       provider: useLocal ? 'ollama' : 'claude',
       model: useLocal ? 'llama3.2' : 'claude-haiku-4-5-20251001',
       messages: [{ role: 'user', content: prompt }],

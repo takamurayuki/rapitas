@@ -50,6 +50,7 @@ import {
 import { ensureLocalLLM, isLocalLLMEnabled } from '../../services/local-llm';
 import { createLogger } from '../../config';
 import { buildRAGContext } from '../../services/memory/rag/context-builder';
+import { withAiCallLog } from './ai-call-log';
 import { incrementLlmCall } from '../llm-call-context';
 import {
   generateCacheKey,
@@ -99,6 +100,12 @@ async function runAuxNonLocalStream(options: AIRequestOptions): Promise<Readable
  * Unified AI chat API (non-streaming).
  */
 export async function sendAIMessage(options: AIRequestOptions): Promise<AIResponse> {
+  // NOTE: The body has ~10 exits; wrapping once here records each call exactly once
+  // without touching any of them (the result and any error pass through unchanged).
+  return withAiCallLog(options, sendAIMessageInner);
+}
+
+async function sendAIMessageInner(options: AIRequestOptions): Promise<AIResponse> {
   if (process.env.RAPITAS_TASK901_MAINTENANCE === 'api')
     throw new Error('AI is held during API recovery');
   const auxMode = getAuxAiMode();

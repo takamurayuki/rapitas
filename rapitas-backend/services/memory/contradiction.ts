@@ -4,6 +4,7 @@
  * Detects contradictions between new/updated entries and similar existing entries,
  * and provides resolution options.
  */
+import { AI_CALLER } from '../../utils/ai-client/ai-call-log';
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { sendAIMessage } from '../../utils/ai-client';
@@ -172,6 +173,7 @@ export async function detectContradictions(
       // Determine contradiction via LLM
       try {
         const response = await sendAIMessage({
+        caller: AI_CALLER.contradiction,
           provider: 'ollama',
           messages: [
             {
