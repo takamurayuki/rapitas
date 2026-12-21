@@ -7,6 +7,10 @@
  * verification-job-store.ts). Never starts a new verification job; a GET
  * against a runId or task with no matching start event returns 404 rather
  * than falling back to launching one.
+ *
+ * Both accept `?waitSeconds=N` (see verification-status-wait.ts): the answer is
+ * held until the job ends or N seconds pass, so an agent waiting for a result
+ * spends one turn per wait instead of one per poll.
  */
 import { createLogger } from '../../../config/logger';
 import {
@@ -21,16 +25,25 @@ import {
   type ClaimTemplateFields,
 } from '../../../services/workflow/verify-claim-template';
 
+import {
+  parseWaitSeconds,
+  realWaitClock,
+  waitForJobEnd,
+  type WaitClock,
+} from './verification-status-wait';
+
 const log = createLogger('routes:workflow:self-verification-status');
 
 /** Minimal Elysia context shape these handlers need. */
 interface RunVerificationStatusContext {
   params: { taskId: string; runId: string };
+  query?: { waitSeconds?: unknown };
   set: { status?: number | string };
 }
 
 interface RunVerificationLatestContext {
   params: { taskId: string };
+  query?: { waitSeconds?: unknown };
   set: { status?: number | string };
 }
 
@@ -123,8 +136,23 @@ function toResponse(record: VerificationJobRecord, template: ClaimTemplateFields
   }
 }
 
-/** The response for a job, with the claim template a completed one carries. */
-async function respond(taskId: number, record: VerificationJobRecord) {
+/**
+ * The response for a job, with the claim template a completed one carries.
+ * Holds a running job for `waitSeconds` first. The wait follows the job's own
+ * runId, so `latest` keeps the run it started with.
+ */
+async function respond(
+  taskId: number,
+  initial: VerificationJobRecord,
+  query: { waitSeconds?: unknown } | undefined,
+  clock: WaitClock,
+) {
+  const record = await waitForJobEnd(
+    initial,
+    parseWaitSeconds(query?.waitSeconds),
+    () => getJobByRunId(taskId, initial.runId),
+    clock,
+  );
   return toResponse(record, await resolveClaimTemplate(taskId, record, getJobByRunId));
 }
 
@@ -133,17 +161,21 @@ async function respond(taskId: number, record: VerificationJobRecord) {
  * handler when `:runId` is literally `latest`, so route-registration order
  * cannot cause `latest` to be misread as a runId.
  *
- * @param ctx - Elysia handler context with `taskId`/`runId`. / Elysiaハンドラコンテキスト
+ * @param ctx - Elysia handler context with `taskId`/`runId`/optional `query.waitSeconds`. / Elysiaハンドラコンテキスト
+ * @param clock - Time sources (tests inject a fake) / 時間の取得元
  * @returns The job's state, or 404 when the runId is unknown. / ジョブ状態または404
  */
-export async function handleRunVerificationStatus(ctx: RunVerificationStatusContext) {
+export async function handleRunVerificationStatus(
+  ctx: RunVerificationStatusContext,
+  clock: WaitClock = realWaitClock,
+) {
   if (!isValidEntityId(ctx.params.taskId)) {
     ctx.set.status = 400;
     return { success: false, error: 'invalid taskId' };
   }
   const taskId = Number(ctx.params.taskId);
   if (ctx.params.runId === 'latest') {
-    return handleRunVerificationLatest(ctx as RunVerificationLatestContext);
+    return handleRunVerificationLatest(ctx as RunVerificationLatestContext, clock);
   }
 
   try {
@@ -152,7 +184,7 @@ export async function handleRunVerificationStatus(ctx: RunVerificationStatusCont
       ctx.set.status = 404;
       return { success: false, error: '指定された runId の検証ジョブが見つかりません' };
     }
-    return await respond(taskId, record);
+    return await respond(taskId, record, ctx.query, clock);
   } catch (err) {
     log.warn({ err, taskId, runId: ctx.params.runId }, '[self-verification-status] lookup failed');
     ctx.set.status = 500;
@@ -167,10 +199,14 @@ export async function handleRunVerificationStatus(ctx: RunVerificationStatusCont
  * Return the most recently started verification job for a task. Never
  * starts a new job.
  *
- * @param ctx - Elysia handler context with `taskId`. / Elysiaハンドラコンテキスト
+ * @param ctx - Elysia handler context with `taskId`/optional `query.waitSeconds`. / Elysiaハンドラコンテキスト
+ * @param clock - Time sources (tests inject a fake) / 時間の取得元
  * @returns The latest job's state, or 404 when no job exists for this task. / 最新ジョブ状態または404
  */
-export async function handleRunVerificationLatest(ctx: RunVerificationLatestContext) {
+export async function handleRunVerificationLatest(
+  ctx: RunVerificationLatestContext,
+  clock: WaitClock = realWaitClock,
+) {
   if (!isValidEntityId(ctx.params.taskId)) {
     ctx.set.status = 400;
     return { success: false, error: 'invalid taskId' };
@@ -183,7 +219,7 @@ export async function handleRunVerificationLatest(ctx: RunVerificationLatestCont
       ctx.set.status = 404;
       return { success: false, error: 'このタスクの検証ジョブは存在しません' };
     }
-    return await respond(taskId, record);
+    return await respond(taskId, record, ctx.query, clock);
   } catch (err) {
     log.warn({ err, taskId }, '[self-verification-status] latest lookup failed');
     ctx.set.status = 500;
