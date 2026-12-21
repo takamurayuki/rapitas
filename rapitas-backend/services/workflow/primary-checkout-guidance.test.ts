@@ -204,3 +204,38 @@ describe('PRIMARY_CHECKOUT_GUIDANCE cwd-preserving run forms (task 2088)', () =>
     },
   );
 });
+
+// Task 2163: task 2162 was denied for a `../` inside a sed script and retried the same rewrite
+// through jq; the guidance now names that cause and the Edit tool as the way out.
+describe('PRIMARY_CHECKOUT_GUIDANCE quoted ../ rule (task 2163)', () => {
+  test.each([
+    ['ja', 'クォートされたプログラム内の `../`', 'Edit ツール'],
+    ['en', 'A `../` inside the quoted program', 'Edit tool'],
+  ] as const)('%s names the quoted ../ cause and the Edit tool', (lang, cause, tool) => {
+    const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+    expect(text).toContain(cause);
+    expect(text).toContain(tool);
+    expect(text).toContain('$f');
+  });
+
+  test('the denied sed shape is rejected by the hook, so the guidance is not advice for a pass', () => {
+    const { classify } = require('../../../scripts/primary-guard-hook.cjs') as {
+      classify: (command: string, ctx: Record<string, string>) => string | null;
+    };
+    const ctx = {
+      primaryRoot: 'C:/Projects/rapitas',
+      cwd: 'C:/Projects/rapitas/.worktrees/task-1',
+      guardRepoRoot: 'c:/projects/rapitas',
+    };
+    const sed = `f=a/b.test.ts\nsed -i "s|^mock.module('../x|mock.module('../../x|" "$f"`;
+    expect(classify(sed, ctx)).toBe('primary_mutation');
+  });
+
+  test.each([
+    ['ja', 'クォートされたプログラム内の `../`'],
+    ['en', 'A `../` inside the quoted program'],
+  ] as const)('role prompts include quoted dotdot guidance in %s', (lang, cause) => {
+    const t = buildRoleTexts(1, { title: 't', description: null }, lang);
+    expect(t.implementer.constraints).toContain(cause);
+  });
+});
