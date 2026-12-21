@@ -41,6 +41,24 @@ export interface ReworkCount {
   rate: number | null;
 }
 
+/** Old-side line ranges of one file that a fix rewrote and the task had written. */
+export interface LineEvidence {
+  fixHash: string;
+  /** Path in the fix's parent (the old path when the fix renames). */
+  path: string;
+  /** Inclusive [start, end] line ranges on the old side. */
+  ranges: Array<[number, number]>;
+}
+
+/** A task judged as line-level rework: a later fix rewrote lines the task wrote. */
+export interface ReworkLineTask {
+  taskId: number;
+  pr: number;
+  mergeHash: string;
+  mergeSubject: string;
+  evidence: LineEvidence[];
+}
+
 export interface ReworkReport {
   /** YYYY-MM-DD, interpreted as 00:00 UTC. */
   asOf: string;
@@ -49,6 +67,12 @@ export interface ReworkReport {
   denominator: number;
   strict: ReworkCount;
   wide: ReworkCount;
+  /** Between strict and wide: a fix rewrote lines the task wrote (git blame). */
+  line: ReworkCount;
+  /** Blame calls (fix x old path) that failed; those hunks count as no hit. */
+  blameFailures: number;
+  /** Tasks judged as line-level rework, in merge order. */
+  lineTasks: ReworkLineTask[];
   /** Merges younger than `days` at the as-of date: counted, not judged. */
   observing: number;
   /** PR merges whose heading has no readable task id. */

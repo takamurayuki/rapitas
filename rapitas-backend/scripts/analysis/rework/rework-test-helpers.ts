@@ -78,6 +78,30 @@ export class TempRepo {
     return { commits: hashes, merge: this.head() };
   }
 
+  /**
+   * Merges `branch` into the current branch without committing, tolerating a
+   * conflict, then writes `resolved` over the files and commits with `heading`.
+   * The merge commit itself therefore authors any line that differs from both sides.
+   */
+  mergeResolved(
+    branch: string,
+    heading: string,
+    resolved: Record<string, string>,
+    at: number,
+  ): string {
+    try {
+      this.git(['merge', '--no-ff', '--no-commit', '-q', branch], at);
+    } catch {
+      // A conflicting merge exits non-zero and leaves the merge in progress, which is the point.
+    }
+    for (const [path, content] of Object.entries(resolved)) {
+      writeFileSync(join(this.dir, path), content);
+    }
+    this.git(['add', '-A']);
+    this.git(['commit', '-q', '-m', heading], at);
+    return this.head();
+  }
+
   /** `git revert --no-edit` on main; pass mainline 1 to revert a merge commit. */
   revert(hash: string, at: number, mainline?: number): string {
     const args = ['revert', '--no-edit'];
@@ -89,4 +113,12 @@ export class TempRepo {
   cleanup(): void {
     rmSync(this.dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Builds a file body of `n` lines `l1..ln`, with 1-based `overrides` replacing single lines.
+ * Distinct line text keeps `git blame` from merging unrelated lines.
+ */
+export function lines(n: number, overrides: Record<number, string> = {}, eol = '\n'): string {
+  return Array.from({ length: n }, (_, i) => overrides[i + 1] ?? `l${i + 1}`).join(eol) + eol;
 }
