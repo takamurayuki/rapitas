@@ -102,11 +102,29 @@ test('allowed flags and options are allowed', () => {
   ]);
 });
 
-test('newline separated s commands are allowed; escaped delimiters stay denied', () => {
+test('newline separated s commands are allowed', () => {
   allowAll([`sed -i "s#${Q}#b#\ns#${Q}#d#" ${FILE}`, `sed -i "s#${Q}#b#;s#c#d#;" ${FILE}`]);
-  // The hook sees backslashes already turned into `/`, so an escaped delimiter is unreadable
-  // (and `s#a\#b#g;s#w x#y#` would otherwise hide a `w` flag).
-  denyAll([`sed -i 's#${Q}\\#b#c#' ${FILE}`, `sed -i 's#a\\#b#g;s#w ../../x#y#' ${FILE}`]);
+});
+
+test('escaped delimiters inside an s-only script are allowed', () => {
+  allowAll([
+    `sed -i "s#'../../a'\\#b#c#" ${FILE}`,
+    `sed -i "s#'../../a'#b\\#c#" ${FILE}`,
+    `sed -i 's#../../a\\#b#c#' ${FILE}`,
+    `sed -i -E "s#'../../a'#b\\#c#g" ${FILE}`,
+  ]);
+});
+
+test('an escaped delimiter cannot hide a w flag or a second command', () => {
+  denyAll([
+    `sed -i 's#a\\#b#g;s#w ../../x#y#' ${FILE}`,
+    `sed -i "s#${Q}\\#b#g;s#w ../../x#y#" ${FILE}`,
+    `sed -i "s#${Q}#b\\#c#w x" ${FILE}`,
+  ]);
+});
+
+test('a missing -e operand and a positional script before -e are denied', () => {
+  denyAll([`sed -i ../../x -e`, `sed -i "s#${Q}#b#" -e "s#c#d#" ../../x`]);
 });
 
 test('unknown sed options are denied', () => {
@@ -115,6 +133,7 @@ test('unknown sed options are denied', () => {
     `sed --file=../../x ${FILE}`,
     `sed -s "s#${Q}#b#" ${FILE}`,
     `sed -Ei "s#${Q}#b#" ${FILE}`,
+    `sed -E -s "s#${Q}#b#" ${FILE}`,
     `sed --in-place "s#${Q}#b#" ${FILE}`,
   ]);
 });

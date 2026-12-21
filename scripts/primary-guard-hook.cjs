@@ -331,16 +331,17 @@ function resolveRelativePaths(code, cwd, primaryRoot) {
     found.writes ||= GLUED_WRITE.test(option);
     return option + target;
   };
-  const hasBackslash = code.includes('\\');
-  const text = normalizePaths(code.replace(/\\["']|\\(?=\r?\n)/g, ' '));
+  // NOTE: resolved form only (the as-written verdict is unchanged). An s-only sed script is data,
+  // so its `../` is not a path; anything else stays as is. Done before normalizePaths, which turns
+  // backslashes into `/` and lowercases, hiding escaped delimiters and `-E` vs `-e` (fail closed).
+  const cleaned = code
+    .replace(/\\["']|\\(?=\r?\n)/g, ' ')
+    .replace(SEGMENT, (_, segment, separator) => blankSafeSedScript(segment) + separator);
+  const text = normalizePaths(cleaned);
   const rewritten = text.replace(SEGMENT, (_, segment, separator) => {
     // Every message is data, not only the first one stripProse blanks (resolved form only).
     const scanned = GIT_COMMIT.test(segment) ? segment.replace(COMMIT_MESSAGE, '$1""') : segment;
-    // NOTE: resolved form only (the as-written verdict is unchanged). An s-only sed script is
-    // data, so its `../` is not a path; anything else stays as is. Skipped when the command has a
-    // backslash: normalizePaths turned it into `/`, which hides escaped delimiters (fail closed).
-    const relaxed = hasBackslash ? scanned : blankSafeSedScript(scanned);
-    const resolved = relaxed.replace(PATH_WORD, toAbsolute);
+    const resolved = scanned.replace(PATH_WORD, toAbsolute);
     const [, verb, target] = MOVE.exec(segment) || [];
     if (verb === 'popd' || verb === 'pop-location') {
       if (pushed.length) here = pushed.pop();
