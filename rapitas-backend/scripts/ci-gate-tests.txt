@@ -672,3 +672,5 @@ routes/agents/execution/post-handlers/post-execution-review-helpers.caller.test.
 routes/workflow/handlers/verification-status-wait.test.ts
 services/workflow/workflow-worktree-setup.test.ts
 services/workflow/workflow-cli-executor.worktree-setup.test.ts
+services/assistant/criteria-proposal.development.test.ts
+services/assistant/roadmap-draft.development.test.ts

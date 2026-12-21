@@ -62,7 +62,7 @@ export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' 
       // not by its name appearing in the sentence.
       const [themes, projects] = await Promise.all([
         prisma.theme.findMany({
-          select: { id: true, name: true, description: true },
+          select: { id: true, name: true, description: true, isDevelopment: true },
           orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
         }),
         prisma.project.findMany({

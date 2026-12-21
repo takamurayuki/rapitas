@@ -139,6 +139,8 @@ export interface NamedRef {
   id: number;
   name: string;
   description?: string | null;
+  /** Theme.isDevelopment; read only to pick the criteria rules, never shown to the model. */
+  isDevelopment?: boolean;
 }
 
 /** Today, as the model should read it. */
