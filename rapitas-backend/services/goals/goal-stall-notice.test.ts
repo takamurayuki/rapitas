@@ -167,4 +167,33 @@ describe('notifyStalledGoals', () => {
     expect(s.created).toHaveLength(1);
     expect(s.created[0].link).toBe('/goals/detail?id=2');
   });
+
+  it('scene 7: a failing notice lookup creates nothing for that goal and continues', async () => {
+    const s = setup([goal({ id: 1 }), goal({ id: 2 })]);
+    const store: StallStore = {
+      loadGoals: s.store.loadGoals,
+      hasNoticeSince: async (link, since) => {
+        if (link.endsWith('id=1')) throw new Error('lookup failed');
+        return s.store.hasNoticeSince(link, since);
+      },
+    };
+    await notifyStalledGoals(NOW, { store, notify: s.notify });
+    expect(s.created.map((n) => n.link)).toEqual(['/goals/detail?id=2']);
+  });
+
+  it('boundary: zero goals read successfully creates nothing', async () => {
+    const s = setup([]);
+    await notifyStalledGoals(NOW, s);
+    expect(s.created).toHaveLength(0);
+  });
+
+  it('boundary: a notice created at exactly the last movement time does not count as announced', async () => {
+    const last = ago(8);
+    const s = setup(
+      [goal({ tasks: [{ status: 'todo', parentId: null, updatedAt: last }] })],
+      [{ link: '/goals/detail?id=5', createdAt: last }],
+    );
+    await notifyStalledGoals(NOW, s);
+    expect(s.created).toHaveLength(1);
+  });
 });
