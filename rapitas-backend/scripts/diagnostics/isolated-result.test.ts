@@ -61,6 +61,11 @@ describe('buildIsolatedResult', () => {
     expect(r.logTail).toHaveLength(2);
   });
 
+  test('keeps every failure, not just the last 40', () => {
+    const failures = Array.from({ length: 60 }, (_, i) => `f${i}`);
+    expect(buildIsolatedResult({ ...base, failures }).failures).toEqual(failures);
+  });
+
   test('drops unknown keys supplied by the child response', () => {
     const r = buildIsolatedResult({ ...base, extra: 'secret' } as typeof base);
     expect('extra' in r).toBe(false);

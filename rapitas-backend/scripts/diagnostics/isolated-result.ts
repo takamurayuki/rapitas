@@ -45,11 +45,11 @@ export function sanitizeJsonValue(value: unknown, depth = 0): unknown {
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === 'string' ? cleanString(v) : null);
 const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
-const lines = (v: unknown): string[] =>
+const lines = (v: unknown, keep = MAX_LOG_LINES): string[] =>
   Array.isArray(v)
     ? v
         .filter((l): l is string => typeof l === 'string')
-        .slice(-MAX_LOG_LINES)
+        .slice(-keep)
         .map(cleanString)
     : [];
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -117,7 +117,7 @@ export function buildIsolatedResult(raw: Record<string, unknown>): IsolatedResul
     portFreeAfterExit: bool(raw.portFreeAfterExit),
     logTail: lines(raw.logTail),
     spawnRelatedLines: lines(raw.spawnRelatedLines),
-    failures: lines(raw.failures),
+    failures: lines(raw.failures, MAX_ITEMS),
     ok: bool(raw.ok),
   };
 }

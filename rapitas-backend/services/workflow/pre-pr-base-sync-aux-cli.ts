@@ -101,6 +101,8 @@ export async function resolveConflictsWithAuxCli(p: {
     for (const m of response.content.matchAll(FILE_BLOCK_RE)) {
       resolved.set(m[1].replace(/\\/g, '/'), m[2]);
     }
+    // Validate every file before writing any, so a rejected later file leaves the worktree untouched.
+    const toWrite: Array<{ file: string; content: string }> = [];
     for (const file of p.conflicts) {
       const content = resolved.get(file.replace(/\\/g, '/'));
       if (content === undefined || /^(<{7}|={7}|>{7})/m.test(content)) {
@@ -112,6 +114,9 @@ export async function resolveConflictsWithAuxCli(p: {
         log.warn({ taskId: p.taskId, file }, '[base-sync] aux resolution content rejected');
         return false;
       }
+      toWrite.push({ file, content });
+    }
+    for (const { file, content } of toWrite) {
       await writeFile(join(p.gitCwd, file), content, 'utf8');
     }
     // The model's whole-file rewrite slips on formatting; the re-verify then

@@ -105,11 +105,33 @@ describe('resolveConflictsWithAuxCli content validation (CodeQL js/http-to-file-
     expect(mockWriteFile).not.toHaveBeenCalled();
   });
 
-  it('resolveConflictsWithAuxCli refuses NUL response and still accepts a normal one', async () => {
+  it('resolveConflictsWithAuxCli still accepts a normal response after rejections', async () => {
     mergeContinueShouldFail = false;
     mockWriteFile.mockClear();
     aiReply = '<<<RAPITAS_FILE: src/x.ts>>>\nresolved content\n<<<RAPITAS_FILE_END>>>';
     expect(await run()).toBe(true);
     expect(mockWriteFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts content of exactly 1MB', async () => {
+    mergeContinueShouldFail = false;
+    mockWriteFile.mockClear();
+    aiReply = `<<<RAPITAS_FILE: src/x.ts>>>\n${'a'.repeat(1024 * 1024)}<<<RAPITAS_FILE_END>>>`;
+    expect(await run()).toBe(true);
+    expect(mockWriteFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes nothing when a later file is rejected', async () => {
+    mockWriteFile.mockClear();
+    aiReply =
+      '<<<RAPITAS_FILE: src/x.ts>>>\nok\n<<<RAPITAS_FILE_END>>>\n<<<RAPITAS_FILE: src/y.ts>>>\na\u0000b\n<<<RAPITAS_FILE_END>>>';
+    const ok = await resolveConflictsWithAuxCli({
+      gitCwd: '/wt',
+      taskId: 2180,
+      baseBranch: 'develop',
+      conflicts: ['src/x.ts', 'src/y.ts'],
+    });
+    expect(ok).toBe(false);
+    expect(mockWriteFile).not.toHaveBeenCalled();
   });
 });
