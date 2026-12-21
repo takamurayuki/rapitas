@@ -173,7 +173,16 @@ export async function deleteGoalWithTasks(
         return { outcome: 'protected', protectedCount: preview.protectedCount };
       }
 
-      rootIds = pickRoots(await collectGoalTasks(goalId, tx));
+      // Scanned again right before the first write: the preview above is a
+      // separate read, and the protection check, the count and the roots must
+      // all come from the one closure that is actually deleted.
+      const tasks = await collectGoalTasks(goalId, tx);
+      const protectedNow = tasks.filter((t) => t.isProtected).length;
+      if (protectedNow > 0) {
+        logger.info({ goalId, protectedCount: protectedNow }, 'refused: protected tasks');
+        return { outcome: 'protected', protectedCount: protectedNow };
+      }
+      rootIds = pickRoots(tasks);
 
       for (const taskId of rootIds) {
         if (!options.cleanUpWorktrees) cleanups.push(await planTaskWorktreeCleanup(taskId, tx));
@@ -187,7 +196,7 @@ export async function deleteGoalWithTasks(
 
       // Milestones follow the project (onDelete: Cascade); GoalReflection too.
       await tx.project.delete({ where: { id: goalId } });
-      return { outcome: 'deleted', milestones: preview.milestones, tasks: preview.tasks };
+      return { outcome: 'deleted', milestones: preview.milestones, tasks: tasks.length };
     },
     { timeout: TRANSACTION_TIMEOUT_MS },
   );

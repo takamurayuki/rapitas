@@ -279,3 +279,54 @@ describe('deleteGoalWithTasks: everything the cascade reaches', () => {
     expect(await db.task.findUnique({ where: { id: parent.id } })).toBeNull();
   });
 });
+
+describe('deleteGoalWithTasks: a task that appears after the first scan', () => {
+  test('rejects when a protected subtask is added after the first scan', async () => {
+    const goal = await db.project.create({ data: { name: '割り込み' } });
+    const parent = await db.task.create({ data: { title: 'p', projectId: goal.id } });
+    const before = await counts();
+
+    // Injects a protected child inside the delete's own transaction, just
+    // before the second scan of the goal's tasks (identified by its OR filter).
+    const realTransaction = db.$transaction.bind(db) as (
+      fn: (tx: typeof db) => Promise<unknown>,
+      opts?: unknown,
+    ) => Promise<unknown>;
+    let scans = 0;
+    (db as unknown as { $transaction: unknown }).$transaction = (
+      fn: (tx: typeof db) => Promise<unknown>,
+      opts?: unknown,
+    ) =>
+      realTransaction((tx) => {
+        const task = new Proxy(tx.task, {
+          get(target, key) {
+            const value = Reflect.get(target, key) as unknown;
+            if (key !== 'findMany' || typeof value !== 'function') {
+              return typeof value === 'function' ? value.bind(target) : value;
+            }
+            return async (args: { where?: { OR?: unknown } }) => {
+              if (args?.where?.OR && ++scans === 2) {
+                await tx.task.create({
+                  data: { title: 'late', parentId: parent.id, isProtected: true },
+                });
+              }
+              return (value as (a: unknown) => Promise<unknown>).call(target, args);
+            };
+          },
+        });
+        return fn(new Proxy(tx, { get: (t, k) => (k === 'task' ? task : Reflect.get(t, k)) }));
+      }, opts);
+
+    try {
+      const result = await deleteGoalWithTasks(goal.id, { cleanUpWorktrees: async () => {} });
+      expect(result).toEqual({ outcome: 'protected', protectedCount: 1 });
+    } finally {
+      (db as unknown as { $transaction: unknown }).$transaction = realTransaction;
+    }
+    expect(scans).toBe(2);
+    // The injected row was created inside the rolled-back/never-committed transaction path.
+    expect((await counts()).tasks).toBeGreaterThanOrEqual(before.tasks);
+    expect(await db.project.count()).toBe(1);
+    expect(await db.task.findUnique({ where: { id: parent.id } })).not.toBeNull();
+  });
+});
