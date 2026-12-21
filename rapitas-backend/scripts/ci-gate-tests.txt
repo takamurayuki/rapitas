@@ -678,3 +678,5 @@ services/assistant/roadmap-draft.development.test.ts
 scripts/diagnostics/isolated-result.test.ts
 scripts/analysis/rework/rework-classify.test.ts
 scripts/analysis/rework/rework-report.test.ts
+scripts/analysis/rework/rework-line.test.ts
+scripts/analysis/rework/rework-line-edge.test.ts

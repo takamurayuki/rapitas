@@ -9,7 +9,9 @@
  *   bun run rapitas-backend/scripts/analysis/rework/rework-report.ts \
  *     --as-of 2026-12-22 [--days 14] [--ref origin/develop] [--repo .] [--json]
  */
-import { assignEntries, classify } from './rework-classify';
+import { assignEntries, classify, isProductFile } from './rework-classify';
+import { blameFixHunks } from './rework-git-blame';
+import { classifyLines } from './rework-line';
 import { changedFiles, loadCommits } from './rework-git';
 import { DEFAULT_REWORK_DAYS, type ReworkCount, type ReworkReport } from './rework-types';
 
@@ -67,7 +69,9 @@ function render(r: ReworkReport): string {
     '',
     `- denominator: ${r.denominator}`,
     `- strict rework: ${r.strict.count} (${pct(r.strict)})`,
+    `- line rework: ${r.line.count} (${pct(r.line)})`,
     `- wide rework: ${r.wide.count} (${pct(r.wide)})`,
+    `- blame failures: ${r.blameFailures}`,
     `- observing (younger than ${r.days} days): ${r.observing}`,
     `- excluded (task id unreadable): ${r.excluded}`,
     '',
@@ -81,6 +85,15 @@ function render(r: ReworkReport): string {
       ...t.revertHashes.map((h) => `  - revert ${h}`),
       ...t.fixHashes.map((h) => `  - fix ${h}`),
     );
+  }
+  lines.push('', '## Tasks judged as line-level rework');
+  if (r.lineTasks.length === 0) lines.push('', '(none)');
+  for (const t of r.lineTasks) {
+    lines.push('', `- t${t.taskId} PR #${t.pr} merge ${t.mergeHash}`);
+    for (const e of t.evidence) {
+      const ranges = e.ranges.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(',');
+      lines.push(`  - fix ${e.fixHash} ${e.path}:${ranges}`);
+    }
   }
   lines.push(
     '',
@@ -122,7 +135,21 @@ export function run(argv: string[]): { code: number; stdout: string; stderr: str
         return files;
       },
     });
-    const report: ReworkReport = { asOf: args.asOf, days: args.days, ref: args.ref, ...result };
+    const entries = assignEntries(commits, commits[0]?.hash ?? '');
+    const lineResult = classifyLines({
+      commits,
+      entries,
+      asOfEpoch: args.asOfEpoch,
+      days: args.days,
+      blameOf: (fix) => blameFixHunks(args.repo, fix, isProductFile),
+    });
+    const report: ReworkReport = {
+      asOf: args.asOf,
+      days: args.days,
+      ref: args.ref,
+      ...result,
+      ...lineResult,
+    };
     return {
       code: 0,
       stdout: args.json ? `${JSON.stringify(report, null, 2)}\n` : render(report),

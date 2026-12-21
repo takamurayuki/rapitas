@@ -19,10 +19,29 @@ const TASK_MERGE_RE =
 const FIX_SUBJECT_RE = /^fix(\([^)]*\))?!?:/;
 const REVERTS_LINE_RE = /^This reverts commit ([0-9a-f]{40})\b/gm;
 
+/**
+ * True when a commit heading has the fix type (`fix:`, `fix(scope):`, `fix!:`).
+ *
+ * @param subject - Commit subject / コミットの見出し
+ */
+export function isFixSubject(subject: string): boolean {
+  return FIX_SUBJECT_RE.test(subject.replace(/\r/g, ''));
+}
+
+/**
+ * Upper edge of the rework window, shared by the wide and line-level counts.
+ *
+ * @param time - Epoch seconds of the later commit / 後続の時刻
+ * @param mergeTime - Epoch seconds of the task merge / マージの時刻
+ * @param windowSec - Window length in seconds / 窓の秒数
+ * @returns True when `time` is no later than the end of the window (inclusive)
+ */
+export function withinWindowEnd(time: number, mergeTime: number, windowSec: number): boolean {
+  return time <= mergeTime + windowSec;
+}
+
 export type MergeKind =
-  | { kind: 'task'; pr: number; taskId: number }
-  | { kind: 'excluded' }
-  | { kind: 'ignored' };
+  { kind: 'task'; pr: number; taskId: number } | { kind: 'excluded' } | { kind: 'ignored' };
 
 /**
  * Classifies a merge commit by its heading.
@@ -119,6 +138,48 @@ export type ClassifyResult = Pick<
   'denominator' | 'strict' | 'wide' | 'observing' | 'excluded' | 'tasks'
 >;
 
+/** A mature task merge that is part of the denominator. */
+export interface EligibleTask {
+  entry: Entry;
+  pr: number;
+  taskId: number;
+}
+
+/**
+ * Picks the merges every counting method shares as its denominator.
+ *
+ * @param entries - Entries oldest first / エントリ
+ * @param asOfEpoch - As-of time in epoch seconds / 基準時刻
+ * @param days - Window length in days / 窓の日数
+ * @returns Mature task merges plus the observing and excluded counts / 分母の対象と件数
+ */
+export function eligibleTasks(
+  entries: Entry[],
+  asOfEpoch: number,
+  days: number,
+): { eligible: EligibleTask[]; observing: number; excluded: number } {
+  const windowSec = days * SECONDS_PER_DAY;
+  const eligible: EligibleTask[] = [];
+  let observing = 0;
+  let excluded = 0;
+  for (const entry of entries) {
+    const merge = entry.chain;
+    if (merge.parents.length < 2 || merge.time >= asOfEpoch) continue;
+    const parsed = parseMergeSubject(merge.subject);
+    if (parsed.kind === 'ignored') continue;
+    if (parsed.kind === 'excluded') {
+      excluded += 1;
+      continue;
+    }
+    if (asOfEpoch - merge.time < windowSec) {
+      observing += 1;
+      continue;
+    }
+    eligible.push({ entry, pr: parsed.pr, taskId: parsed.taskId });
+  }
+  return { eligible, observing, excluded };
+}
+
 function rate(count: number, total: number): number | null {
   return total === 0 ? null : count / total;
 }
@@ -133,28 +194,15 @@ export function classify(input: ClassifyInput): ClassifyResult {
   const { entries, asOfEpoch, days, filesOf } = input;
   const windowSec = days * SECONDS_PER_DAY;
   const tasks: ReworkTask[] = [];
-  let denominator = 0;
-  let observing = 0;
-  let excluded = 0;
+  const { eligible, observing, excluded } = eligibleTasks(entries, asOfEpoch, days);
+  const denominator = eligible.length;
 
-  for (const entry of entries) {
+  for (const { entry, pr, taskId } of eligible) {
     const merge = entry.chain;
-    if (merge.parents.length < 2 || merge.time >= asOfEpoch) continue;
-    const parsed = parseMergeSubject(merge.subject);
-    if (parsed.kind === 'ignored') continue;
-    if (parsed.kind === 'excluded') {
-      excluded += 1;
-      continue;
-    }
-    if (asOfEpoch - merge.time < windowSec) {
-      observing += 1;
-      continue;
-    }
-    denominator += 1;
 
     const own = new Set([merge.hash, ...entry.members.map((m) => m.hash)]);
     const inWindow = entries.filter(
-      (e) => e.position > entry.position && e.time <= merge.time + windowSec,
+      (e) => e.position > entry.position && withinWindowEnd(e.time, merge.time, windowSec),
     );
     const revertHashes: string[] = [];
     const fixCandidates: GitCommit[] = [];
@@ -165,7 +213,7 @@ export function classify(input: ClassifyInput): ClassifyResult {
         if (subject.startsWith('Revert')) {
           const targets = [...c.body.matchAll(REVERTS_LINE_RE)].map((x) => x[1]);
           if (targets.some((t) => own.has(t))) revertHashes.push(c.hash);
-        } else if (FIX_SUBJECT_RE.test(subject)) {
+        } else if (isFixSubject(subject)) {
           fixCandidates.push(c);
         }
       }
@@ -185,8 +233,8 @@ export function classify(input: ClassifyInput): ClassifyResult {
     const wide = strict || fixHashes.length > 0;
     if (wide) {
       tasks.push({
-        taskId: parsed.taskId,
-        pr: parsed.pr,
+        taskId,
+        pr,
         mergeHash: merge.hash,
         mergeSubject: merge.subject.replace(/\r/g, ''),
         strict,
