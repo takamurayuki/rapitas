@@ -134,4 +134,28 @@ describe('resolveConflictsWithAuxCli content validation (CodeQL js/http-to-file-
     expect(ok).toBe(false);
     expect(mockWriteFile).not.toHaveBeenCalled();
   });
+
+  // The cap is in UTF-8 bytes: these are under 1MiB in characters but over it in bytes.
+  it.each([
+    ['Japanese', 'あ'.repeat(400_000)],
+    ['accented', 'é'.repeat(600_000)],
+    ['emoji (surrogate pairs)', '😀'.repeat(300_000)],
+  ])('refuses %s content over 1MiB in UTF-8 bytes', async (_name, body) => {
+    mergeContinueShouldFail = false;
+    mockWriteFile.mockClear();
+    aiReply = `<<<RAPITAS_FILE: src/x.ts>>>\n${body}<<<RAPITAS_FILE_END>>>`;
+    expect(await run()).toBe(false);
+    expect(mockWriteFile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['accented', 'é'.repeat(512 * 1024)],
+    ['Japanese', 'あ'.repeat(349_525)],
+  ])('accepts %s content of at most 1MiB in UTF-8 bytes', async (_name, body) => {
+    mergeContinueShouldFail = false;
+    mockWriteFile.mockClear();
+    aiReply = `<<<RAPITAS_FILE: src/x.ts>>>\n${body}<<<RAPITAS_FILE_END>>>`;
+    expect(await run()).toBe(true);
+    expect(mockWriteFile).toHaveBeenCalledTimes(1);
+  });
 });

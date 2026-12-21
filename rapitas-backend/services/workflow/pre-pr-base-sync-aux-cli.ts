@@ -14,8 +14,8 @@ const log = createLogger('workflow:pre-pr-base-sync');
 // unresolved path (conflict task / manual) instead of risking a mangled merge.
 const MAX_CONFLICT_PROMPT_CHARS = 160_000;
 
-// Upper bound on one resolved file written back from the AI reply (CodeQL js/http-to-file-access).
-const MAX_RESOLVED_FILE_CHARS = 1024 * 1024;
+// Upper bound, in UTF-8 bytes (not UTF-16 units), on one resolved file written back from the AI reply (CodeQL js/http-to-file-access).
+const MAX_RESOLVED_FILE_BYTES = 1024 * 1024;
 
 /** Delimiters the aux CLI must echo around each resolved file. */
 const FILE_BLOCK_RE = /<<<RAPITAS_FILE:\s*(.+?)\s*>>>\r?\n([\s\S]*?)<<<RAPITAS_FILE_END>>>/g;
@@ -102,7 +102,7 @@ export async function resolveConflictsWithAuxCli(p: {
       resolved.set(m[1].replace(/\\/g, '/'), m[2]);
     }
     // Validate every file before writing any, so a rejected later file leaves the worktree untouched.
-    const toWrite: Array<{ file: string; content: string }> = [];
+    const toWrite: Array<{ file: string; bytes: Buffer }> = [];
     for (const file of p.conflicts) {
       const content = resolved.get(file.replace(/\\/g, '/'));
       if (content === undefined || /^(<{7}|={7}|>{7})/m.test(content)) {
@@ -110,15 +110,17 @@ export async function resolveConflictsWithAuxCli(p: {
         return false;
       }
       // NUL never appears in source text; an oversized reply is a runaway model output.
-      if (content.length > MAX_RESOLVED_FILE_CHARS || content.includes('\u0000')) {
+      // Re-encode to a fresh byte buffer first: the cap must count UTF-8 bytes, and the buffer, not
+      // the model's string, is what reaches the file.
+      const bytes = Buffer.from(content, 'utf8');
+      if (bytes.length > MAX_RESOLVED_FILE_BYTES || bytes.includes(0)) {
         log.warn({ taskId: p.taskId, file }, '[base-sync] aux resolution content rejected');
         return false;
       }
-      toWrite.push({ file, content });
+      toWrite.push({ file, bytes });
     }
-    for (const { file, content } of toWrite) {
-      // Re-encode to a fresh byte buffer; the buffer, not the model's string, reaches the file.
-      await writeFile(join(p.gitCwd, file), Buffer.from(content, 'utf8'));
+    for (const { file, bytes } of toWrite) {
+      await writeFile(join(p.gitCwd, file), bytes);
     }
     // The model's whole-file rewrite slips on formatting; the re-verify then
     // fails on format=NG for correct code (task 1036). Formatting is
