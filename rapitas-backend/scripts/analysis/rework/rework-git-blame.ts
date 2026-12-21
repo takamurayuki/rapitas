@@ -51,6 +51,17 @@ function mustGit(repo: string, args: string[]): string {
   return r.stdout;
 }
 
+const topLevelCache = new Map<string, string>();
+
+function topLevel(repo: string): string {
+  let top = topLevelCache.get(repo);
+  if (!top) {
+    top = mustGit(repo, ['rev-parse', '--show-toplevel']).trim();
+    topLevelCache.set(repo, top);
+  }
+  return top;
+}
+
 // NOTE: Only the structured `@@ -a[,b] +c[,d] @@` header is read; a content line always starts with +, - or a space.
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/;
 // NOTE: A porcelain group header is `<40 hex> <orig line> <final line> [<count>]`; content lines start with a tab.
@@ -94,7 +105,7 @@ export function parseBlameOwners(porcelain: string): Map<number, string> {
  * @param repo - Repository directory / リポジトリ
  * @param commit - The fix commit / 対象の fix
  * @param includePath - Filter on the old path (test, lockfile, docs are skipped) / 旧パスの絞り込み
- * @returns Hunks with their blamed hashes and the count of failed blame calls; a root commit yields nothing
+ * @returns Hunks with their blamed hashes (empty when any blame failed) and the count of failed blame calls; a root commit yields nothing
  * @throws {Error} When listing the changed paths or the diff fails (not blame) / 差分の取得に失敗したとき
  */
 export function blameFixHunks(
@@ -104,6 +115,9 @@ export function blameFixHunks(
 ): FixBlame {
   const parent = commit.parents[0];
   if (!parent) return { hunks: [], failures: 0 };
+  // NOTE: diff-tree prints top-level paths but diff/blame read paths relative to the cwd, so a
+  // --repo inside a subdirectory would silently find nothing; run everything from the top.
+  repo = topLevel(repo);
 
   const parts = mustGit(repo, ['diff-tree', '-r', '-M', '--name-status', '-z', parent, commit.hash])
     .split('\0')
@@ -145,5 +159,6 @@ export function blameFixHunks(
       hunks.push({ path: oldPath, start, end, hashes });
     }
   }
-  return { hunks, failures };
+  // A failed blame drops the whole commit: its other paths must not produce a hit either.
+  return { hunks: failures > 0 ? [] : hunks, failures };
 }

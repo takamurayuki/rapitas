@@ -6,6 +6,8 @@
  * root-commit case, which calls the blame reader directly.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { blameFixHunks, parseOldRanges } from './rework-git-blame';
 import { run } from './rework-report';
 import { loadCommits } from './rework-git';
@@ -223,5 +225,106 @@ describe('rework-line edges', () => {
     expect(calls).toBe(1);
     expect(result.blameFailures).toBe(2);
     expect(result.line.count).toBe(0);
+  });
+
+  test('scene 8: mixed success and failure excludes the commit', () => {
+    const sha1 = '1'.repeat(40);
+    const sha2 = '2'.repeat(40);
+    repo.git(['checkout', '-q', '-b', 'feature/t10-work', 'main']);
+    repo.commit('feat: file', { 'src/a.ts': lines(10) }, MERGE_AT - 7200);
+    repo.git(['update-index', '--add', '--cacheinfo', `160000,${sha1},sub`]);
+    repo.git(['commit', '-q', '-m', 'feat: add sub'], MERGE_AT - 3600);
+    repo.git(['checkout', '-q', 'main']);
+    repo.git(
+      [
+        'merge',
+        '--no-ff',
+        '-q',
+        '-m',
+        'Merge pull request #1 from owner/feature/t10-work',
+        'feature/t10-work',
+      ],
+      MERGE_AT,
+    );
+    repo.git(['checkout', '-q', '-b', 'bugfix/t11-fix', 'main']);
+    // add -A would drop the gitlink from the index, so stage by path.
+    writeFileSync(join(repo.dir, 'src/a.ts'), lines(10, { 3: 'fixed' }));
+    repo.git(['add', 'src/a.ts']);
+    repo.git(['update-index', '--cacheinfo', `160000,${sha2},sub`]);
+    repo.git(['commit', '-q', '-m', 'fix: file and sub'], MERGE_AT + 3 * DAY - 60);
+    repo.git(['checkout', '-q', 'main']);
+    repo.git(
+      [
+        'merge',
+        '--no-ff',
+        '-q',
+        '-m',
+        'Merge pull request #2 from owner/bugfix/t11-fix',
+        'bugfix/t11-fix',
+      ],
+      MERGE_AT + 3 * DAY,
+    );
+
+    const r = report();
+    expect(r.blameFailures).toBe(1);
+    expect(r.line.count).toBe(0);
+    expect(r.lineTasks).toEqual([]);
+  });
+
+  test('subdirectory repo gives the same result', () => {
+    addTask('src/a.ts');
+    const fix = fixAt(MERGE_AT + DAY, { 'src/a.ts': lines(10, { 3: 'fixed' }) });
+    const at = (dir: string) => {
+      const out = run(['--as-of', '2026-04-01', '--ref', 'main', '--repo', dir, '--json']);
+      expect(out.code).toBe(0);
+      return JSON.parse(out.stdout) as ReworkReport;
+    };
+    const top = at(repo.dir);
+    const sub = at(join(repo.dir, 'src'));
+    expect(top.line.count).toBe(1);
+    expect(sub.line.count).toBe(1);
+    expect(sub.lineTasks[0].evidence).toEqual([
+      { fixHash: fix, path: 'src/a.ts', ranges: [[3, 3]] },
+    ]);
+  });
+
+  test('root fix via run is skipped', () => {
+    const other = new TempRepo();
+    try {
+      other.commit('fix: root', { 'a.ts': lines(3) }, BASE);
+      const out = run(['--as-of', '2026-04-01', '--ref', 'main', '--repo', other.dir, '--json']);
+      expect(out.code).toBe(0);
+      const r = JSON.parse(out.stdout) as ReworkReport;
+      expect(r.line.count).toBe(0);
+      expect(r.blameFailures).toBe(0);
+    } finally {
+      other.cleanup();
+    }
+  });
+
+  test('batched blame equals per-hunk blame', () => {
+    addTask();
+    const fix = fixAt(MERGE_AT + DAY, { 'src/a.ts': lines(10, { 2: 'x', 5: 'y', 9: 'z' }) });
+    const commit = loadCommits(repo.dir, 'main').find((c) => c.hash === fix)!;
+    const batched = blameFixHunks(repo.dir, commit, () => true);
+    expect(batched.hunks).toHaveLength(3);
+    for (const h of batched.hunks) {
+      const out = repo.git([
+        'blame',
+        '--porcelain',
+        '-L',
+        `${h.start},${h.end}`,
+        `${fix}^`,
+        '--',
+        h.path,
+      ]);
+      const direct = new Set(
+        out
+          .split('\n')
+          .map((l) => /^([0-9a-f]{40}) \d+ \d+/.exec(l)?.[1])
+          .filter((x): x is string => !!x),
+      );
+      expect(h.hashes).toEqual(direct);
+    }
   });
 });
