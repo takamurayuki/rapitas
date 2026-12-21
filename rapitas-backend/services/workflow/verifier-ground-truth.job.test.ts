@@ -219,7 +219,9 @@ test('ひな形が null なら理由を書く', async () => {
 test('appends the reuse table to the job-path block', async () => {
   for (const language of ['ja', 'en'] as const) {
     const block = await buildGroundTruthBlock({ ...args, language });
-    expect(block).toContain('| test | `bun test --isolate x.test.ts` | passed 42 | run-1 |');
+    expect(block).toContain(
+      '| test | `/wt` | `bun test --isolate x.test.ts` | passed 42 | run-1 |',
+    );
     expect(block.indexOf('| test |')).toBeGreaterThan(block.indexOf('json:verify-claim'));
   }
 });
@@ -254,7 +256,9 @@ test('AC4: the table does not depend on the criteria text or on reading the plan
   taskReadFails = true;
   const changed = await buildGroundTruthBlock(args);
   expect(changed).toBe(baseline);
-  expect(changed).toContain('| test | `bun test --isolate x.test.ts` | passed 42 | run-1 |');
+  expect(changed).toContain(
+    '| test | `/wt` | `bun test --isolate x.test.ts` | passed 42 | run-1 |',
+  );
   expect(changed).toMatch(/not in the table[^\n]*you run/i);
 });
 

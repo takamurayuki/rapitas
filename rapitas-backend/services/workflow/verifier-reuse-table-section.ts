@@ -28,13 +28,14 @@ export interface ReuseJob {
 /** Checks that never decide the verdict, so they are never shown as "passed". */
 const NON_DECIDING = new Set<string>(['scope', 'acceptance']);
 
-/** Longest command text shown in a cell; a longer one is cut, never left to break the table. */
+/** Longest text shown in a cell; a longer one is not shown at all, never cut. */
 const MAX_COMMAND_CHARS = 200;
 /** A cap on rows: commands beyond it are simply not in the table, so the verifier runs them. */
 const MAX_ROWS = 40;
 
 interface Row {
   check: string;
+  cwd: string;
   command: string;
   count: string;
 }
@@ -63,9 +64,18 @@ function countOf(c: VerificationCheck): string {
   return c.passedCount !== undefined ? `passed ${c.passedCount}` : `${c.errorCount} errors`;
 }
 
-function cell(command: string): string {
-  const flat = command.replace(/\s+/g, ' ').trim().replace(/`/g, "'").replace(/\|/g, '\\|');
-  return flat.length > MAX_COMMAND_CHARS ? `${flat.slice(0, MAX_COMMAND_CHARS)}…` : flat;
+/**
+ * Whether a string can sit in a code span of a table cell exactly as it is. A command
+ * that cannot is left out of the table (the verifier then runs it itself) rather than
+ * shown changed: a changed text names a different command than the one that ran.
+ */
+function showsExactly(text: string): boolean {
+  return (
+    text.length > 0 &&
+    text.length <= MAX_COMMAND_CHARS &&
+    text === text.trim() &&
+    !/[`|\u0000-\u001f\u007f]/.test(text)
+  );
 }
 
 /** A command counts only if it ran to exit 0 under this check. */
@@ -91,10 +101,13 @@ function analyze(job: ReuseJob): Analysis | null {
     const seen = new Set<string>();
     for (const evidence of job.commands ?? []) {
       if (!ranCleanFor(evidence, c.name)) continue;
-      const command = cell(evidence.command);
-      if (seen.has(command)) continue;
-      seen.add(command);
-      rows.push({ check: c.name, command, count: countOf(c) });
+      const { command, cwd } = evidence;
+      if (!showsExactly(command) || !showsExactly(cwd)) continue;
+      // NOTE: the same text run in another directory is another command, so both parts are the identity.
+      const identity = JSON.stringify([cwd, command]);
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      rows.push({ check: c.name, cwd, command, count: countOf(c) });
     }
   }
   if (rows.length === 0) return null;
@@ -102,13 +115,17 @@ function analyze(job: ReuseJob): Analysis | null {
 }
 
 function render(a: Analysis, runId: string, ja: boolean): string {
-  const head = ja ? ['検査', 'コマンド', '結果', 'runId'] : ['Check', 'Command', 'Result', 'runId'];
+  const head = ja
+    ? ['検査', '実行場所', 'コマンド', '結果', 'runId']
+    : ['Check', 'Dir', 'Command', 'Result', 'runId'];
   const lines = [
     ja ? '## 自己検証が実行して通ったコマンド' : '## Commands the self-verification ran and passed',
     '',
     `| ${head.join(' | ')} |`,
-    '| --- | --- | --- | --- |',
-    ...a.rows.map((r) => `| ${r.check} | \`${r.command}\` | ${r.count} | ${runId} |`),
+    '| --- | --- | --- | --- | --- |',
+    ...a.rows.map(
+      (r) => `| ${r.check} | \`${r.cwd}\` | \`${r.command}\` | ${r.count} | ${runId} |`,
+    ),
     '',
     ja
       ? `表のコマンドは、同じコードに対してサーバー側で実行済みで、同じコマンドなら結果も同じです。表のコマンドは走らせ直さず、verify.md では runId \`${runId}\` を引用して根拠にしてください。表に無いコマンドは、検証役が自分で走らせる。`

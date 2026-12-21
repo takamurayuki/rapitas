@@ -76,10 +76,10 @@ const rows = (out: string) =>
 test('場面1: 実行したコマンドごとに名前・件数・runId の表と、走らせ直さない指示が入る', () => {
   for (const language of ['ja', 'en'] as const) {
     const out = buildReuseSection(job(), language);
-    expect(out).toContain('| lint | `bunx eslint services/a.ts` | 0 errors | run-abc |');
-    expect(out).toContain('| typecheck | `bunx tsc --noEmit` | 0 errors | run-abc |');
+    expect(out).toContain('| lint | `/wt` | `bunx eslint services/a.ts` | 0 errors | run-abc |');
+    expect(out).toContain('| typecheck | `/wt` | `bunx tsc --noEmit` | 0 errors | run-abc |');
     expect(out).toContain(
-      '| test | `bun test --isolate services/a.test.ts` | passed 42 | run-abc |',
+      '| test | `/wt` | `bun test --isolate services/a.test.ts` | passed 42 | run-abc |',
     );
     expect(out).toMatch(language === 'ja' ? /走らせ直さ/ : /do not re-run/i);
     expect(out).toMatch(/verify\.md/);
@@ -210,12 +210,30 @@ test('hands over nothing when a passed check has no recorded command', () => {
   expect(out).not.toMatch(/\| lint \|/);
 });
 
-test('lists a command once and keeps the table cell intact', () => {
-  const commands = [cmd('lint', 'a | b\nc'), cmd('lint', 'a | b\nc'), cmd('lint', 'x'.repeat(400))];
+test('lists a command once per directory, exactly as it ran', () => {
+  const commands = [
+    cmd('lint', 'bun test "a  b.ts"'),
+    cmd('lint', 'bun test "a  b.ts"'),
+    cmd('lint', 'bun test "a b.ts"'),
+    cmd('lint', 'bun test "a b.ts"', { cwd: '/other' }),
+  ];
   const out = buildReuseSection(job({ commands }), 'en');
-  expect(rows(out)).toHaveLength(2);
-  expect(out).toContain('a \\| b c');
-  expect(out).not.toContain('x'.repeat(300));
+  expect(rows(out)).toHaveLength(3);
+  expect(out).toContain('| lint | `/wt` | `bun test "a  b.ts"` |');
+  expect(out).toContain('| lint | `/wt` | `bun test "a b.ts"` |');
+  expect(out).toContain('| lint | `/other` | `bun test "a b.ts"` |');
+});
+
+test('leaves out a command that a table cell cannot show unchanged', () => {
+  const odd = ['a | b', 'a\nb', 'a\tb', 'a `b`', ' a', 'a ', 'x'.repeat(201), ''];
+  const commands = [...odd.map((c) => cmd('lint', c)), cmd('lint', 'ok', { cwd: '/w|t' })];
+  expect(buildReuseSection(job({ commands }), 'en')).toBe('');
+  const shown = buildReuseSection(
+    job({ commands: [...commands, cmd('lint', 'x'.repeat(200))] }),
+    'en',
+  );
+  expect(rows(shown)).toHaveLength(1);
+  expect(shown).toContain('x'.repeat(200));
 });
 
 test('ja and en judge the same rows', () => {
@@ -226,11 +244,11 @@ test('ja and en judge the same rows', () => {
     { name: 'format', ran: true, ok: true, errorCount: 0, indeterminate: true },
   ] as Checks;
   const commands = [cmd('lint', 'L'), cmd('typecheck', 'T'), cmd('test', 'X'), cmd('format', 'F')];
-  const first = (s: string) => rows(s).map((l) => l.split('|').slice(1, 3).join('|'));
+  const first = (s: string) => rows(s).map((l) => l.split('|').slice(1, 4).join('|'));
   const ja = buildReuseSection(job({ checks, commands }), 'ja');
   const en = buildReuseSection(job({ checks, commands }), 'en');
   expect(first(ja)).toEqual(first(en));
-  expect(first(en)).toEqual([' typecheck | `T` ', ' test | `X` ']);
+  expect(first(en)).toEqual([' typecheck | `/wt` | `T` ', ' test | `/wt` | `X` ']);
 });
 
 test('lists a check name once, and never as passed when another row of it failed or did not run', () => {
