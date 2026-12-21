@@ -4,6 +4,7 @@
  * The production promotion path closes a guard-incident concern that is 7 days
  * or older instead of promoting it, and promotes every other concern as before.
  */
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -139,5 +140,15 @@ describe('promoteConcern and guard-incident concern age', () => {
     markConcernResolved.mockRejectedValueOnce(new Error('db locked'));
     expect(await promote()).toBe(true);
     expect(staleEvents()).toHaveLength(0);
+  });
+
+  test('manual concern-to-task conversion does not go through the age check', () => {
+    const route = readFileSync(
+      new URL('../../../routes/memory/concern-backlog.ts', import.meta.url),
+      'utf8',
+    );
+    expect(route).toContain('convertConcernToTask');
+    expect(route).not.toContain('promoteConcern');
+    expect(route).not.toContain('guard-incident-staleness');
   });
 });
