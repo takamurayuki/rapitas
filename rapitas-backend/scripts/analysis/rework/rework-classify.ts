@@ -20,7 +20,9 @@ const FIX_SUBJECT_RE = /^fix(\([^)]*\))?!?:/;
 const REVERTS_LINE_RE = /^This reverts commit ([0-9a-f]{40})\b/gm;
 
 export type MergeKind =
-  { kind: 'task'; pr: number; taskId: number } | { kind: 'excluded' } | { kind: 'ignored' };
+  | { kind: 'task'; pr: number; taskId: number }
+  | { kind: 'excluded' }
+  | { kind: 'ignored' };
 
 /**
  * Classifies a merge commit by its heading.

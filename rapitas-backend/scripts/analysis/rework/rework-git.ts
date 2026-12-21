@@ -70,7 +70,7 @@ export function changedFiles(repo: string, commit: GitCommit): string[] {
   const out = git(repo, ['diff-tree', '-r', '-M', '--name-status', '-z', from, commit.hash]);
   const parts = out.split('\0').filter((p) => p !== '');
   const files: string[] = [];
-  for (let i = 0; i < parts.length;) {
+  for (let i = 0; i < parts.length; ) {
     const status = parts[i];
     const width = status.startsWith('R') || status.startsWith('C') ? 2 : 1;
     files.push(...parts.slice(i + 1, i + 1 + width));
