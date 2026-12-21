@@ -164,8 +164,26 @@ function sweep({ repo, defaultBranch, days, gh, now = new Date() }) {
   return total;
 }
 
+/**
+ * Run one command and return its standard output.
+ *
+ * @param cmd - Program to run / 実行するプログラム
+ * @param args - Its arguments / 引数
+ * @returns Standard output as text / 標準出力
+ * @throws {Error} When the command fails / コマンドが失敗したとき
+ */
+function runCommand(cmd, args) {
+  return execFileSync(cmd, args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    // NOTE: The 1 MB default cut the sweep's 14 days of PR bodies on 2026-12-21
+    // (spawnSync ENOBUFS), so the daily run closed nothing.
+    maxBuffer: 256 * 1024 * 1024,
+  });
+}
+
 function realGh(args) {
-  return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return runCommand('gh', args);
 }
 
 // GitHub's own hiccups, as `gh` reports them. Anything else (404, 403, a bad
@@ -238,4 +256,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { extractClosingRefs, closeLinkedIssues, sweep, retryingGh };
+module.exports = { extractClosingRefs, closeLinkedIssues, sweep, retryingGh, runCommand };
