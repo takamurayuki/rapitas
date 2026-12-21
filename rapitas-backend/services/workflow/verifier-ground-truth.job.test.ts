@@ -230,9 +230,9 @@ test('keeps a test row noted when only the plan names the test command', async (
   expect(block).not.toMatch(/do not re-run/i);
 });
 
-test('reads only the plan completion section on the production path', async () => {
+test('passes only the plan completion section of planForGate on the production path', async () => {
   criteriaForGate = ['lint が通る'];
-  // bun test appears outside the completion section: it must not count as named.
+  // planForGate is read by buildGroundTruthBlock; bun test outside its completion section is not a naming.
   planText = '# 計画\n\n## 実装順序\n- bun test を書く\n\n## 完了条件\n\n- [ ] lint が通る\n';
   const block = await buildGroundTruthBlock(args);
   expect(block).toContain('| test | passed 42 | run-1 |  |');
