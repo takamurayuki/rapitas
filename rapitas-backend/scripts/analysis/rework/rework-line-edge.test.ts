@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { blameFixHunks, parseOldRanges } from './rework-git-blame';
 import { run } from './rework-report';
 import { loadCommits } from './rework-git';
+import { classifyLines } from './rework-line';
+import { assignEntries } from './rework-classify';
 import type { ReworkReport } from './rework-types';
 import { DAY, TempRepo, epoch, lines } from './rework-test-helpers';
 
@@ -194,5 +196,32 @@ describe('rework-line edges', () => {
       [3, 3],
       [8, 10],
     ]);
+  });
+
+  test('scene 8: blame failure counted through classifyLines, once per fix', () => {
+    addTask();
+    fixAt(MERGE_AT + DAY, { 'src/a.ts': lines(10, { 3: 'fixed' }) }, 11);
+    // A second task whose window also holds the fix must not blame it again.
+    repo.taskMerge(
+      'feature/t12-work',
+      2,
+      [{ message: 'feat: twelve', files: { 'src/c.ts': lines(3) }, at: MERGE_AT - 7200 }],
+      MERGE_AT - 3600,
+    );
+    const commits = loadCommits(repo.dir, 'main');
+    let calls = 0;
+    const result = classifyLines({
+      commits,
+      entries: assignEntries(commits, commits[0].hash),
+      asOfEpoch: epoch('2026-04-01T00:00:00Z'),
+      days: 14,
+      blameOf: () => {
+        calls += 1;
+        return { hunks: [], failures: 2 };
+      },
+    });
+    expect(calls).toBe(1);
+    expect(result.blameFailures).toBe(2);
+    expect(result.line.count).toBe(0);
   });
 });
