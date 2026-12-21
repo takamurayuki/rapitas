@@ -33,6 +33,12 @@ const LONG_RUNNING_PATHS: ReadonlySet<string> = new Set([
   REVIEW_SPEC_PATH,
 ]);
 
+// NOTE: Task 2153 — the self-verification status GET holds its answer for up to
+// 100 s (`?waitSeconds=`, see verification-status-wait.ts), longer than the 30 s
+// idle timeout. Anchored on both ends so only `run-verification/<runId|latest>`
+// of a numeric task id is exempt.
+const VERIFICATION_STATUS_GET_PATH = /^\/workflow\/tasks\/\d+\/run-verification\/[^/]+$/;
+
 /**
  * Whether a request must not be cut by the server's idle timeout.
  *
@@ -41,5 +47,7 @@ const LONG_RUNNING_PATHS: ReadonlySet<string> = new Set([
  * @returns True for the long-running windows only / 長時間の窓口のみ true
  */
 export function isLongRunningRequest(method: string, url: string): boolean {
-  return method === 'POST' && LONG_RUNNING_PATHS.has(new URL(url).pathname);
+  const pathname = new URL(url).pathname;
+  if (method === 'POST') return LONG_RUNNING_PATHS.has(pathname);
+  return method === 'GET' && VERIFICATION_STATUS_GET_PATH.test(pathname);
 }

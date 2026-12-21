@@ -17,6 +17,7 @@ import {
   blockingChecks,
 } from '../../../services/workflow/auto-merge-checks';
 import { parseId } from '../../../middleware/error-handler';
+import { resolveGatingNames } from '../../../services/workflow/auto-merge/project-checks';
 
 const githubService = new GitHubService(prisma);
 
@@ -256,12 +257,17 @@ export const pullRequestReadRoutes = new Elysia()
       return { status: 'unknown' as const, prNumber: pr.prNumber, prState: pr.state };
     }
     // null = the gates definition is unreadable (#1410): the badge cannot judge, so 'unknown'.
-    const blocking = blockingChecks();
+    // Another repository's PR is judged by its own required checks, not this app's names.
+    const gating = await resolveGatingNames(
+      { cwd, prNumber: pr.prNumber },
+      checks,
+      blockingChecks(),
+    );
     const status =
       checks.length === 0
         ? ('no_checks' as const)
-        : blocking
-          ? evaluateAutoMergeChecks(checks, blocking)
+        : gating
+          ? evaluateAutoMergeChecks(checks, gating)
           : ('unknown' as const);
     return { status, prNumber: pr.prNumber, prState: pr.state, checks };
   })
