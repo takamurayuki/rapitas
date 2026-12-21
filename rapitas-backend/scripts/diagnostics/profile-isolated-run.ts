@@ -9,7 +9,7 @@
  *
  *   bun run diagnose:cpu-profile -- [--port 3917] [--ttl 180] [--sse] [--out result.json]
  */
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -24,7 +24,7 @@ import {
   waitFor,
   type RunObservation,
 } from './isolated-env';
-import { buildIsolatedResult } from './isolated-result';
+import { writeIsolatedResult } from './isolated-result';
 
 const SETTLE_MS = 30_000;
 const MIN_IDLE_CPU_SAMPLES = 3;
@@ -233,7 +233,7 @@ const failures = judgeRun({
 result.failures = failures;
 result.ok = failures.length === 0;
 // NOTE: Only the allow-listed rebuild is written; child responses and stdout never reach disk as-is.
-await writeFile(outPath, JSON.stringify(buildIsolatedResult(result), null, 2), 'utf8');
+await writeIsolatedResult(outPath, result);
 console.log(`[runner] result written to ${outPath}`);
 if (exitCode === null) {
   console.error(`[runner] child pid=${child.pid} did not exit; temp root kept at ${tempRoot}`);

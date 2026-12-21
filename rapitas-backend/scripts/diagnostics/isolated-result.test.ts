@@ -4,7 +4,10 @@
  * Covers the allow-list rebuild of the isolated diagnostic result (CodeQL js/http-to-file-access).
  */
 import { describe, expect, test } from 'bun:test';
-import { buildIsolatedResult, sanitizeJsonValue } from './isolated-result';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildIsolatedResult, sanitizeJsonValue, writeIsolatedResult } from './isolated-result';
 
 const base = {
   childPid: 42,
@@ -92,20 +95,27 @@ describe('sanitizeJsonValue', () => {
 });
 
 describe('profile-isolated-run.ts result writing', () => {
-  test('writes only the rebuilt result, and the file keeps the allow-listed shape', async () => {
-    const { readFileSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
+  test('profile-isolated-run.ts persists only through writeIsolatedResult', () => {
     const src = readFileSync(join(import.meta.dir, 'profile-isolated-run.ts'), 'utf8');
-    expect(src).toContain('JSON.stringify(buildIsolatedResult(result)');
-    expect(src).not.toContain('JSON.stringify(result,');
+    expect(src).toContain('writeIsolatedResult(outPath, result)');
+    expect(src).not.toMatch(/writeFile\(/);
+  });
+
+  test('the written file holds only the allow-listed, sanitized shape', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'isolated-result-'));
     try {
       const out = join(dir, 'result.json');
-      writeFileSync(out, JSON.stringify(buildIsolatedResult({ ...base, injected: 'x' }), null, 2));
+      await writeIsolatedResult(out, {
+        ...base,
+        injected: 'x',
+        logTail: ['a\u0000b'],
+        operator: { status: 200, body: [1, 2] },
+      });
       const parsed = JSON.parse(readFileSync(out, 'utf8')) as Record<string, unknown>;
       expect(Object.keys(parsed).sort()).toEqual(Object.keys(buildIsolatedResult(base)).sort());
       expect(parsed.injected).toBeUndefined();
+      expect(parsed.logTail).toEqual(['ab']);
+      expect(parsed.operator).toEqual({ status: 200, body: null });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

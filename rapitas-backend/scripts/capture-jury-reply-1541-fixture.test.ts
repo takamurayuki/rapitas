@@ -17,7 +17,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  MAX_FIXTURE_CHARS,
+  MAX_FIXTURE_BYTES,
+  MAX_REPLY_CHARS,
+  buildFixtureText,
   readJsonOrEmpty,
   writeFileAtomic,
 } from './capture-jury-reply-1541-fixture';
@@ -119,7 +121,7 @@ describe('writeFileAtomic', () => {
   });
 });
 
-describe('writeFileAtomic content validation (CodeQL js/http-to-file-access)', () => {
+describe('fixture content validation (CodeQL js/http-to-file-access)', () => {
   test('rejects non-string content', () => {
     const d = makeDir();
     const p = join(d, 'f.json');
@@ -129,44 +131,41 @@ describe('writeFileAtomic content validation (CodeQL js/http-to-file-access)', (
     expect(readdirSync(d)).toEqual([]);
   });
 
-  test('rejects rawReply over 512KB', () => {
-    const d = makeDir();
-    const p = join(d, 'f.json');
-    expect(() => writeFileAtomic(p, 'a'.repeat(512 * 1024 + 1))).toThrow();
-    expect(readdirSync(d)).toEqual([]);
-  });
-
-  test('accepts rawReply of exactly 512KB', () => {
-    const d = makeDir();
-    const p = join(d, 'f.json');
-    writeFileAtomic(p, 'a'.repeat(512 * 1024));
-    expect(readFileSync(p, 'utf8').length).toBe(512 * 1024);
-  });
-
-  test('capture flow rejects oversized reply and keeps the old fixture', () => {
+  test('rejects a file body over the byte cap and keeps the old file', () => {
     const d = makeDir();
     const p = join(d, 'f.json');
     writeFileSync(p, 'old');
-    expect(() =>
-      writeFileAtomic(p, JSON.stringify({ rawReply: 'z'.repeat(600 * 1024) })),
-    ).toThrow();
+    expect(() => writeFileAtomic(p, 'a'.repeat(MAX_FIXTURE_BYTES + 1))).toThrow();
     expect(readFileSync(p, 'utf8')).toBe('old');
+    expect(readdirSync(d)).toEqual(['f.json']);
   });
-});
 
-describe('capture-jury-reply-1541.ts wiring', () => {
-  test('capture flow rejects oversized reply: the capture script writes the fixture only through writeFileAtomic', () => {
-    const src = readFileSync(join(import.meta.dir, 'capture-jury-reply-1541.ts'), 'utf8');
-    expect(src).toContain(
-      "import { readJsonOrEmpty, writeFileAtomic } from './capture-jury-reply-1541-fixture'",
+  test('rejects rawReply over 512KB', () => {
+    expect(() => buildFixtureText({ rawReply: 'a'.repeat(MAX_REPLY_CHARS + 1) })).toThrow(
+      RangeError,
     );
-    expect(src).toMatch(/writeFileAtomic\(FIXTURE, /);
-    expect(src).not.toMatch(/writeFileSync\(FIXTURE/);
-    // The same call shape the script uses: a fixture whose rawReply is oversized is refused whole.
+  });
+
+  test('rejects non-string rawReply', () => {
+    for (const bad of [1, null, undefined, { a: 1 }, ['x']]) {
+      expect(() => buildFixtureText({ rawReply: bad })).toThrow(TypeError);
+    }
+  });
+
+  test('accepts rawReply of exactly 512KB, even when JSON escaping inflates the file', () => {
     const d = makeDir();
-    const p = join(d, 'task-1541-negation-capture.json');
-    const fixture = { _capture: {}, rawReply: 'x'.repeat(MAX_FIXTURE_CHARS) };
-    expect(() => writeFileAtomic(p, `${JSON.stringify(fixture, null, 2)}\n`)).toThrow();
-    expect(existsSync(p)).toBe(false);
+    const p = join(d, 'f.json');
+    const rawReply = '"\n'.repeat(Math.floor(MAX_REPLY_CHARS / 3)).padEnd(MAX_REPLY_CHARS, 'x');
+    expect(rawReply.length).toBe(MAX_REPLY_CHARS);
+    const text = buildFixtureText({ rawReply, _capture: { meta: 1 } } as { rawReply: unknown });
+    expect(text.length).toBeGreaterThan(MAX_REPLY_CHARS);
+    writeFileAtomic(p, text);
+    expect(JSON.parse(readFileSync(p, 'utf8')).rawReply).toBe(rawReply);
+  });
+
+  test('capture-jury-reply-1541.ts builds and writes the fixture only through these helpers', () => {
+    const src = readFileSync(join(import.meta.dir, 'capture-jury-reply-1541.ts'), 'utf8');
+    expect(src).toContain('writeFileAtomic(FIXTURE, buildFixtureText(fixture))');
+    expect(src).not.toMatch(/writeFileSync\(FIXTURE/);
   });
 });

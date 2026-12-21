@@ -45,7 +45,11 @@ import {
 import { buildPanel } from '../services/agents/verification/jury-panel';
 import { parseAcceptanceCriteria } from '../services/agents/verification/review-acceptance-criteria';
 import { sendAIMessage } from '../utils/ai-client';
-import { readJsonOrEmpty, writeFileAtomic } from './capture-jury-reply-1541-fixture';
+import {
+  buildFixtureText,
+  readJsonOrEmpty,
+  writeFileAtomic,
+} from './capture-jury-reply-1541-fixture';
 
 const API = process.env.RAPITAS_API_URL ?? 'http://127.0.0.1:3001';
 const TASK_ID = 1541;
@@ -290,7 +294,7 @@ async function main(): Promise<void> {
       },
       rawReply,
     };
-    writeFileAtomic(FIXTURE, `${JSON.stringify(fixture, null, 2)}\n`);
+    writeFileAtomic(FIXTURE, buildFixtureText(fixture));
     console.log(`[capture-1541] wrote ${FIXTURE}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -117,7 +117,8 @@ export async function resolveConflictsWithAuxCli(p: {
       toWrite.push({ file, content });
     }
     for (const { file, content } of toWrite) {
-      await writeFile(join(p.gitCwd, file), content, 'utf8');
+      // Re-encode to a fresh byte buffer; the buffer, not the model's string, reaches the file.
+      await writeFile(join(p.gitCwd, file), Buffer.from(content, 'utf8'));
     }
     // The model's whole-file rewrite slips on formatting; the re-verify then
     // fails on format=NG for correct code (task 1036). Formatting is

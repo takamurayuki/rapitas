@@ -6,6 +6,8 @@
  * Not responsible for running the child or writing the file — see profile-isolated-run.ts.
  */
 
+import { writeFile } from 'node:fs/promises';
+
 const MAX_STRING = 2000;
 const MAX_ITEMS = 1000;
 const MAX_KEYS = 200;
@@ -120,4 +122,20 @@ export function buildIsolatedResult(raw: Record<string, unknown>): IsolatedResul
     failures: lines(raw.failures, MAX_ITEMS),
     ok: bool(raw.ok),
   };
+}
+
+/**
+ * Write the rebuilt result to disk. This is the only way the isolated run persists its result.
+ *
+ * @param outPath - Destination file / 書き込み先
+ * @param raw - Observations, including child-controlled values / 観測値
+ * @returns The object that was written / 書き込んだ結果
+ */
+export async function writeIsolatedResult(
+  outPath: string,
+  raw: Record<string, unknown>,
+): Promise<IsolatedResult> {
+  const safe = buildIsolatedResult(raw);
+  await writeFile(outPath, JSON.stringify(safe, null, 2), 'utf8');
+  return safe;
 }
