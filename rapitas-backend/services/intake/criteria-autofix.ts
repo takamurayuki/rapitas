@@ -53,7 +53,11 @@ const NAMES_A_TEST =
 /** One rewrite, for the record and the person. */
 export interface CriteriaFix {
   rule:
-    'unreachable' | 'whole_suite' | 'no_unchanged_route' | 'unquoted_test_names' | 'prior_artifact';
+    | 'unreachable'
+    | 'whole_suite'
+    | 'no_unchanged_route'
+    | 'unquoted_test_names'
+    | 'prior_artifact';
   before: string | null;
   after: string | null;
 }
