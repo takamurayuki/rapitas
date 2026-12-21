@@ -16,11 +16,15 @@ import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
 
 installWorkflowCliExecutorMocks();
 
+const events: string[] = [];
 const prepareCalls: { workdir: string | null | undefined; role: string }[] = [];
 let prepareResult = { ready: true };
 mock.module('./workflow-worktree-setup', () => ({
   prepareWorktreeForAgent: async (p: { workdir: string | null | undefined; role: string }) => {
     prepareCalls.push(p);
+    events.push('prepare-start');
+    await Promise.resolve();
+    events.push('prepare-end');
     return prepareResult;
   },
 }));
@@ -50,6 +54,7 @@ async function run(role: RoleTransition['role']): Promise<string> {
 beforeEach(() => {
   resetWfMockState();
   prepareCalls.length = 0;
+  events.length = 0;
   prepareResult = { ready: true };
   wf.latestSessionWorktree = { worktreePath: '/fake/worktree/existing', branchName: 'f/x' };
   wf.canReuseWorktree = true;
@@ -57,7 +62,7 @@ beforeEach(() => {
 
 describe('executeCLIAgent — 起動前の作業場所の準備', () => {
   test('executeCLIAgent runs setup once for implementer and verifier only', async () => {
-    for (const role of ['implementer', 'verifier'] as const) {
+    for (const role of ['implementer', 'verifier', 'auto_verifier'] as const) {
       prepareCalls.length = 0;
       await run(role);
       expect(prepareCalls).toHaveLength(1);
@@ -74,10 +79,20 @@ describe('executeCLIAgent — 起動前の作業場所の準備', () => {
   test('setup success reaches the prompt via selectExecutionPrompt', async () => {
     expect(await run('implementer')).toContain(READY_TEXT);
     expect(await run('verifier')).toContain(READY_TEXT);
+    expect(await run('auto_verifier')).toContain(READY_TEXT);
   });
 
   test('準備が失敗したときは指示に準備済みの文面が入らない（場面 2）', async () => {
     prepareResult = { ready: false };
     expect(await run('implementer')).not.toContain(READY_TEXT);
+  });
+
+  test('準備が終わってから executeTask が起動される（起動前に完了）', async () => {
+    wf.executeTaskImpl = async () => {
+      events.push('launch');
+      return { success: true, output: 'ok', claudeSessionId: 'c' };
+    };
+    await run('implementer');
+    expect(events).toEqual(['prepare-start', 'prepare-end', 'launch']);
   });
 });

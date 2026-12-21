@@ -17,6 +17,10 @@ const log = createLogger('workflow:worktree-setup');
 // NOTE: Same ceiling as worktree-preflight's SETUP_TIMEOUT_MS.
 const SETUP_TIMEOUT_MS = 120_000;
 
+// NOTE: auto_verifier also goes through the CLI executor and works in the worktree,
+// so it needs the same preparation as the human-facing verifier.
+const SETUP_ROLES: ReadonlySet<string> = new Set(['implementer', 'verifier', 'auto_verifier']);
+
 /** Outcome of one command run. */
 export type SetupRunResult = { ok: boolean; timedOut?: boolean };
 
@@ -57,7 +61,7 @@ export async function prepareWorktreeForAgent(
   deps: SetupDeps = {},
 ): Promise<{ ready: boolean }> {
   const { workdir, role } = params;
-  if (!workdir || (role !== 'implementer' && role !== 'verifier')) return { ready: false };
+  if (!workdir || !SETUP_ROLES.has(role)) return { ready: false };
   const scriptPath = path.join(workdir, 'scripts', 'setup-worktree.cjs');
   try {
     if (!(deps.scriptExists ?? existsSync)(scriptPath)) return { ready: false };

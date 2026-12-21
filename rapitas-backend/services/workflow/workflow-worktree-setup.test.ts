@@ -103,6 +103,15 @@ describe('prepareWorktreeForAgent', () => {
   });
 });
 
+describe('prepareWorktreeForAgent — auto_verifier', () => {
+  it('runs setup once for auto_verifier', async () => {
+    const h = harness();
+    const r = await prepareWorktreeForAgent({ workdir: '/w', role: 'auto_verifier' }, h.deps);
+    expect(r).toEqual({ ready: true });
+    expect(h.calls).toHaveLength(1);
+  });
+});
+
 describe('prepareWorktreeForAgent — 既定の実行役（実プロセス）', () => {
   it('runs the real script in the workdir once and skips a directory without it', async () => {
     const { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } = await import('node:fs');
