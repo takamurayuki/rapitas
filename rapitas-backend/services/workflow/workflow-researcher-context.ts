@@ -16,7 +16,14 @@ import { recordContextMetrics } from './workflow-context-metrics';
 import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-section';
 import { researchModeDirective } from './workflow-mode-directives';
 import { TASK_FIT_INSTRUCTION } from './task-fit/task-fit';
+import { buildCriticExhaustedFeedback } from './phase-critic/phase-critic-gate.context';
 import type { ResearcherTexts } from './workflow-role-prompts';
+
+/** Mandatory per-criterion fulfilment table, shown only when the task has explicit criteria. */
+const CRITERIA_TABLE_DIRECTIVE = {
+  ja: '# 受入条件の充足表（必須）\n保存前に、`## 完了条件の点検` へ受入条件ごとの表（条件番号 / 根拠の file:行 / 判定）を書くこと。表が無い保存は未完了とみなす。前回の批評で落ちた観点があれば、その条件の行で対応を示す。',
+  en: "# Acceptance-criteria fulfilment table (required)\nBefore saving, write a per-criterion table (criterion no. / evidence file:line / verdict) under `## 完了条件の点検`. A save without the table counts as incomplete. Show how any point a previous critic rejected is handled in that criterion's row.",
+} as const;
 
 /**
  * Build the researcher role's prompt context.
@@ -55,7 +62,12 @@ export async function buildResearcherContext(
   const hypothesisBlock = hypothesis ? `\n\n${hypothesis}` : '';
   // On a critic-gate bounce, lead with the issues the prior research missed.
   const critic = await buildCriticFeedback(taskId, 'research', language);
-  const criticBlock = critic ? `\n\n${critic}` : '';
+  // NOTE: The gate lets research through once its retry budget is spent, so those
+  // reasons get their own heading instead of being dropped (task 2187).
+  const exhausted = await buildCriticExhaustedFeedback(taskId, 'research', language);
+  const hasCriteria = /## 明示された受入条件|## Explicit acceptance criteria/.test(taskInfo);
+  const criteriaTable = hasCriteria ? `\n\n${CRITERIA_TABLE_DIRECTIVE[language]}` : '';
+  const criticBlock = `${critic ? `\n\n${critic}` : ''}${exhausted ? `\n\n${exhausted}` : ''}${criteriaTable}`;
   // Cross-task learning loop: recurring critic findings from PAST tasks,
   // injected BEFORE generation so known misses are prevented instead of
   // bounced (the gate stays for novel misses).
