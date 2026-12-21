@@ -13,10 +13,10 @@ const { createStop } = require('./stop.cjs');
 const EVIL = 'x\r\nFAKE LOG\x1b[31m';
 
 /** Runs one stop with a fake http and returns the captured console output. */
-async function runStop(makeRequest) {
+async function runStop(makeRequest, overrides = {}) {
   const state = {
     backend: { killed: false, exitCode: null, on: (_e, cb) => cb() },
-    actualBackendPort: 3001,
+    actualBackendPort: overrides.port ?? 3001,
   };
   const http = {
     request(_opts, onRes) {
@@ -36,6 +36,7 @@ async function runStop(makeRequest) {
     removeBackendPidFile: () => {},
     cancelStartRetry: () => {},
     http,
+    ...overrides,
   });
   const lines = [];
   const original = console.log;
@@ -90,4 +91,34 @@ test('stopBackendCompletely logs numeric statusCode', async () => {
     res.emit('end');
   });
   assert.ok(out.includes('Shutdown API response: 200'));
+});
+
+test('stopBackendCompletely force-stops with a fixed message on HTTP timeout', async () => {
+  let killed = 0;
+  const out = await runStop((req) => req.emit('timeout'), { killProcessTree: () => (killed += 1) });
+  assert.strictEqual(killed, 1);
+  assert.ok(out.includes('Backend force-stopped.'));
+  assertNoInjected(out);
+});
+
+test('stopBackendCompletely sanitizes the port in release-failure logs', async () => {
+  for (const released of [true, false]) {
+    const out = await runStop(
+      (_req, onRes) => {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        onRes(res);
+        res.emit('end');
+      },
+      {
+        port: 'p\r\nFAKE\x1b',
+        waitForPortRelease: async () => {
+          throw new Error('busy');
+        },
+        forceKillAllOnPort: () => released,
+      },
+    );
+    assertNoInjected(out);
+    assert.ok(out.includes('Port p??FAKE? not yet released'));
+  }
 });
