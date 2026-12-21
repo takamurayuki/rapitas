@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import TaskCard from '../TaskCard';
 import type { Task, Status, Priority } from '@/types';
 
@@ -390,20 +390,19 @@ describe('TaskCard', () => {
     });
   });
 
-  describe('コンテキストメニュー', () => {
-    it('右クリックでコンテキストメニューが表示される', async () => {
+  // NOTE: The right-click menu was removed (user decision, 2026-12-21). Delete stays available
+  // from selection mode and the detail page; right-click falls back to the browser's own menu.
+  describe('右クリック', () => {
+    it('右クリックしてもカード独自のメニューは出ず、ブラウザの既定の動作を止めない', () => {
       render(<TaskCard {...mockProps} />);
-      const taskTitle = screen.getByText('Test Task');
-      const clickableArea = taskTitle.closest('.cursor-pointer')!;
+      const clickableArea = screen.getByText('Test Task').closest('.cursor-pointer')!;
 
-      fireEvent.contextMenu(clickableArea);
+      const notPrevented = fireEvent.contextMenu(clickableArea);
 
-      await waitFor(() => {
-        // Context menu shows edit, copy (duplicate), and delete buttons
-        expect(screen.getByTestId('edit')).toBeInTheDocument();
-        expect(screen.getByTestId('copy')).toBeInTheDocument();
-        expect(screen.getByTestId('trash2')).toBeInTheDocument();
-      });
+      expect(notPrevented).toBe(true);
+      expect(screen.queryByTestId('edit')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('copy')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('trash2')).not.toBeInTheDocument();
     });
   });
 

@@ -104,7 +104,6 @@ describe('useTaskCard', () => {
       const { result } = renderHook(() => useTaskCard(task, onStatusChange, onTaskUpdated));
 
       expect(result.current.localSubtasks).toEqual([]);
-      expect(result.current.showContextMenu).toBe(false);
       expect(result.current.expandedSubtasks).toBe(false);
     });
 
@@ -328,117 +327,6 @@ describe('useTaskCard', () => {
       });
 
       expect(prefetch).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe('duplicateTask', () => {
-    it('成功時はトースト表示・onTaskUpdated呼び出し・コンテキストメニューを閉じること', async () => {
-      (fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true });
-      const task = createMockTask({ title: 'Original' });
-      const { result } = renderHook(() => useTaskCard(task, onStatusChange, onTaskUpdated));
-
-      act(() => result.current.setShowContextMenu(true));
-      await act(async () => {
-        await result.current.duplicateTask();
-      });
-
-      expect(fetch).toHaveBeenCalledWith(
-        'http://localhost:3001/tasks',
-        expect.objectContaining({
-          method: 'POST',
-          body: expect.stringContaining('Original'),
-        }),
-      );
-      expect(showToast).toHaveBeenCalledWith('duplicated', 'success');
-      expect(onTaskUpdated).toHaveBeenCalledTimes(1);
-      expect(result.current.showContextMenu).toBe(false);
-    });
-
-    it('レスポンスが失敗の場合はエラートーストを表示し、onTaskUpdatedを呼ばないこと', async () => {
-      (fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false });
-      const task = createMockTask();
-      const { result } = renderHook(() => useTaskCard(task, onStatusChange, onTaskUpdated));
-
-      await act(async () => {
-        await result.current.duplicateTask();
-      });
-
-      expect(showToast).toHaveBeenCalledWith('duplicateFailed', 'error');
-      expect(onTaskUpdated).not.toHaveBeenCalled();
-      expect(loggerError).toHaveBeenCalled();
-    });
-
-    it('fetchが例外を投げた場合もエラートーストを表示すること', async () => {
-      (fetch as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('network'));
-      const task = createMockTask();
-      const { result } = renderHook(() => useTaskCard(task, onStatusChange, onTaskUpdated));
-
-      await act(async () => {
-        await result.current.duplicateTask();
-      });
-
-      expect(showToast).toHaveBeenCalledWith('duplicateFailed', 'error');
-    });
-  });
-
-  describe('deleteTask', () => {
-    it('保護タスクの場合は確認ダイアログを出さずエラートーストを表示すること', async () => {
-      const task = createMockTask({ isProtected: true });
-      const { result } = renderHook(() => useTaskCard(task, onStatusChange, onTaskUpdated));
-
-      act(() => result.current.setShowContextMenu(true));
-      await act(async () => {
-        await result.current.deleteTask();
-      });
-
-      expect(confirmDialog).not.toHaveBeenCalled();
-      expect(showToast).toHaveBeenCalledWith('taskCard.protectedDeleteError', 'error');
-      expect(fetch).not.toHaveBeenCalled();
-      expect(result.current.showContextMenu).toBe(false);
-    });
-
-    it('確認ダイアログでキャンセルした場合は削除しないこと', async () => {
-      confirmDialog.mockResolvedValue(false);
-      const task = createMockTask();
-      const { result } = renderHook(() => useTaskCard(task, onStatusChange, onTaskUpdated));
-
-      await act(async () => {
-        await result.current.deleteTask();
-      });
-
-      expect(fetch).not.toHaveBeenCalled();
-    });
-
-    it('確認して削除成功した場合はトースト表示・onTaskUpdated呼び出し・メニューを閉じること', async () => {
-      confirmDialog.mockResolvedValue(true);
-      (fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true });
-      const task = createMockTask();
-      const { result } = renderHook(() => useTaskCard(task, onStatusChange, onTaskUpdated));
-
-      act(() => result.current.setShowContextMenu(true));
-      await act(async () => {
-        await result.current.deleteTask();
-      });
-
-      expect(fetch).toHaveBeenCalledWith('http://localhost:3001/tasks/1', { method: 'DELETE' });
-      expect(showToast).toHaveBeenCalledWith('taskDeleted', 'success');
-      expect(onTaskUpdated).toHaveBeenCalledTimes(1);
-      expect(result.current.showContextMenu).toBe(false);
-    });
-
-    it('削除に失敗した場合はエラートーストを表示すること', async () => {
-      confirmDialog.mockResolvedValue(true);
-      (fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false });
-      const task = createMockTask();
-      const { result } = renderHook(() => useTaskCard(task, onStatusChange, onTaskUpdated));
-
-      await act(async () => {
-        await result.current.deleteTask();
-      });
-
-      expect(showToast).toHaveBeenCalledWith('deleteFailed', 'error');
-      expect(onTaskUpdated).not.toHaveBeenCalled();
-      expect(loggerError).toHaveBeenCalled();
     });
   });
 });
