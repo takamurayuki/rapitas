@@ -23,10 +23,26 @@ const writeTaskCriteria = mock(async (_db: unknown, _input: Record<string, unkno
   revision: 'rev-after',
 }));
 mock.module('../task/task-criteria-write', () => ({ writeTaskCriteria }));
+// The gate's other steps are stubbed so ensureIntakeReady reaches the rule layer.
+const quality = { ...(await import('./spec-quality-checker')) };
+mock.module('./spec-quality-checker', () => ({
+  ...quality,
+  checkSpecQuality: () => ({ isAdequate: true, score: 100, missing: [] }),
+}));
+const contamination = { ...(await import('./intake-contamination')) };
+mock.module('./intake-contamination', () => ({
+  ...contamination,
+  findLiftedCriteria: async () => [],
+}));
+const required = { ...(await import('./intake-required-spec')) };
+mock.module('./intake-required-spec', () => ({
+  ...required,
+  holdForRequiredSpec: async () => false,
+}));
 
 const { autoFixCriteria } = await import('./criteria-autofix');
 const { namesPriorArtifactOnly } = await import('./prior-artifact-rule');
-const { applyCriteriaRuleFixes } = await import('./intake-criteria-check');
+const { ensureIntakeReady } = await import('./intake-gate');
 
 const fix = (...criteria: string[]) =>
   autoFixCriteria({
@@ -85,7 +101,7 @@ describe('prior_artifact auto fix', () => {
 });
 
 describe('criteria_auto_fixed records prior_artifact', () => {
-  it('writes the rewrite and records the rule name through the intake check', async () => {
+  it('writes the rewrite and records the rule name through the intake gate', async () => {
     row = {
       id: 7,
       title: 'ログに理由を残す',
@@ -95,7 +111,8 @@ describe('criteria_auto_fixed records prior_artifact', () => {
       acceptanceCriteria: '["research.md に原因の表がある"]',
       theme: { isDevelopment: true },
     };
-    expect(await applyCriteriaRuleFixes(7)).toEqual(['prior_artifact']);
+    expect((await ensureIntakeReady(7)).status).toBe('ready');
+    expect(writeTaskCriteria).toHaveBeenCalledTimes(1);
     expect(writeTaskCriteria.mock.calls[0][1].next).toEqual({
       acceptanceCriteria: ['research.md か verify.md に原因の表がある'],
     });
