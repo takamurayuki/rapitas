@@ -1,0 +1,138 @@
+/**
+ * rework-report
+ *
+ * Counts post-merge rework (strict: a Revert; wide: strict plus a later fix
+ * touching the task's product files) from git history only. Reads nothing but
+ * git: no database, no GitHub API, no network, and it feeds no gate.
+ *
+ * Usage (from the repository root):
+ *   bun run rapitas-backend/scripts/analysis/rework/rework-report.ts \
+ *     --as-of 2026-12-22 [--days 14] [--ref origin/develop] [--repo .] [--json]
+ */
+import { assignEntries, classify } from './rework-classify';
+import { changedFiles, loadCommits, resolveRef } from './rework-git';
+import { DEFAULT_REWORK_DAYS, type ReworkCount, type ReworkReport } from './rework-types';
+
+const DEFAULT_REF = 'origin/develop';
+
+interface Args {
+  asOf: string;
+  asOfEpoch: number;
+  days: number;
+  ref: string;
+  repo: string;
+  json: boolean;
+}
+
+class UsageError extends Error {}
+
+function parseArgs(argv: string[]): Args {
+  const value = (name: string): string | undefined => {
+    const i = argv.indexOf(name);
+    return i >= 0 ? argv[i + 1] : undefined;
+  };
+  const asOf = value('--as-of');
+  const match = asOf ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(asOf) : null;
+  const ms = match ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : NaN;
+  // Round-trip catches 2026-02-31, which Date.UTC would roll into March.
+  if (!asOf || Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== asOf) {
+    throw new UsageError('--as-of <YYYY-MM-DD> is required and must be a real date');
+  }
+  const rawDays = value('--days');
+  const days = rawDays === undefined ? DEFAULT_REWORK_DAYS : Number(rawDays);
+  if (!/^\d+$/.test(rawDays ?? '0') || !Number.isSafeInteger(days) || days < 1) {
+    throw new UsageError('--days must be a positive integer');
+  }
+  return {
+    asOf,
+    asOfEpoch: ms / 1000,
+    days,
+    ref: value('--ref') ?? DEFAULT_REF,
+    repo: value('--repo') ?? process.cwd(),
+    json: argv.includes('--json'),
+  };
+}
+
+function pct(c: ReworkCount): string {
+  return c.rate === null ? 'n/a' : `${(c.rate * 100).toFixed(1)}%`;
+}
+
+function render(r: ReworkReport): string {
+  const lines = [
+    `# Post-merge rework (as-of ${r.asOf}, window ${r.days} days, ref ${r.ref})`,
+    '',
+    `- denominator: ${r.denominator}`,
+    `- strict rework: ${r.strict.count} (${pct(r.strict)})`,
+    `- wide rework: ${r.wide.count} (${pct(r.wide)})`,
+    `- observing (younger than ${r.days} days): ${r.observing}`,
+    `- excluded (task id unreadable): ${r.excluded}`,
+    '',
+    '## Tasks judged as rework',
+  ];
+  if (r.tasks.length === 0) lines.push('', '(none)');
+  for (const t of r.tasks) {
+    lines.push(
+      '',
+      `- t${t.taskId} PR #${t.pr} merge ${t.mergeHash} [${t.strict ? 'strict+wide' : 'wide only'}]`,
+      ...t.revertHashes.map((h) => `  - revert ${h}`),
+      ...t.fixHashes.map((h) => `  - fix ${h}`),
+    );
+  }
+  lines.push(
+    '',
+    'Limits: a Revert is matched only by the "This reverts commit <hash>" line, so squash/rebase',
+    'or hand-written reverts are not detected.',
+    '',
+  );
+  return lines.join('\n');
+}
+
+/**
+ * Runs the report without touching process state.
+ *
+ * @param argv - Arguments after the script name / 引数
+ * @returns Exit code (0 ok, 1 git failure, 2 bad arguments) and streams; stdout is empty on failure / 終了コードと出力
+ */
+export function run(argv: string[]): { code: number; stdout: string; stderr: string } {
+  let args: Args;
+  try {
+    args = parseArgs(argv);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { code: 2, stdout: '', stderr: `rework report: ${message}\n` };
+  }
+  try {
+    const head = resolveRef(args.repo, args.ref);
+    const commits = loadCommits(args.repo, args.ref);
+    const cache = new Map<string, string[]>();
+    const result = classify({
+      entries: assignEntries(commits, head),
+      asOfEpoch: args.asOfEpoch,
+      days: args.days,
+      filesOf: (c) => {
+        let files = cache.get(c.hash);
+        if (!files) {
+          files = changedFiles(args.repo, c);
+          cache.set(c.hash, files);
+        }
+        return files;
+      },
+    });
+    const report: ReworkReport = { asOf: args.asOf, days: args.days, ref: args.ref, ...result };
+    return {
+      code: 0,
+      stdout: args.json ? `${JSON.stringify(report, null, 2)}\n` : render(report),
+      stderr: '',
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { code: 1, stdout: '', stderr: `rework report failed: ${message}\n` };
+  }
+}
+
+if (import.meta.main) {
+  const result = run(process.argv.slice(2));
+  process.stdout.write(result.stdout);
+  process.stderr.write(result.stderr);
+  process.exitCode = result.code;
+}
