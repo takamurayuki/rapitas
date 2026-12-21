@@ -90,3 +90,24 @@ describe('sanitizeJsonValue', () => {
     expect(sanitizeJsonValue([Infinity, NaN, 2])).toEqual([null, null, 2]);
   });
 });
+
+describe('profile-isolated-run.ts result writing', () => {
+  test('writes only the rebuilt result, and the file keeps the allow-listed shape', async () => {
+    const { readFileSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const src = readFileSync(join(import.meta.dir, 'profile-isolated-run.ts'), 'utf8');
+    expect(src).toContain('JSON.stringify(buildIsolatedResult(result)');
+    expect(src).not.toContain('JSON.stringify(result,');
+    const dir = mkdtempSync(join(tmpdir(), 'isolated-result-'));
+    try {
+      const out = join(dir, 'result.json');
+      writeFileSync(out, JSON.stringify(buildIsolatedResult({ ...base, injected: 'x' }), null, 2));
+      const parsed = JSON.parse(readFileSync(out, 'utf8')) as Record<string, unknown>;
+      expect(Object.keys(parsed).sort()).toEqual(Object.keys(buildIsolatedResult(base)).sort());
+      expect(parsed.injected).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

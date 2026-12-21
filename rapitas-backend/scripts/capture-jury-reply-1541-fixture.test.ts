@@ -16,7 +16,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readJsonOrEmpty, writeFileAtomic } from './capture-jury-reply-1541-fixture';
+import {
+  MAX_FIXTURE_CHARS,
+  readJsonOrEmpty,
+  writeFileAtomic,
+} from './capture-jury-reply-1541-fixture';
 
 const dirs: string[] = [];
 const makeDir = (): string => {
@@ -147,5 +151,22 @@ describe('writeFileAtomic content validation (CodeQL js/http-to-file-access)', (
       writeFileAtomic(p, JSON.stringify({ rawReply: 'z'.repeat(600 * 1024) })),
     ).toThrow();
     expect(readFileSync(p, 'utf8')).toBe('old');
+  });
+});
+
+describe('capture-jury-reply-1541.ts wiring', () => {
+  test('capture flow rejects oversized reply: the capture script writes the fixture only through writeFileAtomic', () => {
+    const src = readFileSync(join(import.meta.dir, 'capture-jury-reply-1541.ts'), 'utf8');
+    expect(src).toContain(
+      "import { readJsonOrEmpty, writeFileAtomic } from './capture-jury-reply-1541-fixture'",
+    );
+    expect(src).toMatch(/writeFileAtomic\(FIXTURE, /);
+    expect(src).not.toMatch(/writeFileSync\(FIXTURE/);
+    // The same call shape the script uses: a fixture whose rawReply is oversized is refused whole.
+    const d = makeDir();
+    const p = join(d, 'task-1541-negation-capture.json');
+    const fixture = { _capture: {}, rawReply: 'x'.repeat(MAX_FIXTURE_CHARS) };
+    expect(() => writeFileAtomic(p, `${JSON.stringify(fixture, null, 2)}\n`)).toThrow();
+    expect(existsSync(p)).toBe(false);
   });
 });
