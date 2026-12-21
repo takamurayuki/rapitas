@@ -675,7 +675,9 @@ function decision(input, ctx) {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
       permissionDecisionReason:
-        reasons[kind] + (viaRelative ? RELATIVE_PATH_HINT : '') + quotedDotDotHint(command, viaRelative),
+        reasons[kind] +
+        (viaRelative ? RELATIVE_PATH_HINT : '') +
+        quotedDotDotHint(command, viaRelative),
     },
     _kind: kind,
   };
