@@ -32,7 +32,7 @@ const NAMING_PATTERNS: ReadonlyArray<{ check: string; pattern: RegExp }> = [
     check: 'test',
     // NOTE: other runners count too — a wrongly kept ban costs a check, a wrongly dropped one only a re-run.
     pattern:
-      /(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?test\b|vitest|\bjest\b|\.test\.|node\s+--test|playwright\s+test|pytest|cargo\s+test|go\s+test|テストを実行|テストが通/,
+      /(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?test\b|(?:deno|mvn|dotnet|gradle|make|ctest)\s+test\b|\.(?:spec|test)\.|mocha|phpunit|rspec|vitest|\bjest\b|\.test\.|node\s+--test|playwright\s+test|pytest|cargo\s+test|go\s+test|テストを実行|テストが通/,
   },
 ];
 

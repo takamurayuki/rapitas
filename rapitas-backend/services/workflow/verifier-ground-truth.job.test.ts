@@ -11,7 +11,12 @@ import { beforeEach, expect, mock, test } from 'bun:test';
 mock.module('../../config/database', () => ({
   prisma: {
     agentExecution: { findFirst: async () => ({ id: 5 }) },
-    task: { findUnique: async () => ({ acceptanceCriteria: null }) },
+    task: {
+      findUnique: async () => {
+        if (taskReadFails) throw new Error('db down');
+        return taskRow;
+      },
+    },
   },
 }));
 let planText: string | null = null;
@@ -45,6 +50,8 @@ const begin = mock(async (..._a: unknown[]) => ({
 let jobResult: unknown = null;
 const runAndRecord = mock(async (..._a: unknown[]) => jobResult);
 let currentKey: string | null = 'fp-1';
+let taskReadFails = false;
+let taskRow: { acceptanceCriteria: null } | null = { acceptanceCriteria: null };
 let onBegin: (() => void) | null = null;
 let beginFails = false;
 let beginRefuses = false;
@@ -105,6 +112,8 @@ beforeEach(() => {
   criteriaForGate = [];
   planText = null;
   onBegin = null;
+  taskReadFails = false;
+  taskRow = { acceptanceCriteria: null };
   currentKey = 'fp-1';
   storedJob = completedJob;
   record.mockClear();
@@ -265,5 +274,27 @@ test('keeps the test row noted for npm test and node --test named only in the pl
     planText = `# 計画\n\n## 完了条件\n\n- [ ] \`${command}\` が通る\n`;
     const block = await buildGroundTruthBlock(args);
     expect(block).toContain('| test | passed 42 | run-1 | named by the acceptance criteria');
+  }
+});
+
+test('AC4-read_failure: adds no table when the criteria cannot be read again', async () => {
+  const plan = '# 計画\n\n## 完了条件\n\n- [ ] `node --test` が通る\n';
+  const cases: Array<[string, () => void]> = [
+    ['plan vanished after the first read', () => (onBegin = () => (planText = null))],
+    ['task row unreadable', () => (taskReadFails = true)],
+    ['task row missing', () => (taskRow = null)],
+  ];
+  for (const [label, arrange] of cases) {
+    for (const language of ['ja', 'en'] as const) {
+      planText = plan;
+      onBegin = null;
+      taskReadFails = false;
+      taskRow = { acceptanceCriteria: null };
+      arrange();
+      const block = await buildGroundTruthBlock({ ...args, language });
+      expect(block, label).toContain('RENDERED via-job');
+      expect(block, label).not.toMatch(/do not re-run|走らせ直さ/i);
+      expect(block, label).not.toContain('| test | passed 42');
+    }
   }
 });

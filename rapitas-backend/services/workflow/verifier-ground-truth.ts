@@ -28,27 +28,47 @@ import { extractPlanCompletionLines, jobReuseTableSection } from './verifier-reu
  * Acceptance criteria as they stand now (task text and the plan's completion section).
  * NOTE: re-read after the job, not reused from the start of the build: the plan can change
  * between the first read and the job, and the table must judge what the job measured.
+ * Returns null when the criteria cannot be read: no table is handed over then, because an
+ * unknown set of criteria must not be taken as naming nothing and ban a check the criteria name.
  */
-async function currentCriteria(taskId: number, description: string | null): Promise<string[]> {
+async function currentCriteria(
+  taskId: number,
+  description: string | null,
+  planBefore: string | null,
+): Promise<string[] | null> {
   try {
     const { resolveAcceptanceCriteria } =
       await import('../agents/verification/acceptance-self-check');
+    // NOTE: no .catch here — a failed read must not look like "the criteria name nothing".
     const [plan, row] = await Promise.all([
       readWorkflowFile(taskId, 'plan'),
-      prisma.task
-        .findUnique({ where: { id: taskId }, select: { acceptanceCriteria: true } })
-        .catch(() => null),
+      prisma.task.findUnique({ where: { id: taskId }, select: { acceptanceCriteria: true } }),
     ]);
+    // NOTE: readWorkflowFile turns a DB error into null, so a plan that was there at the
+    // first read and is gone now is a failed read, not a deleted plan. The task row cannot be absent.
+    if (!row || (planBefore && !plan)) return null;
     return [
-      ...resolveAcceptanceCriteria({
-        acceptanceCriteria: row?.acceptanceCriteria ?? null,
-        description,
-      }),
+      ...resolveAcceptanceCriteria({ acceptanceCriteria: row.acceptanceCriteria, description }),
       ...extractPlanCompletionLines(plan),
     ];
   } catch {
-    return [];
+    return null;
   }
+}
+
+async function reuseSection(
+  taskId: number,
+  description: string | null,
+  planBefore: string | null,
+  viaJob: Awaited<ReturnType<typeof measureThroughJob>>,
+  language: 'ja' | 'en',
+  worktreePath: string,
+): Promise<string> {
+  // NOTE: only the job path has a runId to cite; the direct path keeps its old text.
+  if (!viaJob || viaJob instanceof VerificationRefusedError) return '';
+  const criteria = await currentCriteria(taskId, description, planBefore);
+  if (criteria === null) return '';
+  return jobReuseTableSection(taskId, viaJob.runId, criteria, language, worktreePath);
 }
 
 /** Newest real run of the task (the one whose output is being measured), for audit. */
@@ -187,16 +207,14 @@ export async function buildGroundTruthBlock(p: {
         ? await jobClaimTemplateSection(taskId, viaJob.runId, language)
         : claimTemplateGapSection(language, { kind: 'job-unavailable' });
     // NOTE: only the job path has a runId to cite; the direct path keeps its old text.
-    const reuse =
-      viaJob && !(viaJob instanceof VerificationRefusedError)
-        ? await jobReuseTableSection(
-            taskId,
-            viaJob.runId,
-            await currentCriteria(taskId, task.description),
-            language,
-            worktreePath,
-          )
-        : '';
+    const reuse = await reuseSection(
+      taskId,
+      task.description,
+      planForGate,
+      viaJob,
+      language,
+      worktreePath,
+    );
     return `${body}\n\n${claim}${reuse ? `\n\n${reuse}` : ''}`;
   } catch {
     // Fail-soft — verify.md can still be written from the agent's own checks.

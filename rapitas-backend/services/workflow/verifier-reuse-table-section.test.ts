@@ -316,3 +316,19 @@ test('quotes a command written without backticks in full', () => {
   const prose = buildReuseSection(job(), ['pnpm build succeeds'], 'en');
   expect(prose).toContain('`pnpm build`');
 });
+
+test('treats other runners and test files named in the criteria as naming the test check', () => {
+  for (const criterion of [
+    '`bun test --isolate x.test.ts --timeout 20000` が通る',
+    'services/foo.spec.ts が通る',
+    '`deno test` を実行する',
+    '`mvn test` を実行する',
+    '`dotnet test` を実行する',
+    '`bunx vitest run` が通る',
+    '`make test` が通る',
+    'mocha を実行する',
+  ]) {
+    const out = buildReuseSection(job(), [criterion], 'en');
+    expect(rowOf(out, 'test'), criterion).toMatch(NAMED_EN);
+  }
+});
