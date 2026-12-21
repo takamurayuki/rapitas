@@ -49,12 +49,20 @@ export async function readSlotState(themeId: number): Promise<'held' | 'free' | 
  * "parked" verdict nor silence a real stall.
  *
  * @param themeId - Theme whose backlog to weigh. / 対象テーマ
+ * @param opts - ignoreExcluded leaves out tasks excluded from auto-run / 自動実行の対象外を除くか
  * @returns The verdict, or null when the tasks could not be read. / 判定、読めなければ null
  */
-export async function readThemeWork(themeId: number): Promise<ThemeWorkVerdict | null> {
+export async function readThemeWork(
+  themeId: number,
+  opts: { ignoreExcluded?: boolean } = {},
+): Promise<ThemeWorkVerdict | null> {
   const tasks = await prisma.task
     .findMany({
-      where: { themeId, status: { notIn: ['done', 'completed', 'cancelled'] } },
+      where: {
+        themeId,
+        status: { notIn: ['done', 'completed', 'cancelled'] },
+        ...(opts.ignoreExcluded ? { autoRunExcluded: false } : {}),
+      },
       select: {
         id: true,
         status: true,
@@ -113,7 +121,9 @@ export async function readAllCandidatesWaiting(
     if (!ids.every((id) => held.has(id))) return null;
     // Task 1736 (d2): a plan waiting for a human is a human wait, not a quiet parked wait.
     if ((await readApprovalParkedTaskIds([...held])).size > 0) return null;
-    const work = await readThemeWork(themeId);
+    // NOTE: An operator's exclusion is a decision already taken, not a wait on a person; counting it
+    // reported a theme as stalled while its only candidate waited for a sibling PR (2026-12-21).
+    const work = await readThemeWork(themeId, { ignoreExcluded: true });
     return work && work.pending === work.runnable ? ids.length : null;
   } catch (err) {
     log.warn({ err, themeId }, '[no-selection-watch] parked candidates unreadable — not exempting');
