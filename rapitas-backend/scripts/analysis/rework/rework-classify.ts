@@ -41,7 +41,9 @@ export function withinWindowEnd(time: number, mergeTime: number, windowSec: numb
 }
 
 export type MergeKind =
-  { kind: 'task'; pr: number; taskId: number } | { kind: 'excluded' } | { kind: 'ignored' };
+  | { kind: 'task'; pr: number; taskId: number }
+  | { kind: 'excluded' }
+  | { kind: 'ignored' };
 
 /**
  * Classifies a merge commit by its heading.

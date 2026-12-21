@@ -110,7 +110,7 @@ export function blameFixHunks(
     .filter((p) => p !== '');
   const hunks: BlamedHunk[] = [];
   let failures = 0;
-  for (let i = 0; i < parts.length;) {
+  for (let i = 0; i < parts.length; ) {
     const status = parts[i];
     const rename = status.startsWith('R') || status.startsWith('C');
     const oldPath = parts[i + 1];
