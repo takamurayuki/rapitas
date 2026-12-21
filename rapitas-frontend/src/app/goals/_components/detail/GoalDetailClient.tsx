@@ -6,7 +6,7 @@
  * milestones in order, the confirmation dialog, and the tasks still to be
  * filed under a milestone.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Milestone as MilestoneIcon } from 'lucide-react';
@@ -39,6 +39,8 @@ export default function GoalDetailClient({ goalId }: { goalId: number }) {
   const [deletion, setDeletion] = useState<GoalDeletionPreview | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // Synchronous guard: state updates after a click, so a fast second click would still get through.
+  const deleteInFlight = useRef(false);
 
   if (model.isLoading) return <LoadingSpinner />;
   if (!model.goal) {
@@ -57,8 +59,11 @@ export default function GoalDetailClient({ goalId }: { goalId: number }) {
     else setDeletion(loaded.preview);
   };
   const confirmDeleteGoal = async () => {
+    if (deleteInFlight.current) return;
+    deleteInFlight.current = true;
     setDeleting(true);
     const failure = await model.deleteGoal();
+    deleteInFlight.current = false;
     setDeleting(false);
     if (failure) setDeleteError(failure);
     else router.push('/goals');

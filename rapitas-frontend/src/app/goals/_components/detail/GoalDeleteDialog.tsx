@@ -52,7 +52,8 @@ export function GoalDeleteDialog({
   return (
     <Modal
       open
-      onClose={onCancel}
+      // Esc and backdrop must not close it mid-request: the delete would still finish and navigate.
+      onClose={submitting ? () => {} : onCancel}
       icon={<Trash2 className="h-4 w-4 text-red-600 dark:text-red-400" />}
       title={t('deleteGoal.dialogTitle')}
       maxWidthClass="max-w-md"

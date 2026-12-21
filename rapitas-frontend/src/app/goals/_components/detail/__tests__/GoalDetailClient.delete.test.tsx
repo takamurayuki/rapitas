@@ -109,6 +109,17 @@ describe('GoalDetailClient: deleting the goal', () => {
     expect(deleteCalls()).toHaveLength(0);
   });
 
+  it('sends one DELETE for a double click and ignores Escape while it is in flight', async () => {
+    serve();
+    await openDialog();
+    const submit = screen.getByRole('button', { name: 'deleteGoal.submit' });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/goals'));
+    expect(deleteCalls()).toHaveLength(1);
+  });
+
   it('shows the backend reason and stays on the page when the delete fails', async () => {
     serve({ deleteError: '保護されたタスクは削除できません' });
     await openDialog();
