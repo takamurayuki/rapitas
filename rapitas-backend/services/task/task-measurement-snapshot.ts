@@ -61,12 +61,14 @@ export interface MeasurementReader {
  * @param taskId - The task about to be deleted / これから削除するタスク
  * @param db - Prisma client / Prismaクライアント
  * @param timeline - Client the event is written with (defaults to the shared one) / イベントの書き込み先
+ * @param options - `strict` rethrows failures instead of returning null / strict なら失敗を再送出
  * @returns The snapshot written, or null when nothing was / 書いたスナップショット、無ければ null
  */
 export async function snapshotTaskMeasurements(
   taskId: number,
   db: MeasurementReader,
   timeline?: Parameters<typeof appendEvent>[1],
+  options: { strict?: boolean } = {},
 ): Promise<TaskMeasurement | null> {
   try {
     const task = await db.task.findUnique({
@@ -121,6 +123,9 @@ export async function snapshotTaskMeasurements(
     );
     return measurement;
   } catch (err) {
+    // NOTE: strict is for callers inside a transaction (goal deletion): swallowing here
+    // would let the delete commit with the measurements lost, which defeats the rollback.
+    if (options.strict) throw err;
     log.warn({ err, taskId }, 'Could not snapshot task measurements — deleting anyway');
     return null;
   }

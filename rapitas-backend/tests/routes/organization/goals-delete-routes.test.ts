@@ -117,4 +117,44 @@ describe('goals delete routes', () => {
     expect((await call('DELETE', `/goals/${goal.id}`)).status).toBe(200);
     expect((await call('DELETE', `/goals/${goal.id}`)).status).toBe(404);
   });
+
+  /** A goal whose only link is the parent; the subtask names no goal. */
+  async function seedUnlinkedChild() {
+    const goal = await db.project.create({ data: { name: 'U' } });
+    const parent = await db.task.create({ data: { title: 'p', projectId: goal.id } });
+    const child = await db.task.create({ data: { title: 'c', parentId: parent.id } });
+    return { goal, child };
+  }
+
+  test('returns 409 when an unlinked subtask is protected', async () => {
+    const { goal, child } = await seedUnlinkedChild();
+    await db.task.update({ where: { id: child.id }, data: { isProtected: true } });
+    const res = await call('DELETE', `/goals/${goal.id}`);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ protectedCount: 1 });
+    expect(await db.task.count()).toBe(2);
+    expect(await db.project.count()).toBe(1);
+  });
+
+  test('preview counts include descendants', async () => {
+    const { goal } = await seedUnlinkedChild();
+    const preview = await (await call('GET', `/goals/${goal.id}/deletion-preview`)).json();
+    expect(preview).toMatchObject({ tasks: 2 });
+  });
+
+  test('rolls back when measurement snapshot fails', async () => {
+    const { goal } = await seedUnlinkedChild();
+    raw.exec(
+      "CREATE TRIGGER fail_event_insert BEFORE INSERT ON TimelineEvent BEGIN SELECT RAISE(ABORT, 'boom'); END",
+    );
+    try {
+      const res = await call('DELETE', `/goals/${goal.id}`);
+      expect(res.status).toBe(500);
+    } finally {
+      raw.exec('DROP TRIGGER IF EXISTS fail_event_insert');
+    }
+    expect(await db.project.count()).toBe(1);
+    expect(await db.task.count()).toBe(2);
+    expect(await db.deletedTask.count()).toBe(0);
+  });
 });

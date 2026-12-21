@@ -136,7 +136,8 @@ export async function deleteTaskWithTrashInTx(
   if (guard.isProtected) return { taskId, outcome: 'protected' };
 
   const trashId = await snapshotTaskForTrash(taskId, source, tx);
-  await snapshotTaskMeasurements(taskId, tx, tx);
+  // strict: a lost measurement must roll the caller's whole transaction back.
+  await snapshotTaskMeasurements(taskId, tx, tx, { strict: true });
   await closeCompanionsForDeletion(tx as unknown as CompanionDeletionDb, taskId);
   await tx.task.delete({ where: { id: taskId } });
   return { taskId, outcome: 'deleted', ...(trashId !== null ? { trashId } : {}) };

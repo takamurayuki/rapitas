@@ -48,6 +48,74 @@ const linkedTasks = (goalId: number): Prisma.TaskWhereInput => ({
   OR: [{ projectId: goalId }, { milestone: { projectId: goalId } }],
 });
 
+/** One task the goal delete would remove. */
+interface GoalTask {
+  id: number;
+  parentId: number | null;
+  isProtected: boolean;
+}
+
+/**
+ * Every task that disappears with the goal: the directly linked ones plus all
+ * their descendants. A subtask's own goal link is optional, yet deleting its
+ * parent cascades to it, so count, protection scan and delete must all see it.
+ *
+ * @param goalId - The goal (project) id / ゴールID
+ * @param db - Client to read with / 読み取りに使うクライアント
+ * @returns The closure, each task once / 閉包（重複なし）
+ */
+async function collectGoalTasks(goalId: number, db: typeof prisma): Promise<GoalTask[]> {
+  const select = { id: true, parentId: true, isProtected: true } as const;
+  const found = new Map<number, GoalTask>();
+  let layer: GoalTask[] = await db.task.findMany({ where: linkedTasks(goalId), select });
+  while (layer.length > 0) {
+    // The seen-set also stops a cyclic parentId from looping forever.
+    const fresh = layer.filter((t) => !found.has(t.id));
+    for (const t of fresh) found.set(t.id, t);
+    if (fresh.length === 0) break;
+    layer = await db.task.findMany({
+      where: { parentId: { in: fresh.map((t) => t.id) } },
+      select,
+    });
+  }
+  return [...found.values()];
+}
+
+/**
+ * The tasks to delete explicitly: those whose parent is not in the set. The
+ * rest go with their parent (cascade) and ride in its trash copy, exactly as
+ * when the parent is deleted alone. Tasks only reachable through a parent
+ * cycle have no such root, so they are added as roots themselves.
+ *
+ * @param tasks - The closure / 閉包
+ * @returns Ids to delete explicitly / 明示的に削除するID
+ */
+function pickRoots(tasks: GoalTask[]): number[] {
+  const ids = new Set(tasks.map((t) => t.id));
+  const roots = tasks.filter((t) => t.parentId === null || !ids.has(t.parentId)).map((t) => t.id);
+  const children = new Map<number, number[]>();
+  for (const t of tasks) {
+    if (t.parentId !== null) children.set(t.parentId, [...(children.get(t.parentId) ?? []), t.id]);
+  }
+  const reached = new Set<number>();
+  const walk = (stack: number[]) => {
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (reached.has(id)) continue;
+      reached.add(id);
+      stack.push(...(children.get(id) ?? []));
+    }
+  };
+  walk([...roots]);
+  for (const t of tasks) {
+    if (!reached.has(t.id)) {
+      roots.push(t.id);
+      walk([t.id]);
+    }
+  }
+  return roots;
+}
+
 /**
  * Count what deleting a goal would remove. The confirmation screen and the
  * delete both count through here, so the number shown is the number removed.
@@ -65,12 +133,14 @@ export async function previewGoalDeletion(
     select: { name: true, _count: { select: { milestones: true } } },
   });
   if (!goal) return null;
-  const where = linkedTasks(goalId);
-  const [tasks, protectedCount] = await Promise.all([
-    db.task.count({ where }),
-    db.task.count({ where: { AND: [where, { isProtected: true }] } }),
-  ]);
-  return { goalId, name: goal.name, milestones: goal._count.milestones, tasks, protectedCount };
+  const tasks = await collectGoalTasks(goalId, db);
+  return {
+    goalId,
+    name: goal.name,
+    milestones: goal._count.milestones,
+    tasks: tasks.length,
+    protectedCount: tasks.filter((t) => t.isProtected).length,
+  };
 }
 
 /**
@@ -103,22 +173,15 @@ export async function deleteGoalWithTasks(
         return { outcome: 'protected', protectedCount: preview.protectedCount };
       }
 
-      const rows = await tx.task.findMany({
-        where: linkedTasks(goalId),
-        select: { id: true, parentId: true },
-      });
-      const inSet = new Set(rows.map((r) => r.id));
-      // Roots only: a subtask goes with its parent (cascade) and rides in the
-      // parent's trash copy, exactly as when the parent is deleted alone.
-      rootIds = rows.filter((r) => r.parentId === null || !inSet.has(r.parentId)).map((r) => r.id);
+      rootIds = pickRoots(await collectGoalTasks(goalId, tx));
 
       for (const taskId of rootIds) {
         if (!options.cleanUpWorktrees) cleanups.push(await planTaskWorktreeCleanup(taskId, tx));
         const one = await deleteTaskWithTrashInTx(tx, taskId, 'user');
-        // A root can only be refused or missing if it changed under us; either
-        // way the goal must not be half-deleted, so abort the whole thing.
-        if (one.outcome !== 'deleted') {
-          throw new Error(`goal ${goalId}: task ${taskId} could not be deleted (${one.outcome})`);
+        // not_found is fine: an earlier root's cascade already took it (cycle
+        // members). A protected root means it changed under us, so abort whole.
+        if (one.outcome === 'protected') {
+          throw new Error(`goal ${goalId}: task ${taskId} became protected during the delete`);
         }
       }
 

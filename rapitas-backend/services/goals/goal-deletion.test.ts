@@ -43,6 +43,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   raw.exec('DROP TRIGGER IF EXISTS fail_project_delete');
+  raw.exec('DROP TRIGGER IF EXISTS fail_event_insert');
   await db.timelineEvent.deleteMany();
   await db.deletedTask.deleteMany();
   await db.task.deleteMany();
@@ -184,5 +185,97 @@ describe('deleteGoalWithTasks', () => {
     // The subtask came back under it, also without a dangling reference.
     const sub = await db.task.findFirst({ where: { parentId: restored!.id } });
     expect(sub).toMatchObject({ title: 'sub', projectId: null, milestoneId: null });
+  });
+});
+
+describe('deleteGoalWithTasks: everything the cascade reaches', () => {
+  /** A goal with one linked parent and, under it, descendants that name no goal. */
+  async function seedTree() {
+    const goal = await db.project.create({ data: { name: '木' } });
+    const parent = await db.task.create({ data: { title: 'parent', projectId: goal.id } });
+    const child = await db.task.create({ data: { title: 'child', parentId: parent.id } });
+    const grandchild = await db.task.create({ data: { title: 'grand', parentId: child.id } });
+    return { goal, parent, child, grandchild };
+  }
+
+  test('rejects when an unlinked subtask is protected', async () => {
+    const { goal, child } = await seedTree();
+    await db.task.update({ where: { id: child.id }, data: { isProtected: true } });
+    const before = await counts();
+
+    expect(await previewGoalDeletion(goal.id)).toMatchObject({ tasks: 3, protectedCount: 1 });
+    expect(await deleteGoalWithTasks(goal.id)).toEqual({ outcome: 'protected', protectedCount: 1 });
+    expect(await counts()).toEqual(before);
+  });
+
+  test('rejects when a grandchild is protected', async () => {
+    const { goal, grandchild } = await seedTree();
+    await db.task.update({ where: { id: grandchild.id }, data: { isProtected: true } });
+    const before = await counts();
+
+    expect(await deleteGoalWithTasks(goal.id)).toEqual({ outcome: 'protected', protectedCount: 1 });
+    expect(await counts()).toEqual(before);
+  });
+
+  test('counts and deletes children linked to another goal', async () => {
+    const { goal, parent } = await seedTree();
+    const other = await db.project.create({ data: { name: '別' } });
+    await db.task.create({
+      data: { title: 'elsewhere', parentId: parent.id, projectId: other.id },
+    });
+
+    const result = await deleteGoalWithTasks(goal.id, { cleanUpWorktrees: async () => {} });
+
+    expect(result).toEqual({ outcome: 'deleted', milestones: 0, tasks: 4 });
+    expect(await db.task.count()).toBe(0);
+    expect(await db.project.count()).toBe(1);
+  });
+
+  test('preview count equals deleted count with descendants', async () => {
+    const { goal } = await seedTree();
+    const preview = await previewGoalDeletion(goal.id);
+    const result = await deleteGoalWithTasks(goal.id, { cleanUpWorktrees: async () => {} });
+    expect(result).toMatchObject({ outcome: 'deleted', tasks: preview!.tasks });
+    expect(preview!.tasks).toBe(3);
+  });
+
+  test('closure terminates on cyclic parent links', async () => {
+    const goal = await db.project.create({ data: { name: '輪' } });
+    const a = await db.task.create({ data: { title: 'a', projectId: goal.id } });
+    const b = await db.task.create({ data: { title: 'b', parentId: a.id } });
+    await db.task.update({ where: { id: a.id }, data: { parentId: b.id } });
+
+    expect(await previewGoalDeletion(goal.id)).toMatchObject({ tasks: 2 });
+    const result = await deleteGoalWithTasks(goal.id, { cleanUpWorktrees: async () => {} });
+    expect(result).toMatchObject({ outcome: 'deleted', tasks: 2 });
+    expect(await db.task.count()).toBe(0);
+  });
+
+  test('rolls back everything when measurement snapshot fails', async () => {
+    const { goal } = await seedTree();
+    const before = await counts();
+    raw.exec(
+      "CREATE TRIGGER fail_event_insert BEFORE INSERT ON TimelineEvent BEGIN SELECT RAISE(ABORT, 'boom'); END",
+    );
+    try {
+      await expect(deleteGoalWithTasks(goal.id)).rejects.toThrow();
+    } finally {
+      raw.exec('DROP TRIGGER IF EXISTS fail_event_insert');
+    }
+    expect(await counts()).toEqual(before);
+  });
+
+  test('single task delete still succeeds when snapshot fails', async () => {
+    const { parent } = await seedTree();
+    raw.exec(
+      "CREATE TRIGGER fail_event_insert BEFORE INSERT ON TimelineEvent BEGIN SELECT RAISE(ABORT, 'boom'); END",
+    );
+    try {
+      const { deleteTaskWithTrash } = await import('../task/task-deletion');
+      expect(await deleteTaskWithTrash(parent.id, 'user')).toMatchObject({ outcome: 'deleted' });
+    } finally {
+      raw.exec('DROP TRIGGER IF EXISTS fail_event_insert');
+    }
+    expect(await db.task.findUnique({ where: { id: parent.id } })).toBeNull();
   });
 });
