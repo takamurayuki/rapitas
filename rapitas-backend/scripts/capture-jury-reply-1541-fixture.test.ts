@@ -16,7 +16,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readJsonOrEmpty, writeFileAtomic } from './capture-jury-reply-1541-fixture';
+import {
+  MAX_FIXTURE_BYTES,
+  MAX_REPLY_CHARS,
+  buildFixtureText,
+  readJsonOrEmpty,
+  saveCapturedFixture,
+  writeFileAtomic,
+} from './capture-jury-reply-1541-fixture';
 
 const dirs: string[] = [];
 const makeDir = (): string => {
@@ -112,5 +119,98 @@ describe('writeFileAtomic', () => {
     mkdirSync(p); // renaming a file over a directory fails
     expect(() => writeFileAtomic(p, 'x')).toThrow();
     expect(readdirSync(d)).toEqual(['target']);
+  });
+});
+
+describe('fixture content validation (CodeQL js/http-to-file-access)', () => {
+  test('rejects non-string content', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    for (const bad of [123, { a: 1 }, null, undefined, ['x']]) {
+      expect(() => writeFileAtomic(p, bad as unknown as string)).toThrow();
+    }
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  test('rejects a file body over the byte cap and keeps the old file', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    writeFileSync(p, 'old');
+    expect(() => writeFileAtomic(p, 'a'.repeat(MAX_FIXTURE_BYTES + 1))).toThrow();
+    expect(readFileSync(p, 'utf8')).toBe('old');
+    expect(readdirSync(d)).toEqual(['f.json']);
+  });
+
+  test('rejects rawReply over 512KB', () => {
+    expect(() => buildFixtureText({ rawReply: 'a'.repeat(MAX_REPLY_CHARS + 1) })).toThrow(
+      RangeError,
+    );
+  });
+
+  test('rejects non-string rawReply', () => {
+    for (const bad of [1, null, undefined, { a: 1 }, ['x']]) {
+      expect(() => buildFixtureText({ rawReply: bad })).toThrow(TypeError);
+    }
+  });
+
+  test('accepts rawReply of exactly 512KB, even when JSON escaping inflates the file', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    const rawReply = '"\n'.repeat(Math.floor(MAX_REPLY_CHARS / 3)).padEnd(MAX_REPLY_CHARS, 'x');
+    expect(rawReply.length).toBe(MAX_REPLY_CHARS);
+    const text = buildFixtureText({ rawReply, _capture: { meta: 1 } } as { rawReply: unknown });
+    expect(text.length).toBeGreaterThan(MAX_REPLY_CHARS);
+    writeFileAtomic(p, text);
+    expect(JSON.parse(readFileSync(p, 'utf8')).rawReply).toBe(rawReply);
+  });
+
+  test('capture-jury-reply-1541.ts calls saveCapturedFixture exactly once', () => {
+    const src = readFileSync(join(import.meta.dir, 'capture-jury-reply-1541.ts'), 'utf8');
+    expect(src.match(/saveCapturedFixture\(FIXTURE,/g)).toHaveLength(1);
+    expect(src).not.toMatch(/writeFileSync\(FIXTURE/);
+  });
+});
+
+describe('saveCapturedFixture (entry of the capture script)', () => {
+  const fixtureOf = (rawReply: unknown) => () => ({ _capture: { note: 'n' }, rawReply });
+
+  test('saveCapturedFixture rejects oversized reply and writes nothing', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    expect(() => saveCapturedFixture(p, fixtureOf('a'.repeat(MAX_REPLY_CHARS + 1)))).toThrow(
+      RangeError,
+    );
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  test('rejects non-string content and creates no file', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    for (const bad of [123, { a: 1 }, null, undefined]) {
+      expect(() => saveCapturedFixture(p, fixtureOf(bad))).toThrow(TypeError);
+    }
+    expect(readdirSync(d)).toEqual([]);
+  });
+
+  test('rejects an oversized reply without touching the previous fixture', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    writeFileSync(p, '{"rawReply":"old"}');
+    expect(() => saveCapturedFixture(p, fixtureOf('a'.repeat(MAX_REPLY_CHARS + 1)))).toThrow();
+    expect(readFileSync(p, 'utf8')).toBe('{"rawReply":"old"}');
+  });
+
+  test('writes a reply of exactly 512KB and hands the previous fixture to the builder', () => {
+    const d = makeDir();
+    const p = join(d, 'f.json');
+    writeFileSync(p, '{"_capture":{"attempts":[1]}}');
+    let seen: unknown;
+    saveCapturedFixture(p, (prev) => {
+      seen = prev;
+      return { rawReply: 'a'.repeat(MAX_REPLY_CHARS) };
+    });
+    expect(seen).toEqual({ _capture: { attempts: [1] } });
+    expect(JSON.parse(readFileSync(p, 'utf8')).rawReply).toHaveLength(MAX_REPLY_CHARS);
+    expect(readdirSync(d)).toEqual(['f.json']);
   });
 });
