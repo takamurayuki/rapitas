@@ -21,6 +21,7 @@ import { isLogConcernStillRecurring, fragmentFromLogConcernTitle } from './log-c
 import { isSelfDetectConcernStillRelevant } from './self-detect-relevance';
 import { retireIfRejected } from './concern-promotion-guard';
 import { retireConcernIfLocationGone } from './concern-location-staleness';
+import { retireStaleGuardIncident } from './guard-incident-staleness';
 import { listIdeas } from '../../memory/idea-box-service';
 import { concernNeedsPlanForProtectedPath } from '../../memory/concern-task-spec';
 import { userConcernSpec } from '../../memory/idea-task-spec';
@@ -130,6 +131,7 @@ export async function promoteConcern(
         return false;
       }
     }
+    if (full && (await retireStaleGuardIncident(themeId, full))) return false;
     if (full && (await retireConcernIfLocationGone(themeId, full))) return false;
     const taskId = await convertConcernToTask(concern.id, ...userConcernSpec(full));
     if (!taskId) return false;
