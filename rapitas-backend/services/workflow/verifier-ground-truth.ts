@@ -24,6 +24,33 @@ import {
 } from './verifier-claim-template-section';
 import { extractPlanCompletionLines, jobReuseTableSection } from './verifier-reuse-table-section';
 
+/**
+ * Acceptance criteria as they stand now (task text and the plan's completion section).
+ * NOTE: re-read after the job, not reused from the start of the build: the plan can change
+ * between the first read and the job, and the table must judge what the job measured.
+ */
+async function currentCriteria(taskId: number, description: string | null): Promise<string[]> {
+  try {
+    const { resolveAcceptanceCriteria } =
+      await import('../agents/verification/acceptance-self-check');
+    const [plan, row] = await Promise.all([
+      readWorkflowFile(taskId, 'plan'),
+      prisma.task
+        .findUnique({ where: { id: taskId }, select: { acceptanceCriteria: true } })
+        .catch(() => null),
+    ]);
+    return [
+      ...resolveAcceptanceCriteria({
+        acceptanceCriteria: row?.acceptanceCriteria ?? null,
+        description,
+      }),
+      ...extractPlanCompletionLines(plan),
+    ];
+  } catch {
+    return [];
+  }
+}
+
 /** Newest real run of the task (the one whose output is being measured), for audit. */
 async function latestRunExecutionId(taskId: number): Promise<number | null> {
   try {
@@ -165,7 +192,7 @@ export async function buildGroundTruthBlock(p: {
         ? await jobReuseTableSection(
             taskId,
             viaJob.runId,
-            [...gateCriteria, ...extractPlanCompletionLines(planForGate)],
+            await currentCriteria(taskId, task.description),
             language,
             worktreePath,
           )

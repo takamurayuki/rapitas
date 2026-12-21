@@ -296,3 +296,23 @@ test('extracts nothing when the plan has no completion section', () => {
   expect(extractPlanCompletionLines('# 計画\n\n## 変更予定\n- bun test')).toEqual([]);
   expect(extractPlanCompletionLines(null)).toEqual([]);
 });
+
+test('never calls a name passed when another row of it did not run', () => {
+  const checks = [
+    { name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 4 },
+    { name: 'test', ran: false, ok: true, errorCount: 0 },
+    { name: 'lint', ran: true, ok: true, errorCount: 0 },
+  ] as ReuseJob['checks'];
+  for (const language of ['ja', 'en'] as const) {
+    const out = buildReuseSection(job({ checks }), [], language);
+    expect(rowOf(out, 'test')).toBe('');
+    expect(rowOf(out, 'lint')).not.toBe('');
+  }
+});
+
+test('quotes a command written without backticks in full', () => {
+  const out = buildReuseSection(job(), ['pnpm run build:prod --filter backend が成功する'], 'en');
+  expect(out).toContain('pnpm run build:prod --filter backend');
+  const prose = buildReuseSection(job(), ['pnpm build succeeds'], 'en');
+  expect(prose).toContain('`pnpm build`');
+});

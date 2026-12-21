@@ -45,11 +45,13 @@ const begin = mock(async (..._a: unknown[]) => ({
 let jobResult: unknown = null;
 const runAndRecord = mock(async (..._a: unknown[]) => jobResult);
 let currentKey: string | null = 'fp-1';
+let onBegin: (() => void) | null = null;
 let beginFails = false;
 let beginRefuses = false;
 // Mirrors every value export of the module.
 mock.module('./verification-job-runner', () => ({
   beginVerificationRun: async (...a: unknown[]) => {
+    onBegin?.();
     if (beginFails) throw new Error('timeline down');
     if (beginRefuses) throw new VerificationRefusedError('commit the merge first', 'r', 783);
     return begin(...a);
@@ -102,6 +104,7 @@ beforeEach(() => {
   lookupFails = false;
   criteriaForGate = [];
   planText = null;
+  onBegin = null;
   currentKey = 'fp-1';
   storedJob = completedJob;
   record.mockClear();
@@ -238,4 +241,29 @@ test('passes only the plan completion section of planForGate on the production p
   expect(block).toContain('| test | passed 42 | run-1 |  |');
   expect(block).toMatch(/do not re-run/i);
   planText = null;
+});
+
+test('AC4-ordering: judges the criteria the job measured, not the plan read before it began', async () => {
+  criteriaForGate = ['lint が通る'];
+  planText = '# 計画\n\n## 完了条件\n\n- [ ] lint が通る\n';
+  onBegin = () => {
+    planText = '# 計画\n\n## 完了条件\n\n- [ ] `node --test` が通る\n';
+  };
+  for (const language of ['ja', 'en'] as const) {
+    planText = '# 計画\n\n## 完了条件\n\n- [ ] lint が通る\n';
+    const block = await buildGroundTruthBlock({ ...args, language });
+    expect(block).toMatch(
+      language === 'ja'
+        ? /\| test \| passed 42 \| run-1 \| 完了条件が名指し/
+        : /\| test \| passed 42 \| run-1 \| named by the acceptance/,
+    );
+  }
+});
+
+test('keeps the test row noted for npm test and node --test named only in the plan', async () => {
+  for (const command of ['npm test', 'node --test', 'pnpm exec playwright test']) {
+    planText = `# 計画\n\n## 完了条件\n\n- [ ] \`${command}\` が通る\n`;
+    const block = await buildGroundTruthBlock(args);
+    expect(block).toContain('| test | passed 42 | run-1 | named by the acceptance criteria');
+  }
 });

@@ -39,8 +39,11 @@ const NAMING_PATTERNS: ReadonlyArray<{ check: string; pattern: RegExp }> = [
 /** Commands a criterion may name that self-verification has no check for. */
 const COMMAND_SPAN =
   /`((?:bunx?|npm|pnpm|yarn|npx|node|cargo|pytest|python3?|go|make|playwright)\s[^`]*)`/gi;
-/** The same commands written in prose, without backticks: at most two argument words. */
-const BARE_COMMAND = /(?:^|[\s(（])((?:bunx?|npm|pnpm|yarn|npx|cargo)(?:\s+[\w:./=-]+){1,2})/gi;
+/** The same commands written in prose, without backticks: the whole ASCII run on the line. */
+const BARE_COMMAND = /(?:^|[\s(（])((?:bunx?|npm|pnpm|yarn|npx|cargo)(?:[ \t]+[\w:./=@-]+)+)/gi;
+/** English words that end a prose sentence, not part of the command. */
+const TRAILING_PROSE =
+  /(?:\s+(?:passes|pass|succeeds|succeed|works|should|must|is|are|and|or|then|completes|runs|exits|with))+$/i;
 
 interface Analysis {
   passed: Array<{ name: string; count: string; named: boolean }>;
@@ -81,7 +84,7 @@ function extraCommandsOf(criteria: readonly string[]): string[] {
   const found: string[] = [];
   const text0 = criteria.join('\n').normalize('NFKC');
   for (const m of [...text0.matchAll(COMMAND_SPAN), ...text0.matchAll(BARE_COMMAND)]) {
-    const command = (m[1] ?? '').trim();
+    const command = (m[1] ?? '').trim().replace(TRAILING_PROSE, '');
     const text = normalize(command);
     if (NAMING_PATTERNS.some((n) => n.pattern.test(text))) continue;
     if (!found.includes(command)) found.push(command);
@@ -96,13 +99,14 @@ function analyze(job: ReuseJob, criteria: readonly string[]): Analysis | null {
   if (!job.fingerprintAtFinish || job.fingerprintAtFinish !== job.currentFingerprint) return null;
   const checks = (job.checks ?? []).filter((c) => !NON_DECIDING.has(c.name));
   const named = namedChecks(criteria);
-  const notPassed = [
-    ...new Set(checks.filter((c) => c.ran && !c.advisory && !isCleanPass(c)).map((c) => c.name)),
-  ];
+  const nonClean = checks.filter((c) => !c.advisory && !isCleanPass(c));
+  // NOTE: a not-run row of a name still blocks it: one row passing does not prove the whole check.
+  const blocked = new Set(nonClean.map((c) => c.name));
+  const notPassed = [...new Set(nonClean.filter((c) => c.ran).map((c) => c.name))];
   // NOTE: a name with any non-clean row is never "passed", and each name appears once.
   const seen = new Set<string>();
   const passed = checks
-    .filter((c) => isCleanPass(c) && !notPassed.includes(c.name))
+    .filter((c) => isCleanPass(c) && !blocked.has(c.name))
     .filter((c) => !seen.has(c.name) && seen.add(c.name))
     .map((c) => ({ name: c.name as string, count: countOf(c), named: named.has(c.name) }));
   if (passed.length === 0) return null;
