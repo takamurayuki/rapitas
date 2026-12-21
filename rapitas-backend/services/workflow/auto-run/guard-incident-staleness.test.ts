@@ -70,4 +70,14 @@ describe('retireStaleGuardIncident', () => {
     expect(await s.run()).toBe(false);
     expect(s.record).not.toHaveBeenCalled();
   });
+
+  test('a concern that is no longer open is skipped without a record', async () => {
+    const markResolved = mock(async () => false);
+    const record = mock((_t: number, _c: number, _r: string) => {});
+    const concern = { id: 7, source: 'guard-incident', createdAt: new Date(NOW - 10 * DAY) };
+    expect(
+      await retireStaleGuardIncident(1, concern, { now: () => NOW, markResolved, record }),
+    ).toBe(true);
+    expect(record).not.toHaveBeenCalled();
+  });
 });

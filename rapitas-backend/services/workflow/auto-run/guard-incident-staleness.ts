@@ -44,14 +44,16 @@ const defaultDeps: GuardIncidentDeps = {
     return markConcernResolved(concernId, true);
   },
   record: (themeId, concernId, reason) => {
-    void import('../../observability').then(({ logCycleEvent }) =>
-      logCycleEvent('backlog.concern_stale_resolved', {
-        theme: themeId,
-        kind: 'concern',
-        concernId,
-        msg: reason,
-      }),
-    );
+    void import('../../observability')
+      .then(({ logCycleEvent }) =>
+        logCycleEvent('backlog.concern_stale_resolved', {
+          theme: themeId,
+          kind: 'concern',
+          concernId,
+          msg: reason,
+        }),
+      )
+      .catch((err) => log.warn({ err, concernId }, '[guard-incident] cycle event failed'));
   },
 };
 
@@ -79,7 +81,10 @@ export async function retireStaleGuardIncident(
   if (ageMs < MAX_AGE_MS) return false;
   const days = Math.floor(ageMs / DAY_MS);
   try {
-    await d.markResolved(concern.id);
+    const changed = await d.markResolved(concern.id);
+    // NOTE: markConcernResolved returns false when the concern is no longer open (already a task or
+    // dismissed); promoting it again would duplicate work, so skip without recording a closure.
+    if (changed === false) return true;
   } catch (err) {
     log.warn({ err, concernId: concern.id }, '[guard-incident] could not close — promoting');
     return false;
