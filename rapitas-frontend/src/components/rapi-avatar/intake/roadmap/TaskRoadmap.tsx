@@ -122,8 +122,11 @@ export function TaskRoadmap({ handedOver }: TaskRoadmapProps = {}) {
                     {t('foundCandidates', { count: findings.candidates.length })}
                   </p>
                   <ul className="space-y-0.5">
-                    {findings.candidates.map((c) => (
-                      <li key={c.sourceUrl} className="text-[10px]">
+                    {findings.candidates.map((c, i) => (
+                      // NOTE: Not the URL alone: one page can yield several candidates
+                      // (2026-12-22, two job types from one doda.jp page), and the list is
+                      // never reordered, so the index keeps the key unique and stable.
+                      <li key={`${i}:${c.sourceUrl}`} className="text-[10px]">
                         {/* The source is the link itself: a candidate whose
                             origin cannot be opened is indistinguishable
                             from one that was invented. */}

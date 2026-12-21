@@ -215,6 +215,29 @@ describe('what it shows', () => {
     FINDINGS.unresolvedAxes = [];
   });
 
+  it('shows two candidates found on the same page without a duplicate-key error', async () => {
+    // Seen live 2026-12-22: two job types from one doda.jp salary page shared
+    // a sourceUrl, and keying the list by URL alone raised React's
+    // duplicate-key error in the ラピ window.
+    const original = FINDINGS.candidates;
+    FINDINGS.candidates = [
+      { name: 'C職', sourceUrl: 'https://example.com/same', values: { 年収: '500万' }, why: '' },
+      { name: 'D職', sourceUrl: 'https://example.com/same', values: { 年収: '600万' }, why: '' },
+    ];
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      open();
+      await lookUp();
+      await screen.findByText('D職');
+      expect(screen.getByText('C職')).toBeTruthy();
+      const keyErrors = errors.mock.calls.filter((c) => String(c[0]).includes('same key'));
+      expect(keyErrors).toEqual([]);
+    } finally {
+      errors.mockRestore();
+      FINDINGS.candidates = original;
+    }
+  });
+
   it('keeps the plan usable when the search fails', async () => {
     // The empty comparison table is still worth having; a failed lookup
     // must not take the roadmap down with it.
