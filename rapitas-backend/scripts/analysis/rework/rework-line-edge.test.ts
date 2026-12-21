@@ -55,7 +55,7 @@ function fixAt(
 }
 
 describe('rework-line edges', () => {
-  test('scene 9: merge-authored line (conflict resolution) is the task line', () => {
+  test('scene 9: merge-authored line', () => {
     repo.commit('chore: seed', { 'src/a.ts': lines(10) }, BASE + 100);
     repo.git(['checkout', '-q', '-b', 'feature/t10-work']);
     repo.commit('feat: task', { 'src/a.ts': lines(10, { 5: 'task' }) }, MERGE_AT - 3600);
@@ -74,7 +74,7 @@ describe('rework-line edges', () => {
     expect(r.lineTasks[0].evidence).toEqual([{ fixHash: fix, path: 'src/a.ts', ranges: [[5, 5]] }]);
   });
 
-  test('candidate: late entry (b) counts by the fix time, not the entry time', () => {
+  test('candidate: late entry (b)', () => {
     addTask();
     fixAt(MERGE_AT + 13 * DAY, { 'src/a.ts': lines(10, { 3: 'fixed' }) }, 11, MERGE_AT + 20 * DAY);
     const r = report();
@@ -122,7 +122,7 @@ describe('rework-line edges', () => {
     expect(report().line.count).toBe(0);
   });
 
-  test('window: upper bound inclusive, one second later is outside', () => {
+  test('window: upper bound inclusive', () => {
     addTask();
     fixAt(MERGE_AT + 14 * DAY, { 'src/a.ts': lines(10, { 3: 'fixed' }) });
     expect(report().line.count).toBe(1);
@@ -183,12 +183,12 @@ describe('rework-line edges', () => {
     expect(byTask.get(12)).toEqual([{ fixHash: fix, path: 'src/a.ts', ranges: [[8, 8]] }]);
   });
 
-  test('root commit is skipped without a failure', () => {
+  test('root commit is skipped', () => {
     const root = loadCommits(repo.dir, 'main').at(-1)!;
     expect(blameFixHunks(repo.dir, root, () => true)).toEqual({ hunks: [], failures: 0 });
   });
 
-  test('hunk header: omitted count is one line, zero count is dropped', () => {
+  test('hunk header: omitted count', () => {
     const diff = ['@@ -3 +3 @@', '-a', '+b', '@@ -5,0 +6,2 @@', '+c', '@@ -8,3 +9 @@'].join('\n');
     expect(parseOldRanges(diff)).toEqual([
       [3, 3],

@@ -89,7 +89,7 @@ describe('rework-line scenes', () => {
     expect(r.lineTasks).toEqual([]);
   });
 
-  test('scene 3: a fix that only adds lines beside the task lines is not rework', () => {
+  test('scene 3: pure addition', () => {
     addTaskWithFile();
     const body = lines(10).replace('l3\n', 'l3\nextra\n');
     addFix(11, 'fix: add a line', { 'src/a.ts': body }, MERGE_AT + 3 * DAY);
@@ -131,7 +131,7 @@ describe('rework-line scenes', () => {
     expect(report().line.count).toBe(0);
   });
 
-  test('scene 7: a fix that renames and rewrites is rework, blamed on the old path', () => {
+  test('scene 7: rename', () => {
     addTaskWithFile();
     const fix = addFix(
       11,
@@ -163,7 +163,7 @@ describe('rework-line scenes', () => {
     expect(r.lineTasks[0].evidence).toEqual([{ fixHash: fix, path: 'src/b.ts', ranges: [[3, 3]] }]);
   });
 
-  test('scene 8: blame failure counted, no hit, run still succeeds', () => {
+  test('scene 8: blame failure counted', () => {
     const sha1 = '1'.repeat(40);
     const sha2 = '2'.repeat(40);
     // A gitlink has no blob, so `git blame` on it fails while the diff still shows a one-line hunk.
@@ -212,7 +212,20 @@ describe('rework-line scenes', () => {
     expect(r.lineTasks).toEqual([]);
   });
 
-  test('output: three counts side by side, same input gives same output', () => {
+  test('output is deterministic', () => {
+    addTaskWithFile();
+    addFix(
+      11,
+      'fix: correct line 3',
+      { 'src/a.ts': lines(10, { 3: 'fixed' }) },
+      MERGE_AT + 3 * DAY,
+    );
+    const argv = ['--as-of', AS_OF, '--ref', 'main', '--repo', repo.dir];
+    expect(run(argv).stdout).toBe(run(argv).stdout);
+    expect(run([...argv, '--json']).stdout).toBe(run([...argv, '--json']).stdout);
+  });
+
+  test('output: three counts side by side', () => {
     addTaskWithFile();
     addFix(
       11,
@@ -222,8 +235,6 @@ describe('rework-line scenes', () => {
     );
     const argv = ['--as-of', AS_OF, '--ref', 'main', '--repo', repo.dir];
     const a = run(argv);
-    const b = run(argv);
-    expect(a.stdout).toBe(b.stdout);
     expect(a.stdout).toContain('- strict rework: 0 (0.0%)');
     expect(a.stdout).toContain('- line rework: 1 (50.0%)');
     expect(a.stdout).toContain('- wide rework: 1 (50.0%)');
