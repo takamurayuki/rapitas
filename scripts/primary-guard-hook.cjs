@@ -629,7 +629,7 @@ function worktreeHint(cwd, primaryRoot) {
 
 /** Appended when only the resolved form was denied. Must not name the primary path. */
 const RELATIVE_PATH_HINT =
-  ' A relative path (`..`) in this command resolves into the primary checkout from your current directory. Keep every path inside your task worktree: from the worktree root use paths without `..`, and run subfolder commands in a subshell `(cd rapitas-backend && <command>)` so the directory does not carry over.';
+  ' A relative path (`..`) in this command resolves into the primary checkout from your current directory. Keep every path inside your task worktree: from the worktree root use paths without `..`, and run subfolder commands in a subshell `(cd rapitas-backend && <command>)` so the directory does not carry over. If this command writes output with a redirect (> or >>), do not point it outside the worktree: read the output from stdout, or write it to a fixed name directly in the current directory (for example .wf-out.json).';
 
 /**
  * Pure decision: a deny payload for forbidden commands, otherwise undefined.

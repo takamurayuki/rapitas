@@ -168,3 +168,11 @@ describe('verifier and workflow-disabled wait wording (task 2153)', () => {
     expect(texts.verifier.instruction).not.toContain('waitSeconds');
   });
 });
+
+describe('implementer role prompt result retrieval (task 2195)', () => {
+  test('implementer role prompt includes the stdout-first result retrieval text', () => {
+    const texts = buildRoleTexts(2195, { title: 'Probe', description: null }, 'ja');
+    expect(texts.implementer.constraints).toContain('標準出力');
+    expect(texts.implementer.constraints).toContain('.wf-verify-<runId>.json');
+  });
+});
