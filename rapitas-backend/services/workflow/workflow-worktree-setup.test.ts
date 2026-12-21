@@ -102,3 +102,31 @@ describe('prepareWorktreeForAgent', () => {
     );
   });
 });
+
+describe('prepareWorktreeForAgent — 既定の実行役（実プロセス）', () => {
+  it('runs the real script in the workdir once and skips a directory without it', async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(path.join(tmpdir(), 'wt-setup-'));
+    try {
+      expect(await prepareWorktreeForAgent({ workdir: dir, role: 'implementer' })).toEqual({
+        ready: false,
+      });
+      mkdirSync(path.join(dir, 'scripts'));
+      writeFileSync(
+        path.join(dir, 'scripts', 'setup-worktree.cjs'),
+        "require('node:fs').writeFileSync('ran.txt', 'x');",
+      );
+      expect(await prepareWorktreeForAgent({ workdir: dir, role: 'verifier' })).toEqual({
+        ready: true,
+      });
+      expect(existsSync(path.join(dir, 'ran.txt'))).toBe(true);
+      writeFileSync(path.join(dir, 'scripts', 'setup-worktree.cjs'), 'process.exit(3);');
+      expect(await prepareWorktreeForAgent({ workdir: dir, role: 'verifier' })).toEqual({
+        ready: false,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
