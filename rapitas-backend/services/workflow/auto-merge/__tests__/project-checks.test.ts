@@ -51,7 +51,8 @@ mock.module('../../code-scanning', () => ({
 }));
 
 const { processCandidate } = await import('../process-candidate');
-const { isGreenButBehind, judgeProjectChecks } = await import('../project-checks');
+const { isGreenButBehind, judgeProjectChecks, resolveGatingNames } =
+  await import('../project-checks');
 
 const candidate = { taskId: 2105, prNumber: 78, cwd: '/repo', mode: 'merge' } as never;
 const OURS = new Set(['Lint Code', 'Test Backend']);
@@ -149,6 +150,40 @@ describe('a green PR of another repository whose base moved on', () => {
   ] as const)('%s', async (_label, list, names, state, expected) => {
     const pr = { cwd: '/r', prNumber: 1 };
     expect(await isGreenButBehind(pr, [...list], state, async () => [...names])).toBe(expected);
+  });
+});
+
+describe('the names that gate one PR (CI badge, summary, hold record, recovery)', () => {
+  const pr = { cwd: '/r', prNumber: 1 };
+  test.each([
+    [
+      'this app’s own PR keeps this app’s gates',
+      [check('Lint Code', 'pass'), check('x', 'pass')],
+      ['verify'],
+      ['Lint Code', 'Test Backend'],
+    ],
+    [
+      'another repository is judged by its own required checks',
+      [check('verify', 'pass'), check('mobile', 'fail')],
+      ['verify'],
+      ['verify'],
+    ],
+    [
+      'another repository without required checks counts every check it runs',
+      [check('verify', 'pass'), check('mobile', 'pass')],
+      [],
+      ['mobile', 'verify'],
+    ],
+    ['no check reported yet keeps this app’s gates', [], ['verify'], ['Lint Code', 'Test Backend']],
+  ] as const)('%s', async (_label, list, names, expected) => {
+    const got = await resolveGatingNames(pr, [...list], OURS, async () => [...names]);
+    expect([...(got ?? [])].sort()).toEqual([...expected].sort());
+  });
+
+  test('unreadable required checks or an unreadable gate list answer null', async () => {
+    const foreign = [check('verify', 'pass')];
+    expect(await resolveGatingNames(pr, foreign, OURS, async () => null)).toBeNull();
+    expect(await resolveGatingNames(pr, foreign, null, async () => ['verify'])).toBeNull();
   });
 });
 
