@@ -272,7 +272,7 @@ describe('cancelled', () => {
     expect(resolveStatusConfig('cancelled')).toEqual({
       color: 'text-zinc-600 dark:text-zinc-400',
       bgColor: 'bg-zinc-100 dark:bg-indigo-dark-800',
-      borderColor: 'border-l-zinc-600 dark:border-l-zinc-400',
+      borderColor: 'border-l-zinc-300 dark:border-l-zinc-700',
       labelKey: 'statusCancelled',
     });
     expect(iconShape('cancelled')).toEqual([

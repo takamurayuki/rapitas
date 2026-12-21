@@ -41,7 +41,9 @@ export const statusConfig = {
   cancelled: {
     color: 'text-zinc-600 dark:text-zinc-400',
     bgColor: 'bg-zinc-100 dark:bg-indigo-dark-800',
-    borderColor: 'border-l-zinc-600 dark:border-l-zinc-400',
+    // NOTE: One step lighter than todo (user decision, 2026-12-21): a cancelled task needs no
+    // action, so its line recedes instead of standing out darker than an open one.
+    borderColor: 'border-l-zinc-300 dark:border-l-zinc-700',
     labelKey: 'statusCancelled',
   },
 };

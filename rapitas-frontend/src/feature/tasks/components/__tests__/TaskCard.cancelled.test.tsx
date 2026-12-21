@@ -88,7 +88,7 @@ describe('TaskCard — cancelled', () => {
     const todo = cardLook('todo');
     expect(cancelled.icon).not.toBe(todo.icon);
     expect(cancelled.line).not.toEqual(todo.line);
-    expect(cancelled.line).toContain('border-l-zinc-600');
+    expect(cancelled.line).toContain('border-l-zinc-300');
     expect(cancelled.classes).toContain('border-l-4');
     expect(cancelled.classes).not.toMatch(/border-(dashed|dotted)/);
   });
@@ -101,7 +101,7 @@ describe('TaskCard — cancelled', () => {
   it('選択モードでも左の線で取り消しと分かる', () => {
     const { container } = renderCard('cancelled', { isSelectionMode: true });
     expect(screen.getByRole('checkbox')).toBeInTheDocument();
-    expect(container.querySelector('[data-task-card]')!.className).toContain('border-l-zinc-600');
+    expect(container.querySelector('[data-task-card]')!.className).toContain('border-l-zinc-300');
   });
 
   it.each(['todo', 'in-progress', 'done', 'blocked'])(
