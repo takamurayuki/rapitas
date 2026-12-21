@@ -82,6 +82,16 @@ const completedJob = {
   fingerprintAtFinish: 'fp-1',
   acceptanceCriteria: ['c1', 'c2'],
   checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 42 }],
+  commands: [
+    {
+      command: 'bun test --isolate x.test.ts',
+      cwd: '/wt',
+      exitCode: 0,
+      signal: null,
+      status: 'exited',
+      check: 'test',
+    },
+  ],
 };
 let storedJob: Record<string, unknown> | null = completedJob;
 let lookupFails = false;
@@ -209,8 +219,8 @@ test('ひな形が null なら理由を書く', async () => {
 test('appends the reuse table to the job-path block', async () => {
   for (const language of ['ja', 'en'] as const) {
     const block = await buildGroundTruthBlock({ ...args, language });
-    expect(block).toContain('| test | passed 42 | run-1 |');
-    expect(block.indexOf('| test | passed 42')).toBeGreaterThan(block.indexOf('json:verify-claim'));
+    expect(block).toContain('| test | `bun test --isolate x.test.ts` | passed 42 | run-1 |');
+    expect(block.indexOf('| test |')).toBeGreaterThan(block.indexOf('json:verify-claim'));
   }
 });
 
@@ -219,92 +229,37 @@ test('adds nothing on the direct-measurement path', async () => {
   const block = await buildGroundTruthBlock(args);
   expect(block).toContain('RENDERED direct');
   expect(block).not.toContain('| run-1 |');
-  expect(block).not.toContain('self-verification passed');
 });
 
 test('adds no table when the job ran on code that changed afterwards', async () => {
   storedJob = { ...completedJob, unverifiable: true };
   const block = await buildGroundTruthBlock(args);
-  expect(block).not.toContain('self-verification passed');
-});
-
-test('keeps a criterion-named check in the table without the ban', async () => {
-  criteriaForGate = ['`bun test --isolate x.test.ts` が通る'];
-  const block = await buildGroundTruthBlock(args);
-  expect(block).toContain('| test | passed 42 | run-1 | named by the acceptance criteria');
-  expect(block).not.toMatch(/do not re-run/i);
+  expect(block).not.toContain('| run-1 |');
 });
 
 test('adds no table when the code changed after the job finished', async () => {
   currentKey = 'fp-2'; // an edit landed between the job finishing and the block being built
   const block = await buildGroundTruthBlock(args);
   expect(block).toContain('RENDERED via-job');
-  expect(block).not.toContain('self-verification passed');
+  expect(block).not.toContain('| run-1 |');
 });
 
-test('keeps a test row noted when only the plan names the test command', async () => {
-  criteriaForGate = ['lint が通る'];
-  planText = '# 計画\n\n## 完了条件\n\n- [ ] `bun test` が通る\n\n## 実装順序\n- x\n';
+test('AC4: the table does not depend on the criteria text or on reading the plan', async () => {
+  // Criteria naming a command, a plan that cannot be read and a task row that is gone:
+  // the table is the same, because nothing reads any of them.
+  const baseline = await buildGroundTruthBlock(args);
+  criteriaForGate = ['`node --test` が通る', 'pnpm build が成功する'];
+  planText = '# 計画\n\n## 完了条件\n\n- [ ] `npm test` が通る\n';
+  planReadFails = true;
+  taskReadFails = true;
+  const changed = await buildGroundTruthBlock(args);
+  expect(changed).toBe(baseline);
+  expect(changed).toContain('| test | `bun test --isolate x.test.ts` | passed 42 | run-1 |');
+  expect(changed).toMatch(/not in the table[^\n]*you run/i);
+});
+
+test('AC4: a command the job did not run is not in the table', async () => {
+  storedJob = { ...completedJob, commands: [] };
   const block = await buildGroundTruthBlock(args);
-  expect(block).toContain('| test | passed 42 | run-1 | named by the acceptance criteria');
-  expect(block).not.toMatch(/do not re-run/i);
-});
-
-test('passes only the plan completion section of planForGate on the production path', async () => {
-  criteriaForGate = ['lint が通る'];
-  // planForGate is read by buildGroundTruthBlock; bun test outside its completion section is not a naming.
-  planText = '# 計画\n\n## 実装順序\n- bun test を書く\n\n## 完了条件\n\n- [ ] lint が通る\n';
-  const block = await buildGroundTruthBlock(args);
-  expect(block).toContain('| test | passed 42 | run-1 |  |');
-  expect(block).toMatch(/do not re-run/i);
-  planText = null;
-});
-
-test('AC4-ordering: judges the criteria the job measured, not the plan read before it began', async () => {
-  criteriaForGate = ['lint が通る'];
-  planText = '# 計画\n\n## 完了条件\n\n- [ ] lint が通る\n';
-  onBegin = () => {
-    planText = '# 計画\n\n## 完了条件\n\n- [ ] `node --test` が通る\n';
-  };
-  for (const language of ['ja', 'en'] as const) {
-    planText = '# 計画\n\n## 完了条件\n\n- [ ] lint が通る\n';
-    const block = await buildGroundTruthBlock({ ...args, language });
-    expect(block).toMatch(
-      language === 'ja'
-        ? /\| test \| passed 42 \| run-1 \| 完了条件が名指し/
-        : /\| test \| passed 42 \| run-1 \| named by the acceptance/,
-    );
-  }
-});
-
-test('keeps the test row noted for npm test and node --test named only in the plan', async () => {
-  for (const command of ['npm test', 'node --test', 'pnpm exec playwright test']) {
-    planText = `# 計画\n\n## 完了条件\n\n- [ ] \`${command}\` が通る\n`;
-    const block = await buildGroundTruthBlock(args);
-    expect(block).toContain('| test | passed 42 | run-1 | named by the acceptance criteria');
-  }
-});
-
-test('AC4-read_failure: adds no table when the criteria cannot be read again', async () => {
-  const plan = '# 計画\n\n## 完了条件\n\n- [ ] `node --test` が通る\n';
-  const cases: Array<[string, () => void]> = [
-    ['plan vanished after the first read', () => (onBegin = () => (planText = null))],
-    ['plan lookup throws although the first read also failed', () => (planReadFails = true)],
-    ['task row unreadable', () => (taskReadFails = true)],
-    ['task row missing', () => (taskRow = null)],
-  ];
-  for (const [label, arrange] of cases) {
-    for (const language of ['ja', 'en'] as const) {
-      planText = plan;
-      onBegin = null;
-      taskReadFails = false;
-      planReadFails = false;
-      taskRow = { acceptanceCriteria: null };
-      arrange();
-      const block = await buildGroundTruthBlock({ ...args, language });
-      expect(block, label).toContain('RENDERED via-job');
-      expect(block, label).not.toMatch(/do not re-run|走らせ直さ/i);
-      expect(block, label).not.toContain('| test | passed 42');
-    }
-  }
+  expect(block).not.toContain('| run-1 |');
 });
