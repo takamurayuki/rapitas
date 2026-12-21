@@ -244,7 +244,7 @@ test('adds no table when the code changed after the job finished', async () => {
   expect(block).not.toContain('| run-1 |');
 });
 
-test('AC4: the table does not depend on the criteria text or on reading the plan', async () => {
+test('AC4: the table does not depend on the criteria text or on reading the plan (planForGate is not used for the table)', async () => {
   // Criteria naming a command, a plan that cannot be read and a task row that is gone:
   // the table is the same, because nothing reads any of them.
   const baseline = await buildGroundTruthBlock(args);
