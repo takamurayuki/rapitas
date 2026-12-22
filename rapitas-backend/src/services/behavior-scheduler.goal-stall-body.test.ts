@@ -5,7 +5,7 @@
  * store and the real createNotification. The Prisma stand-in returns only the
  * selected fields, so a column missing from the store's select changes the body.
  */
-import { describe, it, expect, mock, afterEach, setSystemTime } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, afterEach, setSystemTime } from 'bun:test';
 
 const noop = async () => undefined;
 mock.module('./user-behavior-service', () => ({
@@ -35,22 +35,40 @@ mock.module('../../services/communication/webhook-notification-service', () => (
 }));
 
 const old = new Date('2026-12-12T09:00:00');
+const older = new Date('2026-12-01T09:00:00');
+// 16 characters or more, so the body changes when names are not shortened.
+const GOAL_NAME = 'AWS 認定資格の試験に合格するための学習';
+const TASK_TITLE = '公式の模擬試験を最後まで解いて復習する';
+const HEAD = '「AWS 認定資格の試験に合格す…」が10日間進んでいません。';
+
+const task = (over: Record<string, unknown>) => ({
+  id: 1,
+  title: '後で選ばれないタスク',
+  status: 'todo',
+  parentId: null,
+  milestoneId: 100,
+  workflowStatus: null,
+  createdAt: old,
+  updatedAt: old,
+  ...over,
+});
+
+// Each decoy wins when one selected column (status, parentId, milestoneId,
+// createdAt, id) is missing from the store's read.
+const candidates = [
+  task({ id: 1 }),
+  task({ id: 2, status: 'done', createdAt: new Date('2026-11-01T09:00:00') }),
+  task({ id: 3, parentId: 5, createdAt: new Date('2026-11-02T09:00:00') }),
+  task({ id: 4, milestoneId: 999, createdAt: new Date('2026-11-03T09:00:00') }),
+  task({ id: 6, createdAt: older }),
+  task({ id: 5, createdAt: older, title: TASK_TITLE }),
+];
+
 const goalRow = {
   id: 7,
-  name: 'AWS の学習',
+  name: GOAL_NAME,
   updatedAt: old,
-  tasks: [
-    {
-      id: 1,
-      title: '教材を読む',
-      status: 'todo',
-      parentId: null,
-      milestoneId: 100,
-      workflowStatus: null,
-      createdAt: old,
-      updatedAt: old,
-    },
-  ],
+  tasks: candidates,
   milestones: [{ id: 100, status: 'open', updatedAt: old }],
   reflections: [],
 };
@@ -104,13 +122,30 @@ async function tickAt(iso: string) {
   BehaviorScheduler.stop();
 }
 
+const bodies = () => rows.filter((r) => r.type === 'goal_stalled').map((r) => r.message);
+
 describe('BehaviorScheduler goal stall notice body', () => {
+  beforeEach(() => {
+    rows.length = 0;
+    goalRow.tasks = candidates;
+  });
   afterEach(() => setSystemTime());
 
   it('9:00 tick creates the goal stall notice with the next step', async () => {
     await tickAt('2026-12-22T09:00:10');
-    expect(rows.filter((r) => r.type === 'goal_stalled').map((r) => r.message)).toEqual([
-      '「AWS の学習」が10日間進んでいません。開くか分割を:「教材を読む」（理由: 最も古い未完了のタスク）',
+    expect(bodies()).toEqual([
+      `${HEAD}開くか分割を:「公式の模擬試験を最後まで解いて…」（理由: 最も古い未完了のタスク）`,
+    ]);
+  });
+
+  it('9:00 tick puts an awaiting question before the oldest task', async () => {
+    goalRow.tasks = [
+      ...candidates,
+      task({ id: 8, workflowStatus: 'awaiting_question', title: TASK_TITLE }),
+    ];
+    await tickAt('2026-12-22T09:00:10');
+    expect(bodies()).toEqual([
+      `${HEAD}質問に回答を:「公式の模擬試験を最後まで解いて…」（理由: 回答待ち）`,
     ]);
   });
 });
