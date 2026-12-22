@@ -10,7 +10,8 @@
  */
 import { createLogger } from '../../../config/logger';
 import { readModelOverrideHistory } from '../model-tier-table/model-overrides-history';
-import { getEffectiveTable } from '../model-tier-table/tier-table';
+import { parseModelId } from '../model-tier-table/model-family';
+import { getEffectiveTable, latestModelInFamily } from '../model-tier-table/tier-table';
 import type { ModelTierEntry } from '../model-tier-table/tier-table-types';
 import type { DiscoveryDeps } from './new-model-discovery';
 
@@ -102,12 +103,22 @@ function collectPairs(): PairState[] {
 
 type WriteRows = (from: ModelTierEntry, to: string) => boolean;
 
+/** Newest current id of the target's family; the recorded id when none can be named. */
+function rewriteTarget(to: string): string {
+  const parsed = parseModelId(to);
+  if (!parsed) return to;
+  return latestModelInFamily(parsed.vendor, parsed.family)?.modelId ?? to;
+}
+
 /**
  * Run the whole switch for one pair, from the first step, skipping what is done:
  * (1) add the new row if the table lacks it, (2) list the roles that use the old
  * id now, (3) per role: intent, rewrite, done only when a row changed, (4) table
- * done and the notice. The same function serves today's switch and the next
- * day's recovery, so a crash at any step ends on the same path.
+ * done and the notice. Step (3) rewrites to the newest current id of the target's
+ * family, not the recorded one, because a recovery can run after a later switch
+ * already completed and would otherwise strand the role on a retired version.
+ * The same function serves today's switch and the next day's recovery, so a
+ * crash at any step ends on the same path.
  *
  * @param deps - Dependencies / 依存
  * @param writeRows - Writes the retired and new rows; false when the file is broken / 行の書き込み
@@ -128,13 +139,15 @@ export async function applySwitch(
     }
     if (!writeRows(fromRow, pair.to)) return 'corrupt';
   }
+  // After the row write: today's new row is only in the table from here on.
+  const target = rewriteTarget(pair.to);
   let clean = true;
   const listed = new Set(await deps.rolesUsing(pair.from));
   for (const role of listed) recordHistory(deps, pair.from, pair.to, role, 'intent');
   for (const role of listed) {
     try {
       // Conditional on the old id: 0 rows means someone changed it meanwhile, so no done.
-      if ((await deps.rewriteRole(role, pair.from, pair.to)) > 0) {
+      if ((await deps.rewriteRole(role, pair.from, target)) > 0) {
         recordHistory(deps, pair.from, pair.to, role, 'done');
       }
     } catch (err) {
@@ -146,7 +159,9 @@ export async function applySwitch(
   for (const [role, st] of pair.roles) {
     if (listed.has(role) || st.done || !st.intent) continue;
     try {
-      if ((await deps.currentRoleModel(role)) === pair.to) {
+      // The recorded id too: the newest version may have moved on since the rewrite.
+      const current = await deps.currentRoleModel(role);
+      if (current === target || current === pair.to) {
         recordHistory(deps, pair.from, pair.to, role, 'done');
       }
     } catch (err) {
