@@ -16,8 +16,10 @@ import type { VerifyExemptionContext } from './verify-claim';
 
 const log = createLogger('verify-exemption-context');
 
-/** Children of the advisory `security` caller, which have no entry of their own. */
+/** Children of the `security` caller that reports cite by their bare name. */
 const SECURITY_CHILDREN = ['zizmor', 'osv-scanner'];
+/** Every job of the shared kit, so an override can name one the gates file does not list. */
+const SECURITY_KIT_JOBS = [...SECURITY_CHILDREN, 'gitleaks', 'actionlint', 'codeql'];
 
 interface GateEntry {
   name: string;
@@ -28,7 +30,10 @@ interface GateEntry {
 /** Check names split by whether they block, or null when the file cannot be read. */
 function readCheckNames(
   file: string,
-): Pick<VerifyExemptionContext, 'requiredNames' | 'nonRequiredNames'> | null {
+): Pick<
+  VerifyExemptionContext,
+  'requiredNames' | 'nonRequiredNames' | 'blockedCallerNames'
+> | null {
   // Validates the shape and yields the same blocking set the auto-merge uses.
   const blocking = loadQualityGateBlockingChecks(file);
   if (!blocking.ok) return null;
@@ -53,11 +58,39 @@ function readCheckNames(
   const key = (name: string) => name.normalize('NFKC').trim().toLowerCase();
   const requiredKeys = new Set([...blocking.names, ...override].map(key));
   const requiredNames = [...new Set([...blocking.names, ...override])];
+  // `<caller> / ... / <child>` entries gate one child each, not the whole caller.
+  const isSecurityChild = (c: GateEntry) =>
+    typeof c.job === 'string' && key(c.job) === SECURITY_CALLER && c.name.includes(' / ');
+  let childRequired = false;
   for (const check of checks) {
     const job = typeof check.job === 'string' ? check.job : '';
-    if (!requiredKeys.has(key(check.name)) && !requiredKeys.has(key(job))) continue;
+    const byJob = requiredKeys.has(key(job));
+    if (!byJob && !requiredKeys.has(key(check.name))) continue;
     requiredNames.push(check.name);
-    if (job) requiredNames.push(job);
+    const child = isSecurityChild(check);
+    if (child) {
+      childRequired = true;
+      // Reports often cite the bare child name, so it has to count as required too.
+      requiredNames.push(check.name.split(' / ').pop() as string);
+    }
+    // A child promoted by its own name says nothing about its siblings.
+    if (job && (byJob || !child)) requiredNames.push(job);
+  }
+  // An override can require one child by its short name or any `security / ...` path.
+  const childKeys = new Set(
+    [
+      ...SECURITY_KIT_JOBS,
+      ...checks.filter(isSecurityChild).map((c) => c.name.split(' / ').pop() as string),
+    ].map(key),
+  );
+  for (const name of override) {
+    const path = key(name)
+      .split('/')
+      .map((s) => s.trim());
+    const child = path[path.length - 1];
+    if (!childKeys.has(child) && !(path.length > 1 && path[0] === SECURITY_CALLER)) continue;
+    childRequired = true;
+    requiredNames.push(child);
   }
   // 親を必須化した場合、裸の子名にも必須指定を伝播させる。明示語でも免除しない。
   if (requiredNames.some((name) => key(name) === SECURITY_CALLER)) {
@@ -76,8 +109,25 @@ function readCheckNames(
   ) {
     advisory.push(SECURITY_CALLER, ...SECURITY_CHILDREN);
   }
-  const nonRequiredNames = advisory.filter((name) => !requiredKeys.has(key(name)));
-  return { requiredNames, nonRequiredNames };
+  // A bare `security` row does not say which child failed, so with a required child it counts.
+  const callerKeys = new Set(
+    childRequired
+      ? [
+          SECURITY_CALLER,
+          ...advisoryChecks
+            .filter(
+              (c) =>
+                typeof c.job === 'string' && key(c.job) === SECURITY_CALLER && !isSecurityChild(c),
+            )
+            .map((c) => key(c.name)),
+        ]
+      : [],
+  );
+  const nonRequiredNames = advisory.filter(
+    (name) => !requiredKeys.has(key(name)) && !callerKeys.has(key(name)),
+  );
+  // Leaving the caller off the advisory list is not enough: wording would still excuse its row.
+  return { requiredNames, nonRequiredNames, blockedCallerNames: [...callerKeys] };
 }
 
 /**

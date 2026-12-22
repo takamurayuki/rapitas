@@ -39,7 +39,7 @@ ${rows}
 `;
 
 const ADVISORY_ROWS =
-  '| Full Suite (Advisory) | ❌ | develop でも失敗 |\n| zizmor | ❌ | develop でも失敗 |';
+  '| Full Suite (Advisory) | ❌ | develop でも失敗 |\n| osv-scanner | ❌ | develop でも失敗 |';
 
 async function verifiedTaskWithJob() {
   const task = await createVerifiedTask({

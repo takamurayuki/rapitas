@@ -247,3 +247,5 @@ routes/workflow/handlers/ask-rapi/ask-rapi-phase.sqlite.test.ts
 services/goals/goal-deletion.test.ts
 tests/routes/organization/goals-delete-routes.test.ts
 services/ai/model-discovery/new-model-discovery-deps.test.ts
+tests/routes/tasks/tasks.milestone-confirm-notice.test.ts
+services/system/startup-warmup.milestone-notice.test.ts
