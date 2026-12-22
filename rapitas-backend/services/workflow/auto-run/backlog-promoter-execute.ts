@@ -23,6 +23,7 @@ import { retireIfRejected } from './concern-promotion-guard';
 import { retireConcernIfLocationGone } from './concern-location-staleness';
 import { retireStaleGuardIncident } from './guard-incident-staleness';
 import { retireConcernIfResolvedByOrigin } from './origin-resolved-staleness';
+import { refreshOrRetireCiRedConcern } from './ci-red-staleness';
 import { listIdeas } from '../../memory/idea-box-service';
 import { concernNeedsPlanForProtectedPath } from '../../memory/concern-task-spec';
 import { userConcernSpec } from '../../memory/idea-task-spec';
@@ -135,6 +136,7 @@ export async function promoteConcern(
     if (full && (await retireStaleGuardIncident(themeId, full))) return false;
     if (full && (await retireConcernIfLocationGone(themeId, full))) return false;
     if (full && (await retireConcernIfResolvedByOrigin(themeId, full))) return false;
+    if (full && (await refreshOrRetireCiRedConcern(themeId, full))) return false;
     const taskId = await convertConcernToTask(concern.id, ...userConcernSpec(full));
     if (!taskId) return false;
     await markAutoCreated(taskId);
