@@ -231,6 +231,16 @@ describe('handleCiFailure — idle テストの単独失敗', () => {
   });
 });
 
+describe('handleCiFailure — gh run rerun の拒否', () => {
+  test('gh run rerun が拒否される → 記録せず ci_repair に回すこと', async () => {
+    fail('Check Rust Code (Windows)', IDLE_ONLY);
+    ghRerunFails = true;
+    await handleCiFailure(candidate, ['Check Rust Code (Windows)'], tryHandleConflictFalse);
+    expect(mockRecordTransition).not.toHaveBeenCalled();
+    expect(mockAttemptCiRepair).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Test Backend の登録簿（ci-gate-tests.txt）', () => {
   test('check-unlisted-tests: この入口テストは必須ゲートの登録簿に載り、未登録に数えられない', async () => {
     const { loadUnlistedInput, runCheck } = await import('../../scripts/check-unlisted-tests');

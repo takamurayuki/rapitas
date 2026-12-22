@@ -72,67 +72,65 @@ export async function publishReviewedVerify(params: {
   // Task 2023: a verifier that left a change behind did not confirm "no change".
   const shortcut = await import('./no-change-shortcut/completion');
   if (await shortcut.withdrawIfWorktreeChanged(taskId)) return 'research_done';
-  if (!prSatisfied) {
-    // NOTE: Same jury the HTTP verify.md save runs, BEFORE commit/PR. A
-    // harvested verify.md (agent never PUT it) used to reach
-    // performAutoCommitAndPR here without any independent review. Skipped
-    // when the HTTP pipeline already judged this exact artifact.
-    const { runFallbackJuryGate } = await import('./verify-fallback-jury-gate');
-    const jury = await runFallbackJuryGate({
-      taskId,
-      currentWfStatus,
-      verifyContent: typeof fileContent === 'string' ? fileContent : '',
-      worktreePath: resolvedWorktreePath,
-      actor: transition.role as TransitionActor,
-      sessionId: session.id,
-    });
-    if (jury.stop) return jury.phaseStatus ?? (currentWfStatus as WorkflowAdvanceResult['status']);
-    const after = { ...eligibilityInput, reliefMode: 'evaluate' as const };
-    if ((await holdIfVerifierIneligible(after)).outcome !== 'ok') return stopAt;
-    // Shared commit/PR flow (pushes to an existing PR).
-    const { performAutoCommitAndPR, isNoChangeCompletion } = await params.loadAutoCommit();
-    if (!completionReceipt) throw new Error('Missing server completion review receipt');
-    const { assertReviewedTaskCurrent } = await import('./requirement-replan-commit');
-    await assertReviewedTaskCurrent(prisma, completionReceipt);
-    const stopped =
-      (await finalizeStep.yieldToOverridePublish(taskId, session, currentWfStatus)) ??
-      (await gateScreenMockBeforeCliPr(taskId, completionReceipt, currentWfStatus));
-    if (stopped !== null) return finalizeStep.asPhaseStatus(stopped);
-    const acpr = await performAutoCommitAndPR(
-      taskId,
-      typeof fileContent === 'string' ? fileContent : '',
-      { outageWait: { source: 'verify_cli' } },
-    ).catch(() => ({}) as Awaited<ReturnType<typeof performAutoCommitAndPR>>);
-    prRequested = acpr.requested ? acpr.requested.autoCreatePR : true;
-    prSatisfied = !prRequested || acpr.autoPRResult?.success === true;
-    prError = acpr.autoPRResult?.error ?? acpr.error;
-    failure = publicationFailureMetadata(acpr);
-    // Lost the PR-creation lock to the HTTP save's epilogue: the PR is
-    // being made right now, so wait for it instead of blocking (task 1027).
-    if (prRequested && !prSatisfied && prError === PR_CREATION_IN_FLIGHT_ERROR) {
-      log.info({ taskId }, '[WorkflowCLIExecutor] PR creation in flight elsewhere — waiting');
-      prSatisfied = await waitForInFlightPr(taskId);
-    }
-    publication = await publicationStateAfter(prisma, taskId, acpr);
-    if (publication !== 'normal') prSatisfied = false;
-    if (publication === 'normal' && prRequested && !prSatisfied) {
-      prSatisfied = await taskHasLinkedPr(taskId);
-      if (!prSatisfied) {
-        const { adoptAgentCreatedPr } = await import('../github/agent-created-pr-adoption');
-        prSatisfied = await adoptAgentCreatedPr(taskId);
-      }
-    }
-    const filesChanged = acpr.autoCommitResult?.filesChanged;
-    noChangeCompletion =
-      (publication === 'normal' &&
-        prRequested &&
-        !prSatisfied &&
-        isNoChangeCompletion({
-          errorBlob: `${acpr.autoPRResult?.error ?? ''} ${acpr.autoCommitResult?.error ?? ''} ${acpr.error ?? ''}`,
-          filesChanged,
-        })) ||
-      (await shortcut.shortcutConfirmsNoChange(taskId, publication, filesChanged));
+  // NOTE: Same jury the HTTP verify.md save runs, BEFORE commit/PR. A
+  // harvested verify.md (agent never PUT it) used to reach
+  // performAutoCommitAndPR here without any independent review. Skipped
+  // when the HTTP pipeline already judged this exact artifact.
+  const { runFallbackJuryGate } = await import('./verify-fallback-jury-gate');
+  const jury = await runFallbackJuryGate({
+    taskId,
+    currentWfStatus,
+    verifyContent: typeof fileContent === 'string' ? fileContent : '',
+    worktreePath: resolvedWorktreePath,
+    actor: transition.role as TransitionActor,
+    sessionId: session.id,
+  });
+  if (jury.stop) return jury.phaseStatus ?? (currentWfStatus as WorkflowAdvanceResult['status']);
+  const after = { ...eligibilityInput, reliefMode: 'evaluate' as const };
+  if ((await holdIfVerifierIneligible(after)).outcome !== 'ok') return stopAt;
+  // Shared commit/PR flow (pushes to an existing PR).
+  const { performAutoCommitAndPR, isNoChangeCompletion } = await params.loadAutoCommit();
+  if (!completionReceipt) throw new Error('Missing server completion review receipt');
+  const { assertReviewedTaskCurrent } = await import('./requirement-replan-commit');
+  await assertReviewedTaskCurrent(prisma, completionReceipt);
+  const stopped =
+    (await finalizeStep.yieldToOverridePublish(taskId, session, currentWfStatus)) ??
+    (await gateScreenMockBeforeCliPr(taskId, completionReceipt, currentWfStatus));
+  if (stopped !== null) return finalizeStep.asPhaseStatus(stopped);
+  const acpr = await performAutoCommitAndPR(
+    taskId,
+    typeof fileContent === 'string' ? fileContent : '',
+    { outageWait: { source: 'verify_cli' } },
+  ).catch(() => ({}) as Awaited<ReturnType<typeof performAutoCommitAndPR>>);
+  prRequested = acpr.requested ? acpr.requested.autoCreatePR : true;
+  prSatisfied = !prRequested || acpr.autoPRResult?.success === true;
+  prError = acpr.autoPRResult?.error ?? acpr.error;
+  failure = publicationFailureMetadata(acpr);
+  // Lost the PR-creation lock to the HTTP save's epilogue: the PR is
+  // being made right now, so wait for it instead of blocking (task 1027).
+  if (prRequested && !prSatisfied && prError === PR_CREATION_IN_FLIGHT_ERROR) {
+    log.info({ taskId }, '[WorkflowCLIExecutor] PR creation in flight elsewhere — waiting');
+    prSatisfied = await waitForInFlightPr(taskId);
   }
+  publication = await publicationStateAfter(prisma, taskId, acpr);
+  if (publication !== 'normal') prSatisfied = false;
+  if (publication === 'normal' && prRequested && !prSatisfied) {
+    prSatisfied = await taskHasLinkedPr(taskId);
+    if (!prSatisfied) {
+      const { adoptAgentCreatedPr } = await import('../github/agent-created-pr-adoption');
+      prSatisfied = await adoptAgentCreatedPr(taskId);
+    }
+  }
+  const filesChanged = acpr.autoCommitResult?.filesChanged;
+  noChangeCompletion =
+    (publication === 'normal' &&
+      prRequested &&
+      !prSatisfied &&
+      isNoChangeCompletion({
+        errorBlob: `${acpr.autoPRResult?.error ?? ''} ${acpr.autoCommitResult?.error ?? ''} ${acpr.error ?? ''}`,
+        filesChanged,
+      })) ||
+    (await shortcut.shortcutConfirmsNoChange(taskId, publication, filesChanged));
   if (publication === 'waiting') {
     // GitHub outage: hold, with no block and no retry count; the resume loop publishes.
     const actor = transition.role as TransitionActor;

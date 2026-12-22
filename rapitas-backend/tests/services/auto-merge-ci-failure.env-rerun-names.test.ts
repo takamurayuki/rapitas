@@ -212,6 +212,21 @@ describe('handleCiFailure — 同名チェックと実工程名', () => {
   });
 });
 
+describe('handleCiFailure — gh run rerun の拒否', () => {
+  test('gh run rerun が拒否される → 記録せず ci_repair に回すこと', async () => {
+    mockReadPrChecks.mockResolvedValue([
+      { name: 'Build (ubuntu-latest)', bucket: 'fail', link: link(900, 1) },
+    ]);
+    ghLogs = { '1': APT_LOG };
+    ghRerunFails = true;
+
+    await handleCiFailure(candidate, ['Build (ubuntu-latest)'], tryHandleConflictFalse);
+
+    expect(mockRecordTransition).not.toHaveBeenCalled();
+    expect(mockAttemptCiRepair).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('handleCiFailure — DIRTY 委譲と環境再実行の順序', () => {
   test('DIRTY 委譲で処理済み → 環境再実行より先に戻り gh を呼ばないこと', async () => {
     mockReadPrChecks.mockResolvedValue([

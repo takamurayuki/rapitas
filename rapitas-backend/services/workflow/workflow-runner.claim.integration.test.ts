@@ -189,6 +189,25 @@ describe('short writes live inside the claim transaction', () => {
   });
 });
 
+describe('a hand-back that arrives while the runner is inside advance', () => {
+  test('finds the item claimed: lost, and the runner closes the item itself', async () => {
+    await db.task.update({ where: { id: taskId }, data: { workflowStatus: 'implement' } });
+    let during: { result: string } | null = null;
+    duringPhase = async () => {
+      await db.task.update({
+        where: { id: taskId },
+        data: { status: 'in-progress', workflowStatus: 'verify_done' },
+      });
+      during = await handBackAwaitingCiItems(db as never, taskId, [itemId]);
+      await merged(); // lets the loop finish on its next pass
+    };
+    await runRunner();
+    expect(during).toEqual({ result: 'lost' });
+    expect(await itemRow()).toMatchObject({ status: 'completed' });
+    expect((await itemRow()).currentPhase).not.toBe('awaiting_ci');
+  });
+});
+
 describe('shutdown', () => {
   const stopWith = async (): Promise<void> => {
     const runner = WorkflowRunner.getInstance() as unknown as {
