@@ -22,6 +22,8 @@ import {
 } from './prompt-comparison-store';
 import { buildComparisonSummary } from './prompt-comparison-metrics';
 import { getComparisonModel } from '../../ai/model-tier-table/pinned-roles';
+
+export { getComparisonModel };
 import type {
   ComparisonArm,
   ComparisonCell,

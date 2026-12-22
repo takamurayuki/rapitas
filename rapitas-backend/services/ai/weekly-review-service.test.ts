@@ -10,7 +10,11 @@ import { describe, it, expect, mock, afterEach } from 'bun:test';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { setModelOverridesDirForTest } from './model-tier-table/model-overrides-store';
+import {
+  setModelOverridesDirForTest,
+  writeModelOverrides,
+} from './model-tier-table/model-overrides-store';
+import { MODEL_TIER_TABLE } from './model-tier-table/tier-table-data';
 import type { WeeklyAggregate } from './weekly-review-service';
 
 const mockGetAuxAiMode = mock(() => 'api' as 'api' | 'cli' | 'off');
@@ -379,6 +383,53 @@ describe('generateWeeklyReview', () => {
     const data = created.data as { summary: string; modelUsed: string };
     expect(data.modelUsed).toBe('fallback');
     expect(data.summary).toContain('活動がありませんでした');
+  });
+
+  it('records the model it actually called even when a newer haiku appears mid-call', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'weekly-switch-'));
+    setModelOverridesDirForTest(dir);
+    try {
+      mockGetAuxAiMode.mockReset();
+      mockGetAuxAiMode.mockImplementation(() => 'api');
+      mockGetApiKeyForProvider.mockImplementation(() => Promise.resolve('sk-test-key'));
+      mockAnthropicCreate.mockClear();
+      mockAnthropicCreate.mockImplementation(() => {
+        // The daily switch lands while the reply is being generated.
+        const haiku = MODEL_TIER_TABLE.find((e) => e.modelId === 'claude-haiku-5-5')!;
+        writeModelOverrides([{ ...haiku, modelId: 'claude-haiku-5-6', aliases: [] }]);
+        return Promise.resolve({ content: [{ type: 'text', text: 'ok' }] });
+      });
+      const created: { data?: unknown } = {};
+      const prisma = makePrismaMock({
+        task: {
+          findMany: mock(() =>
+            Promise.resolve([
+              {
+                title: 'A',
+                completedAt: new Date('2026-04-07T10:00:00Z'),
+                actualHours: 1,
+                estimatedHours: 1,
+                theme: null,
+              },
+            ]),
+          ),
+        },
+        weeklyReview: {
+          findFirst: mock(() => Promise.resolve(null)),
+          create: mock((args: { data: unknown }) => {
+            created.data = args.data;
+            return Promise.resolve({ id: 3, ...args.data });
+          }),
+        },
+      });
+      await generateWeeklyReview(prisma, weekStart);
+      const sent = (mockAnthropicCreate.mock.calls[0] as unknown as [{ model: string }])[0].model;
+      expect(sent).toBe('claude-haiku-5-5');
+      expect((created.data as { modelUsed: string }).modelUsed).toBe(sent);
+    } finally {
+      setModelOverridesDirForTest(null);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('aggregates, calls Claude, and persists a real review for a non-empty week', async () => {

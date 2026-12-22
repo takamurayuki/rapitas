@@ -304,8 +304,8 @@ export async function generateWeeklyReview(
     });
   }
 
-  const prompt = buildPrompt(aggregate);
-  const summary = await callClaudeForReview(prompt);
+  const modelUsed = getWeeklyReviewModel(); // resolved once: the call and the saved record must name one model
+  const summary = await callClaudeForReview(buildPrompt(aggregate), modelUsed);
 
   log.info(
     { weekStart: targetWeekStart, taskCount: aggregate.totalCompletedCount },
@@ -318,7 +318,7 @@ export async function generateWeeklyReview(
       weekEnd: aggregate.weekEnd,
       summary,
       stats: JSON.stringify(aggregate),
-      modelUsed: getWeeklyReviewModel(),
+      modelUsed,
     },
   });
 }
