@@ -252,4 +252,19 @@ describe('resolveVerifyPhaseStatus — 回収経路でも陪審を通す', () =>
     // The gate itself skips an artifact the HTTP save already judged.
     expect(fallbackJury).toHaveBeenCalledTimes(1);
   });
+
+  test('workflow-cli-executor-verify-gate.ts の publishReviewedVerify 呼び出し: 陪審は常に commit/PR より先に走り、PR が紐付く場合も同じ順序になる（if 除去後も workflow-cli-executor-verify-publish の公開処理が無条件に走る）', async () => {
+    const order: string[] = [];
+    fallbackJury.mockImplementationOnce((async () => {
+      order.push('jury');
+      return { stop: false };
+    }) as never);
+    autoCommit.mockImplementationOnce((async () => {
+      order.push('commit');
+      return { autoPRResult: { success: true } };
+    }) as never);
+    linkedPr.mockResolvedValue(true);
+    await resolveVerifyPhaseStatus(params());
+    expect(order).toEqual(['jury', 'commit']);
+  });
 });
