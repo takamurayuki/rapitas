@@ -6,7 +6,16 @@
  * or broken file means "shipped defaults only". Not responsible for merging
  * rows into the table (tier-table.ts) or for deciding which rows to add.
  */
-import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import {
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs';
 import { dirname, join } from 'path';
 import { createLogger } from '../../../config/logger';
 import { getCycleLogFilePath } from '../../observability/cycle-event-logger';
@@ -131,24 +140,39 @@ function parseOverrides(text: string, path: string): ModelTierEntry[] {
  */
 export function readModelOverrides(): ModelOverrides {
   const path = getModelOverridesPath();
-  let signature: string;
+  // Open first and inspect the open descriptor: checking by path and then reading
+  // by path would let the file change in between (js/file-system-race).
+  let fd: number;
   try {
-    const stat = statSync(path);
-    signature = `${generation}:${path}:${stat.mtimeMs}:${stat.size}`;
-  } catch {
-    // Absent file is the normal "shipped defaults" state; not an error.
-    cached = { entries: [], signature: `${generation}:none` };
+    fd = openSync(path, 'r');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'unknown';
+    if (code === 'ENOENT') {
+      // Absent file is the normal "shipped defaults" state; not an error.
+      cached = { entries: [], signature: `${generation}:none` };
+      return cached;
+    }
+    const signature = `${generation}:open-error:${code}`;
+    if (cached?.signature === signature) return cached;
+    log.error({ path, err }, 'model-overrides: cannot open, using shipped defaults only');
+    cached = { entries: [], signature };
     return cached;
   }
-  if (cached && cached.signature === signature) return cached;
-  let entries: ModelTierEntry[] = [];
   try {
-    entries = parseOverrides(readFileSync(path, 'utf8'), path);
-  } catch (err) {
-    log.error({ path, err }, 'model-overrides: unreadable, using shipped defaults only');
+    const stat = fstatSync(fd);
+    const signature = `${generation}:${path}:${stat.mtimeMs}:${stat.size}`;
+    if (cached && cached.signature === signature) return cached;
+    let entries: ModelTierEntry[] = [];
+    try {
+      entries = parseOverrides(readFileSync(fd, 'utf8'), path);
+    } catch (err) {
+      log.error({ path, err }, 'model-overrides: unreadable, using shipped defaults only');
+    }
+    cached = { entries, signature };
+    return cached;
+  } finally {
+    closeSync(fd);
   }
-  cached = { entries, signature };
-  return cached;
 }
 
 /**
