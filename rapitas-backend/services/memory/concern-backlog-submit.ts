@@ -14,6 +14,7 @@ import { findSaturatedTheme, findNearDuplicate, CONCERN_NEARDUP_JACCARD } from '
 import { resolveTaskThemeId, resolveDefaultThemeId } from './theme-resolution';
 import { resolveFiling } from './concern-recurrence-policy';
 import { checkConcernStillRelevant } from './concern-relevance-check';
+import { captureCitationTag } from './concern-review-snapshot';
 import {
   normalizeConcernType,
   normalizeConcernSeverity,
@@ -202,6 +203,12 @@ export async function submitConcern(input: SubmitConcernInput): Promise<ConcernF
   if (themeId == null) {
     if (input.originTaskId != null) themeId = await resolveTaskThemeId(input.originTaskId);
     if (themeId == null) themeId = await resolveDefaultThemeId();
+  }
+
+  // The promoter compares these lines with the origin task's merged head (task 2215).
+  if (input.source === 'adversarial_review_out_of_criteria' && input.originTaskId != null) {
+    const cite = await captureCitationTag(input.originTaskId, input.location);
+    if (cite) tags.push(cite);
   }
 
   const entry = await prisma.knowledgeEntry.create({
