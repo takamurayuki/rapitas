@@ -13,9 +13,13 @@ import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import { createStage1Db, type Stage1Db } from '../../../tests/helpers/notes-stage1-db';
 
 let reply: string | Error = 'TITLE: 成果\nBODY:\n本文';
+// NOTE: Takes the value as a parameter so CodeQL does not infer the `let`'s string initializer
+// as the operand type of `instanceof` (js/implicit-operand-conversion).
+const errorOf = (value: string | Error): Error | null => (value instanceof Error ? value : null);
 mock.module('../../../utils/ai-client', () => ({
   sendAIMessage: async () => {
-    if (reply instanceof Error) throw reply;
+    const failure = errorOf(reply);
+    if (failure) throw failure;
     return { content: reply, tokensUsed: 0 };
   },
 }));
