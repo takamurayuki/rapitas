@@ -253,7 +253,7 @@ describe('resolveVerifyPhaseStatus — 回収経路でも陪審を通す', () =>
     expect(fallbackJury).toHaveBeenCalledTimes(1);
   });
 
-  test('陪審は常に commit/PR より先に1回だけ走り、PR が紐付く場合も同じ順序になる', async () => {
+  test('workflow-cli-executor-verify-gate.ts の publishReviewedVerify 呼び出し: 陪審は常に commit/PR より先に走り、PR が紐付く場合も同じ順序になる（if 除去後も workflow-cli-executor-verify-publish の公開処理が無条件に走る）', async () => {
     const order: string[] = [];
     fallbackJury.mockImplementationOnce((async () => {
       order.push('jury');
