@@ -686,3 +686,5 @@ scripts/analysis/rework/rework-line-edge.test.ts
 services/workflow/phase-critic/phase-critic-gate.context.test.ts
 services/workflow/workflow-researcher-context.exhausted.test.ts
 services/workflow/workflow-planner-context.exhausted.test.ts
+services/ai/model-tier-table/model-family.test.ts
+services/ai/model-tier-table/model-overrides-store.test.ts

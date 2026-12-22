@@ -7,6 +7,8 @@
  * through here. Not responsible for name heuristics (tier-classifier.ts keeps
  * those for unregistered ids) or for choosing a model (seat-planner.ts).
  */
+import { latestOfFamily } from './model-family';
+import { readModelOverrides } from './model-overrides-store';
 import { MODEL_TIER_TABLE } from './tier-table-data';
 import type { ModelTierEntry, ModelVendor, RoleSuitability, TableTier } from './tier-table-types';
 
@@ -35,10 +37,43 @@ function normalise(modelId: string): string {
     .replace(/^anthropic\./, '');
 }
 
-const BY_ID = new Map<string, ModelTierEntry>();
-for (const entry of MODEL_TIER_TABLE) {
-  BY_ID.set(normalise(entry.modelId), entry);
-  for (const alias of entry.aliases) BY_ID.set(normalise(alias), entry);
+/** Effective table: shipped defaults with model-overrides.json layered on top. */
+interface EffectiveTable {
+  signature: string;
+  rows: readonly ModelTierEntry[];
+  byId: ReadonlyMap<string, ModelTierEntry>;
+}
+
+let effective: EffectiveTable | null = null;
+
+/**
+ * The table lookups run against: shipped rows plus the overrides file.
+ *
+ * A row whose modelId is also shipped replaces it in place; new rows follow
+ * the shipped ones. Aliases are indexed shipped-first so an override row that
+ * takes an alias (`sonnet`) wins it. Rebuilt only when the file changes.
+ *
+ * @returns Rows in table order and the id/alias index / 表の順の行と索引
+ */
+export function getEffectiveTable(): EffectiveTable {
+  const overrides = readModelOverrides();
+  if (effective && effective.signature === overrides.signature) return effective;
+  const latest = new Map<string, ModelTierEntry>();
+  for (const row of overrides.entries) latest.set(normalise(row.modelId), row);
+  const shippedIds = new Set(MODEL_TIER_TABLE.map((e) => normalise(e.modelId)));
+  const rows = [
+    ...MODEL_TIER_TABLE.map((e) => latest.get(normalise(e.modelId)) ?? e),
+    ...[...latest.entries()].filter(([id]) => !shippedIds.has(id)).map(([, row]) => row),
+  ];
+  const byId = new Map<string, ModelTierEntry>();
+  const index = (entry: ModelTierEntry) => {
+    byId.set(normalise(entry.modelId), entry);
+    for (const alias of entry.aliases) byId.set(normalise(alias), entry);
+  };
+  rows.filter((r) => !latest.has(normalise(r.modelId))).forEach(index);
+  rows.filter((r) => latest.has(normalise(r.modelId))).forEach(index);
+  effective = { signature: overrides.signature, rows, byId };
+  return effective;
 }
 
 /**
@@ -52,7 +87,7 @@ for (const entry of MODEL_TIER_TABLE) {
  */
 export function findModelEntry(modelId: string | null | undefined): ModelTierEntry | null {
   if (!modelId) return null;
-  return BY_ID.get(normalise(modelId)) ?? null;
+  return getEffectiveTable().byId.get(normalise(modelId)) ?? null;
 }
 
 /**
@@ -207,10 +242,21 @@ export function seatableEntries(opts: {
   cliOnly?: boolean;
 }): ModelTierEntry[] {
   const vendors = new Set(opts.vendors);
-  return MODEL_TIER_TABLE.filter(
+  return getEffectiveTable().rows.filter(
     (e) =>
       e.status === 'current' && vendors.has(e.vendor) && (!opts.cliOnly || cliRouteOf(e) !== null),
   );
+}
+
+/**
+ * Newest current row of a vendor's family in the effective table.
+ *
+ * @param vendor - Vendor / 提供元
+ * @param family - Family such as `sonnet` / 系統
+ * @returns The row, or null when the family is unknown / 無ければ null
+ */
+export function latestModelInFamily(vendor: ModelVendor, family: string): ModelTierEntry | null {
+  return latestOfFamily(getEffectiveTable().rows, vendor, family);
 }
 
 export { MODEL_TIER_TABLE };
