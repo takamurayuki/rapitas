@@ -7,6 +7,10 @@
  * covered by the manual smoke check in verify.md).
  */
 import { describe, it, expect, mock, afterEach } from 'bun:test';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { setModelOverridesDirForTest } from './model-tier-table/model-overrides-store';
 import type { WeeklyAggregate } from './weekly-review-service';
 
 const mockGetAuxAiMode = mock(() => 'api' as 'api' | 'cli' | 'off');
@@ -304,6 +308,24 @@ describe('callClaudeForReview', () => {
     expect(mockAnthropicCreate).toHaveBeenCalled();
   });
 
+  it('uses the newest haiku of the effective table when no model is passed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'weekly-model-'));
+    setModelOverridesDirForTest(dir);
+    try {
+      mockGetAuxAiMode.mockImplementation(() => 'api');
+      mockGetApiKeyForProvider.mockImplementation(() => Promise.resolve('sk-test-key'));
+      mockAnthropicCreate.mockImplementation(() =>
+        Promise.resolve({ content: [{ type: 'text', text: 'ok' }] }),
+      );
+      await callClaudeForReview('prompt');
+      const args = mockAnthropicCreate.mock.calls[0] as unknown as [{ model: string }];
+      expect(args[0].model).toBe('claude-haiku-5-5');
+    } finally {
+      setModelOverridesDirForTest(null);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('throws when no API key is configured (db and env both empty)', async () => {
     mockGetAuxAiMode.mockImplementation(() => 'api');
     mockGetApiKeyForProvider.mockImplementation(() => Promise.resolve(null));
@@ -392,6 +414,7 @@ describe('generateWeeklyReview', () => {
     const result = await generateWeeklyReview(prisma, weekStart);
     expect((created.data as { summary: string }).summary).toBe('今週も頑張りました');
     expect((result as { summary: string }).summary).toBe('今週も頑張りました');
+    expect((created.data as { modelUsed: string }).modelUsed).toBe('claude-haiku-5-5');
   });
 });
 

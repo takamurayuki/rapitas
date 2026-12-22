@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { setModelOverridesDirForTest } from '../../ai/model-tier-table/model-overrides-store';
 
 const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../../config/logger', () => ({
@@ -179,10 +180,13 @@ describe('runPromptComparison — lock', () => {
 
 describe('runPromptComparison — completion', () => {
   it('writes a done record readable via readComparisonRecord', async () => {
+    setModelOverridesDirForTest(tmpDir); // keep a live model-overrides.json out of the expectation
     await runPromptComparison({ evolutionId: 7, sampleTaskIds: [810, 811] });
+    setModelOverridesDirForTest(null);
     const record = readComparisonRecord(7);
     expect(record?.status).toBe('done');
     expect(record?.arms).toHaveLength(4);
+    expect(record?.modelName).toBe('claude-sonnet-5-5'); // newest sonnet of the effective table
   });
 
   it('runs all 4 cells x 2 samples = 8 shadow executions by default', async () => {
