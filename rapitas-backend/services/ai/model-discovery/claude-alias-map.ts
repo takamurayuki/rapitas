@@ -167,6 +167,9 @@ export async function resolveClaudeModelName(
   // A stored official id (pin, role config) whose row was deprecated reads as its successor.
   const moved = movedAliasOwner(family);
   if (moved && moved !== modelId && findModelEntry(modelId)?.status === 'deprecated') return moved;
+  // NOTE: Once the alias has moved, an expired learned id must not hand the bare alias back —
+  // the CLI could resolve it to the old release; the official id is passed as is.
+  if (moved) return modelId;
   const found = await lookupClaudeAlias(family);
   if (found.status !== 'expired' || found.model !== modelId) return modelId;
   log.warn(

@@ -240,3 +240,54 @@ describe('TTL boundary and read timeout', () => {
     expect(await resolveClaudeModelName('sonnet', {})).toBe(NEW);
   });
 });
+
+describe('moved alias: the new official id survives an expired learned value', () => {
+  const stale = () => learned(NEW, 7 * DAY + 1);
+  const pinTo = (model: string) =>
+    rows.push({
+      correlationId: 'route_9_verifier',
+      eventType: 'model_route_pin',
+      payload: {
+        role: 'verifier',
+        decision: { recommendedModel: model, recommendedTier: 'standard', reason: 'pinned' },
+      },
+      createdAt: new Date(),
+    });
+
+  test('scene1: a jury seat id is kept when its learned value is 7 days + 1 ms old', async () => {
+    switchTo56();
+    stale();
+    const { reviewers, verifier } = assignSeats({
+      providers: ['claude'],
+      auxMode: 'cli',
+      executorModel: NEW,
+    });
+    for (const seat of [...reviewers, verifier]) {
+      if (seat.model === NEW) expect(await resolveClaudeModelName(seat.model, {})).toBe(NEW);
+    }
+  });
+  test('scene1: a current pin to 5.6 is kept and resolved to the official id', async () => {
+    switchTo56();
+    stale();
+    pinTo(NEW);
+    const got = await getStableSmartRoute(9, 'verifier', {});
+    expect(got.recommendedModel).toBe(NEW);
+    expect(await resolveClaudeModelName(got.recommendedModel, {})).toBe(NEW);
+  });
+  test('scene1: a role config saved as 5.6 stays 5.6 with an expired learned value', async () => {
+    switchTo56();
+    stale();
+    expect(await resolveClaudeModelName(NEW, {})).toBe(NEW);
+  });
+  test('scene1: a stored 5.6 stays 5.6 when the learned read fails or hangs', async () => {
+    switchTo56();
+    readMode = 'throw';
+    expect(await resolveClaudeModelName(NEW, {})).toBe(NEW);
+    readMode = 'hang';
+    expect(await resolveClaudeModelName(NEW, {})).toBe(NEW);
+  });
+  test('scene2: without overrides an expired official id still relearns via the alias', async () => {
+    learned(OLD, 7 * DAY + 1);
+    expect(await resolveClaudeModelName(OLD, {})).toBe('sonnet');
+  });
+});
