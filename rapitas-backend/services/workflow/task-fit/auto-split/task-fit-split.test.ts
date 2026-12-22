@@ -149,8 +149,15 @@ describe('building the parts', () => {
     expect(LINE_LIMIT_CRITERION).toContain(
       '既に300行を超えている製品のファイルは、このタスクで行数を増やさない',
     );
-    expect(LINE_LIMIT_CRITERION).toContain('このタスクの後に行う');
+    expect(LINE_LIMIT_CRITERION).toContain('このタスクの後に別のタスクで行う');
     expect(LINE_LIMIT_CRITERION).not.toContain('このタスクを依存させ');
+  });
+
+  // NOTE: Verifiers read "file a split task" as a requirement even when no large file grew,
+  // and held 2126 and 2202 (2026-12-22) as unverified for want of a split task.
+  it('keeps the split out of the criteria so a missing split task is not a failure', () => {
+    expect(LINE_LIMIT_CRITERION).toContain('分割はこのタスクの完了条件に含まない');
+    expect(LINE_LIMIT_CRITERION).not.toContain('起票し');
   });
 
   // NOTE: 1827 was bounced (2026-12-07) because registering its new tests grew
