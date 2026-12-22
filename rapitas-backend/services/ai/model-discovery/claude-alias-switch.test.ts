@@ -47,6 +47,7 @@ const { getStableSmartRoute, _resetStableRouteCache } = await import('../model-r
 const { useScratchDir } = await import('./new-model-discovery.fixtures');
 const { writeModelOverrides } = await import('../model-tier-table/model-overrides-store');
 const { MODEL_TIER_TABLE } = await import('../model-tier-table/tier-table');
+const { assignSeats } = await import('../../agents/verification/jury-seats');
 
 type Scratch = ReturnType<typeof useScratchDir>;
 let scratch: Scratch | null = null;
@@ -160,5 +161,20 @@ describe('scene 3: pin made before the switch', () => {
     pin('some-unlisted-model');
     const got = await getStableSmartRoute(9, 'verifier', {});
     expect(got.recommendedModel).toBe('some-unlisted-model');
+  });
+});
+
+describe('scene 3 read failure and jury seats', () => {
+  test('a failing pin read routes fresh to 5.6', async () => {
+    switchTo56();
+    readMode = 'throw';
+    const got = await getStableSmartRoute(9, 'verifier', {});
+    expect(got.recommendedModel).toBe(NEW);
+  });
+  test('scene1: jury seat model is the current official id', () => {
+    switchTo56();
+    const { reviewers, verifier } = assignSeats({ providers: ['claude'], auxMode: 'cli' });
+    const models = [...reviewers, verifier].map((s) => s.model);
+    expect(models).not.toContain(OLD);
   });
 });
