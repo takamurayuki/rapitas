@@ -8,6 +8,7 @@
  * off anywhere — a dropped connection, a lost response — finishes on the
  * next run with nothing duplicated and nothing missing.
  */
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { Note } from '@/stores/note/note-types';
 import { INITIAL_RECORD, type MigrationRecord } from '@/stores/note/note-migration-record';
@@ -248,5 +249,62 @@ describe('a resolve whose response was lost', () => {
     expect(resumed.status).toBe('needsDecision');
     if (resumed.status !== 'needsDecision') return;
     expect(resumed.diffs.map((d) => d.id)).toEqual(['b']);
+  });
+});
+
+describe('the linking phase', () => {
+  it('writes the linking phase before sending links', async () => {
+    const server = createFakeNoteServer();
+    const events: string[] = [];
+    const deps = depsFor(server, [local('n', { linkedTaskIds: [7] })]);
+    const api = {
+      ...deps.api,
+      importLinks: (...args: Parameters<RunDeps['api']['importLinks']>) => {
+        events.push(`links(phase=${record.phase})`);
+        return deps.api.importLinks(...args);
+      },
+    };
+    const traced = {
+      ...records,
+      write: (next: MigrationRecord) => {
+        if (next.phase === 'linking') events.push('write:linking');
+        return records.write(next);
+      },
+    };
+    await runMigration({ ...deps, api, records: traced });
+    expect(events.indexOf('write:linking')).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf('write:linking')).toBeLessThan(
+      events.findIndex((e) => e.startsWith('links')),
+    );
+    expect(events.find((e) => e.startsWith('links'))).toBe('links(phase=linking)');
+  });
+
+  it('does not send links for blocked notes', async () => {
+    const server = createFakeNoteServer();
+    const sent: string[] = [];
+    const deps = depsFor(server, [local('b', { linkedTaskIds: [7] })]);
+    const api = {
+      ...deps.api,
+      importNotes: async (...args: Parameters<RunDeps['api']['importNotes']>) => {
+        const res = await deps.api.importNotes(...args);
+        return { ...res, conflictIds: args[0].map((n) => n.id) };
+      },
+      importLinks: async (...args: Parameters<RunDeps['api']['importLinks']>) => {
+        for (const l of args[0]) sent.push(l.noteId);
+        return deps.api.importLinks(...args);
+      },
+    };
+    await runMigration({ ...deps, api });
+    expect(sent).not.toContain('b');
+  });
+});
+
+describe('js/useless-assignment-to-local (CodeQL #1560)', () => {
+  it('does not assign the linking write result that is re-read right after', () => {
+    const source = readFileSync('src/components/note/migration/note-migration-runner.ts', 'utf-8');
+    expect(source).not.toMatch(
+      /record\s*=\s*deps\.records\.write\(\{\s*\.\.\.record,\s*phase:\s*'linking'/,
+    );
+    expect(source).toMatch(/deps\.records\.write\(\{\s*\.\.\.record,\s*phase:\s*'linking'/);
   });
 });
