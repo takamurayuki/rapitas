@@ -36,6 +36,7 @@ mock.module('../core/orchestrator-instance', () => ({ orchestrator: {} }));
 
 const { createTask } = await import('./task-mutations');
 const { bulkApproveRoutes } = await import('../../routes/agents/approvals/bulk-approve-handler');
+const { approveRoutes } = await import('../../routes/agents/approvals/approve-handler');
 const { developerModeAnalyzeRoute } =
   await import('../../routes/system/developer-mode/analyze-route');
 const { templatesRoutes } = await import('../../routes/organization/templates');
@@ -107,35 +108,50 @@ describe('createTask with parentId', () => {
 });
 
 describe('approval', () => {
-  test('createSubtasksInTransaction children inherit goal and milestone', async () => {
+  async function seedProposal() {
     const link = await seedGoal();
     const parent = await seedParent(link);
     const config = await db.developerModeConfig.create({ data: { taskId: parent.id } });
+    const subtasks = ['承認の子1', '承認の子2'].map((title) => ({
+      title,
+      description: 'd',
+      priority: 'low',
+    }));
     const approval = await db.approvalRequest.create({
       data: {
         configId: config.id,
         requestType: 'subtask_creation',
         title: 't',
-        proposedChanges: JSON.stringify({
-          subtasks: [
-            { title: '承認の子1', description: 'd', priority: 'low' },
-            { title: '承認の子2', description: 'd', priority: 'low' },
-          ],
-        }),
+        proposedChanges: JSON.stringify({ subtasks }),
       },
     });
-    const app = new Elysia().use(bulkApproveRoutes);
-    const res = await app.handle(
-      new Request('http://localhost/bulk-approve', {
+    return { link, parentId: parent.id, approvalId: approval.id };
+  }
+
+  const post = (routes: Elysia, path: string, body: unknown) =>
+    new Elysia().use(routes).handle(
+      new Request(`http://localhost${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: [approval.id] }),
+        body: JSON.stringify(body),
       }),
     );
+
+  test('createSubtasksInTransaction children inherit goal and milestone', async () => {
+    const { link, parentId, approvalId } = await seedProposal();
+    // The single approval entry, approve-handler.ts.
+    const res = await post(approveRoutes, `/${approvalId}/approve`, {});
+    expect(res.status).toBe(200);
+    expect(await childrenOf(parentId)).toEqual([link, link]);
+  });
+
+  test('bulk approval children inherit goal and milestone', async () => {
+    const { link, parentId, approvalId } = await seedProposal();
+    const res = await post(bulkApproveRoutes, '/bulk-approve', { ids: [approvalId] });
     expect(await res.json()).toEqual({
-      results: [{ id: approval.id, success: true, createdCount: 2 }],
+      results: [{ id: approvalId, success: true, createdCount: 2 }],
     });
-    expect(await childrenOf(parent.id)).toEqual([link, link]);
+    expect(await childrenOf(parentId)).toEqual([link, link]);
   });
 });
 
