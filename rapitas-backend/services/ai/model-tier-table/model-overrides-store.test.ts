@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -272,5 +273,71 @@ describe('データディレクトリと履歴', () => {
     expect(readFileSync(join(dir, 'model-overrides-history.ndjson'), 'utf8').endsWith('\n')).toBe(
       true,
     );
+  });
+});
+
+describe('作業用コピーからの本番データへの書き込み', () => {
+  const originalCwd = process.cwd();
+  // Production-shaped, but under the scratch dir: the real data directory is never a target here.
+  const prodDir = () => join(dir, 'rapitas-desktop', '.data');
+  const history = () => ({ fromModelId: 'a', toModelId: 'b', role: 'table' });
+
+  const enterWorkingCopy = (folder: string) => {
+    const copy = join(dir, folder, 'x');
+    mkdirSync(copy, { recursive: true });
+    process.chdir(copy);
+  };
+
+  // Restored before the outer afterEach removes `dir`: Windows cannot delete the cwd.
+  afterEach(() => process.chdir(originalCwd));
+
+  test('refuses overrides write from a .worktrees cwd', () => {
+    setModelOverridesDirForTest(prodDir());
+    enterWorkingCopy('.worktrees');
+    expect(() => writeModelOverrides([sonnet56])).toThrow();
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(existsSync(prodDir())).toBe(false);
+  });
+
+  test('refuses history append from a .verification-logs cwd', () => {
+    setModelOverridesDirForTest(prodDir());
+    enterWorkingCopy('.verification-logs');
+    expect(() => appendModelOverrideHistory(history())).toThrow();
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(existsSync(prodDir())).toBe(false);
+  });
+
+  test('keeps existing files untouched on refusal', () => {
+    mkdirSync(prodDir(), { recursive: true });
+    const list = join(prodDir(), MODEL_OVERRIDES_FILE);
+    const log = join(prodDir(), 'model-overrides-history.ndjson');
+    writeFileSync(list, '{"version":1,"entries":[]}');
+    writeFileSync(log, '{"torn":');
+    setModelOverridesDirForTest(prodDir());
+    enterWorkingCopy('.worktrees');
+    expect(() => writeModelOverrides([sonnet56])).toThrow();
+    expect(() => appendModelOverrideHistory(history())).toThrow();
+    expect(readFileSync(list, 'utf8')).toBe('{"version":1,"entries":[]}');
+    expect(readFileSync(log, 'utf8')).toBe('{"torn":');
+    expect(readdirSync(prodDir()).sort()).toEqual([
+      'model-overrides-history.ndjson',
+      MODEL_OVERRIDES_FILE,
+    ]);
+  });
+
+  test('refuses an empty entries write too', () => {
+    setModelOverridesDirForTest(prodDir());
+    enterWorkingCopy('.worktrees');
+    expect(() => writeModelOverrides([])).toThrow();
+    expect(existsSync(prodDir())).toBe(false);
+  });
+
+  test('allows scratch writes from a working copy', () => {
+    enterWorkingCopy('.worktrees');
+    writeModelOverrides([sonnet56]);
+    appendModelOverrideHistory(history());
+    expect(existsSync(overridesPath())).toBe(true);
+    expect(existsSync(join(dir, 'model-overrides-history.ndjson'))).toBe(true);
+    expect(error).not.toHaveBeenCalled();
   });
 });
