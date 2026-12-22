@@ -23,11 +23,12 @@ import {
   type SelfReviewInput,
   type SelfReviewResult,
 } from './self-review-runner';
+import { getAggregatorModel } from '../../ai/model-tier-table/pinned-roles';
 
 const log = createLogger('workflow:self-review-panel');
 
-/** Higher than the reviewers, lighter on the subscription limit than opus. */
-export const AGGREGATOR_MODEL = 'claude-sonnet-5-5';
+// Higher than the reviewers, lighter on the subscription limit than opus; resolved per call so a daily switch applies.
+export { getAggregatorModel };
 // NOTE: The aux CLI runs 2 calls at once, so the caller-side limits include
 // waiting for a slot. 360s + 240s stays under the implementer's 900s wait.
 export const PANEL_MEMBER_TIMEOUT_MS = 360_000;
@@ -164,7 +165,7 @@ export async function runSelfReviewPanel(
     };
     const reply = await within(
       call(
-        AGGREGATOR_MODEL,
+        getAggregatorModel(),
         buildAggregatorPrompt(candidates, input.diffText),
         PANEL_CLI_TIMEOUT_MS,
       ),

@@ -21,6 +21,9 @@ import {
   writeComparisonRecord,
 } from './prompt-comparison-store';
 import { buildComparisonSummary } from './prompt-comparison-metrics';
+import { getComparisonModel } from '../../ai/model-tier-table/pinned-roles';
+
+export { getComparisonModel };
 import type {
   ComparisonArm,
   ComparisonCell,
@@ -33,9 +36,6 @@ const log = createLogger('self-learning:comparison-runner');
 
 /** Default cost ceiling for one comparison run when the caller does not specify one. */
 export const DEFAULT_COMPARISON_BUDGET_USD = 3;
-
-/** Default model used for shadow executions (matches the fixture modelName in prompt-comparison-store.test.ts). */
-export const DEFAULT_COMPARISON_MODEL = 'claude-sonnet-5';
 
 const ARMS: readonly ComparisonArm[] = ['current', 'candidate'];
 const KNOWLEDGE_CONDITIONS: readonly KnowledgeCondition[] = ['with', 'without'];
@@ -256,7 +256,7 @@ export async function runPromptComparison(
   });
   const role = evolution?.basePromptKey?.replace(/^workflow_role_/, '') ?? 'unknown';
   const afterPrompt = evolution?.afterPrompt ?? '';
-  const modelName = DEFAULT_COMPARISON_MODEL;
+  const modelName = getComparisonModel(); // newest sonnet of the effective table
   const budgetUsd = options.budgetUsd ?? DEFAULT_COMPARISON_BUDGET_USD;
 
   beginComparisonRun({
