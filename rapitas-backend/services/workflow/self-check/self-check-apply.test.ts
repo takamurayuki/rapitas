@@ -275,3 +275,50 @@ describe('hold section outside the held cycle', () => {
     expect(md).toBe('');
   });
 });
+
+describe('title handling around the evaluation', () => {
+  test('proceeds when the task is missing', async () => {
+    const h = harness({ readTask: async () => null });
+    expect(await applySelfCheckHandoff(1, h.deps)).toBe('proceed');
+    expect(h.log.cas).toEqual([]);
+  });
+
+  test('fails closed with stop when evaluation throws', async () => {
+    const h = harness({
+      latestJob: async () => {
+        throw new Error('db');
+      },
+    });
+    const stages: string[] = [];
+    const failClosed = async (_t: number, stage: string) => {
+      stages.push(stage);
+    };
+    expect(await applySelfCheckHandoff(1, h.deps, failClosed)).toBe('stop');
+    expect(stages).toEqual(['evaluate']);
+  });
+
+  test('passes the task title to the hold record', async () => {
+    const causes = ['self_check_hold', 'self_check_hold'];
+    const h = harness(
+      {
+        readTask: async () => ({
+          title: 'Distinct title',
+          workflowStatus: 'in_progress',
+          acceptanceCriteria: JSON.stringify(CRITERIA),
+          description: null,
+        }),
+      },
+      { status: 'in_progress', causes },
+    );
+    expect(await applySelfCheckHandoff(1, h.deps)).toBe('stop');
+    expect(h.log.questions.join('\n')).toContain('Distinct title');
+  });
+});
+
+describe('js/useless-assignment-to-local (CodeQL #1585)', () => {
+  test('title is not given an initial value that is always overwritten', async () => {
+    const source = await Bun.file(new URL('./self-check-apply.ts', import.meta.url)).text();
+    expect(source).not.toMatch(/let title = /);
+    expect(source).toMatch(/let title: string;/);
+  });
+});
