@@ -10,7 +10,11 @@
  * `system/init` report is the free source of official ids (task 1748).
  */
 import { createLogger } from '../../../config/logger';
-import { findModelEntry } from '../model-tier-table/tier-table';
+import {
+  findModelEntry,
+  getEffectiveTable,
+  MODEL_TIER_TABLE,
+} from '../model-tier-table/tier-table';
 
 const log = createLogger('model-discovery:claude-alias');
 
@@ -30,7 +34,7 @@ const READ_TIMEOUT_MS = 1_500;
 
 /** What is currently known about one alias. */
 export type ClaudeAliasLookup =
-  | { status: 'fresh' | 'expired' | 'unlisted'; model: string }
+  | { status: 'fresh' | 'expired' | 'unlisted' | 'superseded'; model: string }
   | { status: 'none' | 'unavailable' };
 
 /**
@@ -48,6 +52,20 @@ const correlation = (alias: ClaudeAlias) => `claude_alias_${alias}`;
 /** Only a tier-table row of the same family may be passed: others cannot be placed. */
 function isListed(alias: ClaudeAlias, model: string): boolean {
   return findModelEntry(model)?.modelId === model && model.startsWith(`claude-${alias}-`);
+}
+
+/**
+ * The official id that now owns an alias, when the row that shipped with it is
+ * no longer current (the daily switch deprecated it and moved the alias).
+ * Null while the alias has not moved or no current row holds it.
+ */
+function movedAliasOwner(alias: ClaudeAlias): string | null {
+  const shipped = MODEL_TIER_TABLE.find((e) => e.cliAlias === alias);
+  if (!shipped || findModelEntry(shipped.modelId)?.status === 'current') return null;
+  const owner = getEffectiveTable().rows.find(
+    (e) => e.status === 'current' && e.cliAlias === alias,
+  );
+  return owner?.modelId ?? null;
 }
 
 /**
@@ -96,6 +114,9 @@ export async function lookupClaudeAlias(alias: ClaudeAlias): Promise<ClaudeAlias
     const model = (latest?.payload as { model?: unknown } | null | undefined)?.model;
     if (!latest || typeof model !== 'string') return { status: 'none' };
     if (!isListed(alias, model)) return { status: 'unlisted', model };
+    // NOTE: A deprecated id is not a usable mapping however recent: the daily
+    // switch (task 2201) left 5.5 learned for 7 days and kept routing to it.
+    if (findModelEntry(model)?.status !== 'current') return { status: 'superseded', model };
     const age = Date.now() - new Date(latest.createdAt).getTime();
     return { status: age <= MAPPING_TTL_MS ? 'fresh' : 'expired', model };
   } catch (err) {
@@ -125,6 +146,9 @@ export async function resolveClaudeModelName(
   if (isClaudeAlias(modelId)) {
     const found = await lookupClaudeAlias(modelId);
     if (found.status === 'fresh') return found.model;
+    // NOTE: Passing the bare alias would let the CLI resolve it to the old id.
+    const moved = movedAliasOwner(modelId);
+    if (moved) return moved;
     log.warn(
       {
         ...context,
@@ -138,6 +162,9 @@ export async function resolveClaudeModelName(
   }
   const family = /^claude-(sonnet|opus|haiku)-/.exec(modelId)?.[1];
   if (!isClaudeAlias(family)) return modelId;
+  // A stored official id (pin, role config) whose row was deprecated reads as its successor.
+  const moved = movedAliasOwner(family);
+  if (moved && moved !== modelId && findModelEntry(modelId)?.status === 'deprecated') return moved;
   const found = await lookupClaudeAlias(family);
   if (found.status !== 'expired' || found.model !== modelId) return modelId;
   log.warn(

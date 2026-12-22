@@ -159,6 +159,10 @@ function satisfiesConstraints(decision: RoutingDecision, options: StableRouteOpt
   // A pin without the note was decided under other grounds: route fresh.
   if (options.reasonNote && !decision.reason?.includes(options.reasonNote)) return false;
   if (fromExcludedProvider(decision, options)) return false;
+  // NOTE: A pin to a model the table has since deprecated would keep serving it
+  // for 24 h after the daily switch; an unregistered model is left alone.
+  const pinned = findModelEntry(decision.recommendedModel);
+  if (pinned && pinned.status !== 'current') return false;
   const { minTier, hardCapTier } = options;
   if (!minTier && !hardCapTier) return true;
   if (decision.constraintShortfall) return false;
