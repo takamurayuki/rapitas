@@ -77,7 +77,7 @@ const { PANEL_EVENTS, panelCorrelationId, runSelfReviewForJob } =
   await import('../workflow/self-check/self-review-once');
 const { selfCheckCorrelationId, saveSelfCheckRecord } =
   await import('../workflow/self-check/self-check-record');
-const { AGGREGATOR_MODEL } = await import('../workflow/self-check/self-review-panel');
+const { getAggregatorModel } = await import('../workflow/self-check/self-review-panel');
 
 const finished = (status: string, stats: unknown, at = INSIDE, taskId = 1) =>
   push(PANEL_EVENTS.finished, panelCorrelationId(taskId), { taskId, status, stats }, at);
@@ -225,7 +225,7 @@ test('rows written by the real writers are counted', async () => {
           loadDiff: async () => '2|+two',
           isOff: async () => false,
           callModel: async (model) =>
-            model === AGGREGATOR_MODEL
+            model === getAggregatorModel()
               ? '{"findings":[{"sources":["c1"],"file":"a.ts","line":2,"severity":"major"}]}'
               : '{"findings":[{"summary":"x","perspective":"ordering","file":"a.ts","line":2}]}',
         },
