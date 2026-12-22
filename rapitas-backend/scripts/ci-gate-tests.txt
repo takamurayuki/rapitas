@@ -96,6 +96,9 @@ services/agents/verification/project-docs-check.test.ts
 services/agents/verification/node-script-tests.test.ts
 services/agents/verification/node-suite-summary.test.ts
 services/workflow/incident-signature-detectors.repeat-loop-t2149.test.ts
+services/workflow/incident-signature-detectors.repeat-loop-recheck-pending.test.ts
+services/workflow/self-incident-inspect-task.recheck-marks.test.ts
+services/workflow/task-iteration-budget.recheck-marks.test.ts
 services/agents/verification/format-baseline.test.ts
 tests/services/related-tests-map.test.ts
 services/agents/verification/test-triage-attribution.test.ts

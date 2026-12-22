@@ -18,6 +18,12 @@ const AWAITING_MERGE_CAUSE = 'verify_awaiting_required_merge';
 // normal repair cycle as a loop; the bounces themselves are still counted.
 const VERIFICATION_STOPPED_CAUSE = 'verification_stopped';
 
+// Mirrors auto-run/parallel/recheck/recheck-state.ts's RECHECK_PENDING_CAUSE (same reason as above).
+// The row is a durable "recheck owed" marker written by several paths (companion mark, parked-
+// selection release), so its count follows the number of parallel neighbours, not failures (task 2206).
+// theme_slot_parked / parallel_recheck_held stay counted, so a real park/release loop is still found.
+const PARALLEL_RECHECK_PENDING_CAUSE = 'parallel_recheck_pending';
+
 /** Task statuses that are terminal — a finished task can never be looping. */
 const TERMINAL_TASK_STATUSES = new Set(['done', 'cancelled', 'archived', 'completed']);
 
@@ -153,6 +159,7 @@ export function isRepairBounceCause(cause: string): boolean {
  * its repair budget (e.g. verifyRepairLimit=3 producing exactly 3 `verify_repair` bounces) must
  * not itself be misreported as a loop — only bounces beyond the caller-supplied budget are
  * flagged (task 837).
+ * `parallel_recheck_pending` marks are never counted (see {@link PARALLEL_RECHECK_PENDING_CAUSE}).
  * A terminal taskStatus (see TERMINAL_TASK_STATUSES) short-circuits to null — a finished task is
  * not "looping" even if it churned through retry cycles on the way there (mirrors
  * detectStagnation's guard; caught a false positive on #607, which completed 12s before the
@@ -193,7 +200,9 @@ export function detectRepeatLoop(input: {
   // re-authorizes one planner re-run, so replan causes are kept for the budget walk (task 1202).
   const windowed = inWindow.filter(
     (t) =>
-      t.cause !== VERIFICATION_STOPPED_CAUSE && (t.actor !== 'user' || REPLAN_CAUSES.has(t.cause)),
+      t.cause !== VERIFICATION_STOPPED_CAUSE &&
+      t.cause !== PARALLEL_RECHECK_PENDING_CAUSE &&
+      (t.actor !== 'user' || REPLAN_CAUSES.has(t.cause)),
   );
   const replanTotal = windowed.filter((t) => REPLAN_CAUSES.has(t.cause)).length;
 
