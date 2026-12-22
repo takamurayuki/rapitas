@@ -15,6 +15,8 @@ let order: string[] = [];
 let task: { isProtected: boolean } | null = { isProtected: false };
 /** Per-id overrides, for a bulk call that has to mix outcomes. */
 let tasksById: Record<number, { isProtected: boolean } | null> = {};
+/** The options the last measurement snapshot was called with. */
+let measurementOptions: unknown;
 /** What the delete throws, when something is meant to go wrong. */
 let deleteThrows: unknown = null;
 
@@ -73,19 +75,34 @@ mock.module('./task-trash', () => ({
 // run before the delete, for the same reason: the cascade leaves nothing.
 mock.module('./task-measurement-snapshot', () => ({
   TASK_MEASUREMENT_EVENT: 'task_measurement_snapshot',
-  snapshotTaskMeasurements: async () => {
+  snapshotTaskMeasurements: async (...args: unknown[]) => {
     order.push('measurements');
+    measurementOptions = args[3];
     return null;
   },
 }));
 
-const { deleteTaskWithTrash, deleteTasksWithTrash } = await import('./task-deletion');
+const { deleteTaskWithTrash, deleteTaskWithTrashInTx, deleteTasksWithTrash } =
+  await import('./task-deletion');
 
 beforeEach(() => {
   order = [];
   task = { isProtected: false };
   tasksById = {};
   deleteThrows = null;
+});
+
+describe('measurement snapshot strictness', () => {
+  test('the transaction variant makes a lost measurement fatal', async () => {
+    await deleteTaskWithTrashInTx(fakePrisma as never, 1, 'user');
+    expect(measurementOptions).toEqual({ strict: true });
+  });
+
+  test('the single-task path keeps the best-effort default', async () => {
+    measurementOptions = 'untouched';
+    await deleteTaskWithTrash(1, 'user');
+    expect(measurementOptions).toBeUndefined();
+  });
 });
 
 describe('deleteTaskWithTrash', () => {

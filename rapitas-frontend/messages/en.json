@@ -7123,6 +7123,22 @@
     "resume": "Resume",
     "delete": "Delete milestone",
     "deleteConfirm": "Delete this milestone? Its tasks are kept and simply leave the milestone.",
+    "deleteGoal": {
+      "section": "Delete goal",
+      "description": "Deletes this goal, its milestones and the tasks linked to it together.",
+      "button": "Delete goal",
+      "dialogTitle": "Delete this goal?",
+      "willGo": "What will be deleted",
+      "rowGoal": "Goal",
+      "rowMilestones": "Milestones",
+      "rowTasks": "Linked tasks",
+      "count": "{count}",
+      "noteTasks": "Tasks are deleted the same way as deleting a task on its own screen.",
+      "noteAtomic": "If any one of them cannot be deleted, nothing is deleted.",
+      "protected": "{count} protected task(s) are linked, so this goal cannot be deleted.",
+      "cancel": "Cancel",
+      "submit": "Delete"
+    },
     "unassigned": {
       "title": "Tasks not in a milestone ({count})",
       "description": "File each task under the milestone it works towards to see each milestone's progress",
