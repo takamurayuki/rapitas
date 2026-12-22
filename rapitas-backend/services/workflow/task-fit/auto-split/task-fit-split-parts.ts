@@ -21,9 +21,12 @@ export const TEST_SCOPE_CRITERION =
 // NOTE: A file already over the limit must not grow, and its split comes AFTER this task
 // (user decision, 2026-12-16). The earlier "this task depends on the split" order stalled
 // 1957 and 1961: the work was done first, then waited for a split that would conflict with it.
+// NOTE: The split is no longer phrased as "file a split task and make it depend on this one".
+// Verifiers read that as a requirement even when no large file grew, and held 2126 and 2202
+// on 2026-12-22 as "unverified: no split task found". The split is out of this task's criteria.
 /** The line-limit criterion every split task carries. */
 export const LINE_LIMIT_CRITERION =
-  '新しく作る製品のファイルは300行以内、テストファイルは500行以内に収める。既に300行を超えている製品のファイルは、このタスクで行数を増やさない（先に分割することは求めない）。そのファイルの分割は、分割だけのタスクを起票し、そのタスクをこのタスクに依存させて、このタスクの後に行う。例外: テストの登録簿（rapitas-backend/scripts/ の *-tests.txt）は新しいテストの登録が必須のため、このタスクで足したテストの行数ぶんだけ増えてよい';
+  '新しく作る製品のファイルは300行以内、テストファイルは500行以内に収める。既に300行を超えている製品のファイルは、このタスクで行数を増やさない（先に分割することは求めない）。そのファイルの分割はこのタスクの完了条件に含まない（分割のタスクの有無では判定しない。分割が要るなら、このタスクの後に別のタスクで行う）。例外: テストの登録簿（rapitas-backend/scripts/ の *-tests.txt）は新しいテストの登録が必須のため、このタスクで足したテストの行数ぶんだけ増えてよい';
 
 /** One part a split files; part 0 stays in the task. */
 export interface SplitPart {
