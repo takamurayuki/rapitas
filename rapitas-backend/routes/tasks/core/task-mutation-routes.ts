@@ -19,6 +19,7 @@ import { humanSourceLabel } from '../../../utils/common/human-source';
 import { createLogger } from '../../../config/logger';
 import { deleteTaskWithTrash } from '../../../services/task/task-deletion';
 import { createTask, updateTask } from '../../../services/task/task-service';
+import { resolveTaskGoalLink } from '../../../services/task/task-goal-link';
 import { buildFilingReport } from '../../../services/task/task-filing-gaps';
 import { buildFilingIssues } from '../../../services/task/task-filing-issues';
 import { recordTaskFiling } from '../../../services/task/task-filing-origin';
@@ -63,7 +64,10 @@ export const taskMutationRoutes = new Elysia()
       try {
         // NOTE: originTaskId is not a task column; it is recorded separately (task 2120).
         const { originTaskId, ...input } = body;
-        const created = await createTask(prisma, input as Parameters<typeof createTask>[1]);
+        const link = await resolveTaskGoalLink(prisma, input);
+        const created = await createTask(prisma, { ...input, ...link } as Parameters<
+          typeof createTask
+        >[1]);
         if (created) await recordTaskFiling(originTaskId, created.id);
         // Detection net for the disabled subtask-split chain (task 545) —
         // fire-and-forget so the guard can never delay or fail the creation.
@@ -125,9 +129,13 @@ export const taskMutationRoutes = new Elysia()
       // or an agent changed the flag.
       const humanSource = humanSourceLabel(headers?.['x-rapitas-source'], HUMAN_SOURCES);
       const { originTaskId, ...input } = body;
-      const updated = await updateTask(prisma, taskId, input as Parameters<typeof updateTask>[2], {
-        humanSource,
-      });
+      const link = await resolveTaskGoalLink(prisma, input, taskId);
+      const updated = await updateTask(
+        prisma,
+        taskId,
+        { ...input, ...link } as Parameters<typeof updateTask>[2],
+        { humanSource },
+      );
       await recordTaskFiling(originTaskId, taskId);
       return updated;
     },
