@@ -236,6 +236,7 @@ describe('handleCiFailure — gh run rerun の拒否', () => {
     fail('Check Rust Code (Windows)', IDLE_ONLY);
     ghRerunFails = true;
     await handleCiFailure(candidate, ['Check Rust Code (Windows)'], tryHandleConflictFalse);
+    expect(ghCalls.filter((c) => /run rerun/.test(c))).toEqual(['gh run rerun 900 --failed']); // attempted once, then refused
     expect(mockRecordTransition).not.toHaveBeenCalled();
     expect(mockAttemptCiRepair).toHaveBeenCalledTimes(1);
   });

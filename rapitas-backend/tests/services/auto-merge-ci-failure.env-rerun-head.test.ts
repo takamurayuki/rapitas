@@ -263,6 +263,7 @@ describe('handleCiFailure — gh run rerun の拒否', () => {
 
     await handleCiFailure(candidate, ['Build (ubuntu-latest)'], tryHandleConflictFalse);
 
+    expect(ghCalls.filter((c) => /run rerun/.test(c))).toEqual(['gh run rerun 900 --failed']); // attempted once, then refused
     expect(mockRecordTransition).not.toHaveBeenCalled();
     expect(mockAttemptCiRepair).toHaveBeenCalledTimes(1);
   });
