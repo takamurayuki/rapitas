@@ -18,6 +18,8 @@ const log = createLogger('verify-exemption-context');
 
 /** Children of the `security` caller that reports cite by their bare name. */
 const SECURITY_CHILDREN = ['zizmor', 'osv-scanner'];
+/** Every job of the shared kit, so an override can name one the gates file does not list. */
+const SECURITY_KIT_JOBS = [...SECURITY_CHILDREN, 'gitleaks', 'actionlint', 'codeql'];
 
 interface GateEntry {
   name: string;
@@ -70,6 +72,22 @@ function readCheckNames(
     }
     // A child promoted by its own name says nothing about its siblings.
     if (job && (byJob || !child)) requiredNames.push(job);
+  }
+  // An override can require one child by its short name or any `security / ...` path.
+  const childKeys = new Set(
+    [
+      ...SECURITY_KIT_JOBS,
+      ...checks.filter(isSecurityChild).map((c) => c.name.split(' / ').pop() as string),
+    ].map(key),
+  );
+  for (const name of override) {
+    const path = key(name)
+      .split('/')
+      .map((s) => s.trim());
+    const child = path[path.length - 1];
+    if (!childKeys.has(child) && !(path.length > 1 && path[0] === SECURITY_CALLER)) continue;
+    childRequired = true;
+    requiredNames.push(child);
   }
   // 親を必須化した場合、裸の子名にも必須指定を伝播させる。明示語でも免除しない。
   if (requiredNames.some((name) => key(name) === SECURITY_CALLER)) {
