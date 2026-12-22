@@ -16,6 +16,58 @@ const NO_DETAIL = '(失敗ジョブの詳細を取得できませんでした)';
 /** The theme a concern is filed under. */
 export type ThemeRef = { id: number; name: string };
 
+const TITLE_PREFIX = '[CI赤] ';
+const TITLE_SUFFIX = ' が失敗しています';
+const ADVISORY_MARK = ' (advisory)';
+
+/**
+ * Title of a red-CI concern. {@link parseCiRedTitle} reads it back, so change both together.
+ *
+ * @param themeName - Theme name / テーマ名
+ * @param branch - Mainline branch / 本線ブランチ
+ * @param workflow - Workflow name / ワークフロー名
+ * @param jobName - Set for an advisory job / advisoryジョブの場合のみ
+ * @returns Concern title / 題名
+ */
+export function buildCiRedTitle(
+  themeName: string,
+  branch: string,
+  workflow: string,
+  jobName?: string,
+): string {
+  const target = jobName === undefined ? workflow : `${workflow} / ${jobName}${ADVISORY_MARK}`;
+  return `${TITLE_PREFIX}${themeName}/${branch}: ${target}${TITLE_SUFFIX}`;
+}
+
+/**
+ * Branch, workflow and job named by a title from {@link buildCiRedTitle}.
+ *
+ * @param title - Concern title / 題名
+ * @param themeName - Theme the concern belongs to / テーマ名
+ * @returns Parts (jobName null for a workflow concern), or null when not that form / 形式外はnull
+ */
+export function parseCiRedTitle(
+  title: string,
+  themeName: string,
+): { branch: string; workflow: string; jobName: string | null } | null {
+  const prefix = `${TITLE_PREFIX}${themeName}/`;
+  if (!title.startsWith(prefix) || !title.endsWith(TITLE_SUFFIX)) return null;
+  const rest = title.slice(prefix.length, -TITLE_SUFFIX.length);
+  // A git branch name cannot contain ':', so the first ': ' ends it.
+  const colon = rest.indexOf(': ');
+  if (colon <= 0) return null;
+  const branch = rest.slice(0, colon);
+  const target = rest.slice(colon + 2);
+  if (!target.endsWith(ADVISORY_MARK)) {
+    return target ? { branch, workflow: target, jobName: null } : null;
+  }
+  // The first ' / ' separates them: the OSV job name contains ' / ' itself.
+  const job = target.slice(0, -ADVISORY_MARK.length);
+  const slash = job.indexOf(' / ');
+  if (slash <= 0) return null;
+  return { branch, workflow: job.slice(0, slash), jobName: job.slice(slash + 3) };
+}
+
 /**
  * Names of a job's failed or timed-out steps.
  *
@@ -86,7 +138,7 @@ export async function fileWorkflowConcern(
 ): Promise<boolean> {
   try {
     await submitConcern({
-      title: `[CI赤] ${theme.name}/${branch}: ${workflow} が失敗しています`,
+      title: buildCiRedTitle(theme.name, branch, workflow),
       detail: buildRedBody(branch, workflow, detail),
       type: 'bug',
       severity: 'high',
@@ -124,7 +176,7 @@ export async function fileJobConcern(
 ): Promise<boolean> {
   try {
     await submitConcern({
-      title: `[CI赤] ${theme.name}/${branch}: ${workflow} / ${job.name} (advisory) が失敗しています`,
+      title: buildCiRedTitle(theme.name, branch, workflow, String(job.name)),
       detail,
       location,
       type: 'bug',
