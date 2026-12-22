@@ -698,3 +698,7 @@ services/ai/model-discovery/new-model-discovery.generations.test.ts
 src/services/behavior-scheduler.model-discovery.test.ts
 services/ai/model-discovery/claude-alias-switch.test.ts
 services/ai/model-tier-table/pinned-roles.test.ts
+services/memory/concern-review-snapshot.test.ts
+services/memory/concern-backlog-submit.review-snapshot.test.ts
+services/workflow/auto-run/origin-resolved-staleness.test.ts
+services/workflow/auto-run/backlog-promoter-execute.origin-resolved.test.ts
