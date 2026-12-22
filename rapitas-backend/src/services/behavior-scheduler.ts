@@ -207,6 +207,7 @@ export class BehaviorScheduler {
         await notifyStalledGoals(now).catch((err: Error) => {
           log.error({ err }, '[BehaviorScheduler] Goal stall check failed');
         });
+        await this.checkMilestones();
         if (dow === 1) {
           log.info('[BehaviorScheduler] Triggering AI weekly review generation');
           await generateWeeklyReview(prisma).catch((err: Error) => {
@@ -240,6 +241,21 @@ export class BehaviorScheduler {
 
     // Initial execution (at server startup)
     this.runInitialUpdate();
+    // Also at startup: the desktop app is often not running at 9:00. Not chained to
+    // the update above, so its failure cannot skip the check.
+    void this.checkMilestones();
+  }
+
+  /**
+   * Ask for confirmation of milestones whose tasks are all finished, catching
+   * completions that wrote `done` without the shared completion entry point.
+   */
+  private static async checkMilestones() {
+    await import('../../services/goals/milestone-confirm-notice')
+      .then(({ notifyReadyMilestones }) => notifyReadyMilestones())
+      .catch((err: Error) => {
+        log.error({ err }, '[BehaviorScheduler] Milestone confirm check failed');
+      });
   }
 
   /**

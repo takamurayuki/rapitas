@@ -145,7 +145,8 @@ export async function completeWithRecord(
  * `recorded: true` the record is already in the completion's transaction;
  * otherwise it is written now, after the fact. Then the note is attempted in
  * the background. Also records the task's outcome, except for a manual
- * completion (no agent run to evaluate). Never throws.
+ * completion (no agent run to evaluate). In every mode, asks the person to
+ * confirm the task's milestone when nothing is left in it. Never throws.
  *
  * @param taskId - The completed task / 完了したタスク
  * @param mode - How it completed / 完了の経路
@@ -178,4 +179,10 @@ export function onTaskCompleted(
       .then(({ recordCompletionOutcome }) => recordCompletionOutcome(taskId, opts.db))
       .catch((err) => logger.warn({ err, taskId }, 'completion outcome entry failed'));
   }
+  // Every mode: the last task of a milestone may be finished by hand too.
+  void import('../../goals/milestone-confirm-notice')
+    .then(({ notifyMilestoneConfirmForTask }) =>
+      notifyMilestoneConfirmForTask(taskId, { db: opts.db }),
+    )
+    .catch((err) => logger.warn({ err, taskId }, 'milestone confirm entry failed'));
 }
