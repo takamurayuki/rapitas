@@ -5,6 +5,7 @@
  * has not moved for GOAL_STALL_DAYS days, so the stall is noticed and resumed.
  * Whether a stall was already announced is read from the stored Notification
  * (type + link, newer than the goal's last movement); no schema is involved.
+ * The message is fixed template text (next step and reason); no model is used.
  * Not responsible for the 14-day stall metric in goal-insights.ts.
  */
 import { createLogger } from '../../config/logger';
@@ -25,8 +26,17 @@ export interface StallGoal {
   name: string;
   updatedAt: Date;
   /** Every task whose projectId is this goal (tasks without a goal never appear). */
-  tasks: Array<{ status: string; parentId: number | null; updatedAt: Date }>;
-  milestones: Array<{ status: string; updatedAt: Date }>;
+  tasks: Array<{
+    id: number;
+    title: string;
+    status: string;
+    parentId: number | null;
+    milestoneId: number | null;
+    workflowStatus: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }>;
+  milestones: Array<{ id: number; status: string; updatedAt: Date }>;
   reflections: Array<{ createdAt: Date }>;
 }
 
@@ -71,10 +81,55 @@ export function lastGoalActivity(goal: StallGoal): Date {
  */
 export function hasUnfinishedWork(goal: StallGoal): boolean {
   return (
-    goal.tasks.some(
-      (t) => t.parentId === null && t.status !== 'done' && t.status !== 'cancelled',
-    ) || goal.milestones.some((m) => m.status === 'open')
+    goal.tasks.some((t) => t.parentId === null && isUnfinished(t)) ||
+    goal.milestones.some((m) => m.status === 'open')
   );
+}
+
+type StallTask = StallGoal['tasks'][number];
+
+// The notification bell cuts the message at two lines, so names are shortened.
+const NAME_LIMIT = 15;
+
+function isUnfinished(task: StallTask): boolean {
+  return task.status !== 'done' && task.status !== 'cancelled';
+}
+
+function shorten(name: string): string {
+  // Counted in code points so a surrogate pair is never cut in half.
+  const chars = Array.from(name);
+  return chars.length > NAME_LIMIT ? `${chars.slice(0, NAME_LIMIT).join('')}…` : name;
+}
+
+function oldest(tasks: StallTask[]): StallTask | undefined {
+  return [...tasks].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id - b.id)[0];
+}
+
+/**
+ * The next step comes before the reason so it stays visible when truncated.
+ * The order of the checks is the priority: only the person can answer a
+ * question, so it wins over every milestone state (subtasks included).
+ */
+function describeNextStep(goal: StallGoal): string {
+  const question = oldest(
+    goal.tasks.filter((t) => t.workflowStatus === 'awaiting_question' && isUnfinished(t)),
+  );
+  if (question) return `質問に回答を:「${shorten(question.title)}」（理由: 回答待ち）`;
+
+  const openIds = new Set(goal.milestones.filter((m) => m.status === 'open').map((m) => m.id));
+  if (openIds.size === 0) {
+    return '次のマイルストーン決定を（理由: 次のマイルストーンが決まっていない）';
+  }
+  const inOpen = goal.tasks.filter(
+    (t) => t.parentId === null && t.milestoneId !== null && openIds.has(t.milestoneId),
+  );
+  const unfinished = oldest(inOpen.filter(isUnfinished));
+  if (unfinished) {
+    return `開くか分割を:「${shorten(unfinished.title)}」（理由: 最も古い未完了のタスク）`;
+  }
+  return inOpen.length > 0
+    ? '達成の確認を（理由: マイルストーンのタスクは終わっている）'
+    : 'ラピにタスク分割の依頼を（理由: タスクが無い）';
 }
 
 /**
@@ -91,8 +146,19 @@ export async function createPrismaStallStore(): Promise<StallStore> {
           id: true,
           name: true,
           updatedAt: true,
-          tasks: { select: { status: true, parentId: true, updatedAt: true } },
-          milestones: { select: { status: true, updatedAt: true } },
+          tasks: {
+            select: {
+              id: true,
+              title: true,
+              status: true,
+              parentId: true,
+              milestoneId: true,
+              workflowStatus: true,
+              createdAt: true,
+              updatedAt: true,
+            },
+          },
+          milestones: { select: { id: true, status: true, updatedAt: true } },
           reflections: { select: { createdAt: true } },
         },
       }),
@@ -142,7 +208,7 @@ export async function notifyStalledGoals(
       await notify({
         type: GOAL_STALL_TYPE,
         title: 'ゴールが止まっています',
-        message: `「${goal.name}」が${days}日間進んでいません`,
+        message: `「${shorten(goal.name)}」が${days}日間進んでいません。${describeNextStep(goal)}`,
         link,
         metadata: { goalId: goal.id, idleDays: days },
       });
