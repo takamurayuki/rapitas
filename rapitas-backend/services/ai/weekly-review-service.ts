@@ -14,12 +14,12 @@ import type { PrismaClient } from '../../generated/prisma-postgres';
 import { prisma as defaultPrisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { getApiKeyForProvider, getAuxAiMode, callClaudeCli } from '../../utils/ai-client';
+import { getWeeklyReviewModel } from './model-tier-table/pinned-roles';
 
 type PrismaInstance = InstanceType<typeof PrismaClient>;
 
 const log = createLogger('ai:weekly-review');
 
-const DEFAULT_MODEL = 'claude-haiku-4-5-20251001';
 const MAX_TOKENS = 600;
 // Pinned to 0 — the same week's aggregate stats should always narrate the
 // same review text, not vary run-to-run.
@@ -214,7 +214,7 @@ async function resolveApiKey(): Promise<string | null> {
  */
 export async function callClaudeForReview(
   prompt: string,
-  model: string = DEFAULT_MODEL,
+  model: string = getWeeklyReviewModel(),
 ): Promise<string> {
   const auxMode = getAuxAiMode();
   if (auxMode === 'off') {
@@ -318,7 +318,7 @@ export async function generateWeeklyReview(
       weekEnd: aggregate.weekEnd,
       summary,
       stats: JSON.stringify(aggregate),
-      modelUsed: DEFAULT_MODEL,
+      modelUsed: getWeeklyReviewModel(),
     },
   });
 }
