@@ -38,8 +38,9 @@ export function assertModelOverridesWritable(
 ): void {
   const target = segmentsOf(targetDir);
   // A working copy's own `.data` is not production, so it stays writable.
-  const production =
-    target.at(-2) === 'rapitas-desktop' && target.at(-1) === '.data' && !inWorkingCopy(target);
+  // Index arithmetic: the backend's TS `lib` predates Array.prototype.at.
+  const [parent, leaf] = target.slice(-2);
+  const production = parent === 'rapitas-desktop' && leaf === '.data' && !inWorkingCopy(target);
   if (!production) return;
   const { cwd, entry } = runtime ?? { cwd: process.cwd(), entry: Bun.main };
   const sources = Object.entries({ module: moduleDir, cwd, entry })

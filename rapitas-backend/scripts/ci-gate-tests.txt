@@ -1,5 +1,5 @@
 # CI ゲートスイートのテスト一覧（1 行 1 ファイル、rapitas-backend/ からの相対パス）。
-# '#' 始まりと空行は無視。`bun run test:ci` と test-backend が読む。追加・削除のルールと経緯は ci-gate-tests-notes.md に書く。
+# '#' 始まりと空行は無視。`bun run test:ci` と test-backend が読む。追加・削除のルールと経緯は ci-gate-tests-notes.md に書く（この一覧には足さない）。
 tests/debug-log-analyzer.test.ts
 tests/debug-log-parsers.test.ts
 tests/event-emitter.test.ts
