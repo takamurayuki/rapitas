@@ -114,3 +114,8 @@ routes/ai/assistant-roadmap.development.test.ts
 routes/system/notifications.goal-stall.test.ts
 # Task 2219: POST and PATCH /tasks keep the goal and milestone in agreement.
 routes/tasks/task-goal-link-routes.test.ts
+
+# Theme default goal (task 2225): theme routes and every themed task writer.
+routes/organization/theme-goal-link.routes.test.ts
+services/task/theme-goal-writers.services.test.ts
+services/task/theme-goal-writers.routes.test.ts

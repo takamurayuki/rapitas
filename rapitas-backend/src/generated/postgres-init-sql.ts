@@ -408,6 +408,7 @@ CREATE TABLE "Theme" (
     "runtimeConfigJson" TEXT,
     "sortOrder" INTEGER NOT NULL DEFAULT 0,
     "autoRunPriority" INTEGER NOT NULL DEFAULT 0,
+    "projectId" INTEGER,
     "categoryId" INTEGER,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
@@ -3071,6 +3072,9 @@ ALTER TABLE "TaskAnalysisConfig" ADD CONSTRAINT "TaskAnalysisConfig_taskId_fkey"
 
 -- AddForeignKey
 ALTER TABLE "TaskAnalysisConfig" ADD CONSTRAINT "TaskAnalysisConfig_agentConfigId_fkey" FOREIGN KEY ("agentConfigId") REFERENCES "AIAgentConfig"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Theme" ADD CONSTRAINT "Theme_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "Theme" ADD CONSTRAINT "Theme_categoryId_fkey" FOREIGN KEY ("categoryId") REFERENCES "Category"("id") ON DELETE SET NULL ON UPDATE CASCADE;

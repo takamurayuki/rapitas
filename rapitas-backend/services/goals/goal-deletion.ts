@@ -14,6 +14,7 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { deleteTaskWithTrashInTx } from '../task/task-deletion';
 import { planTaskWorktreeCleanup } from '../task/task-worktree-cleanup';
+import { releaseThemesFromGoal } from '../task/task-theme-goal';
 
 const logger = createLogger('goal-deletion');
 
@@ -196,6 +197,7 @@ export async function deleteGoalWithTasks(
 
       // Milestones follow the project (onDelete: Cascade); GoalReflection too.
       await tx.project.delete({ where: { id: goalId } });
+      await releaseThemesFromGoal(tx, goalId);
       return { outcome: 'deleted', milestones: preview.milestones, tasks: tasks.length };
     },
     { timeout: TRANSACTION_TIMEOUT_MS },

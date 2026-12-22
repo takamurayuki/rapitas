@@ -74,6 +74,9 @@ const { WorkflowRunner } = await import('./workflow-runner');
 const { handBackAwaitingCiItems } = await import('./auto-run/awaiting-ci-release-txn');
 const { mapToQueueItem } = await import('./queue-item-mapper');
 
+// The real dequeue must not see the running backend's restart wait.
+(await import('../../tests/helpers/isolate-restart-wait')).isolateRestartWait();
+
 afterAll(async () => {
   await db.$disconnect();
   rmSync(dir, { recursive: true, force: true });

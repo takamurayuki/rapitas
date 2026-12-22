@@ -12,6 +12,7 @@ import { NotFoundError, ValidationError } from '../../middleware/error-handler';
 import { isValidEntityId } from '../../utils/common/id-validation';
 import { writeBlockedTaskWithReason } from '../../services/workflow/blocked-task-write';
 import { MANUAL_BLOCK_BATCH_CAUSE } from '../../services/workflow/blocked-write-causes';
+import { withThemeGoal } from '../../services/task/task-theme-goal';
 
 export type HandlerContext = {
   query?: Record<string, string>;
@@ -203,7 +204,7 @@ registerHandler('GET:/statistics/tasks', async () => {
 registerHandler('POST:/tasks', async (context) => {
   const { body } = context;
   const task = await prisma.task.create({
-    data: body as Parameters<typeof prisma.task.create>[0]['data'],
+    data: await withThemeGoal(prisma, body as Parameters<typeof prisma.task.create>[0]['data']),
     ...QueryOptimizers.taskWithRelations(),
   } as Parameters<typeof prisma.task.create>[0]);
 

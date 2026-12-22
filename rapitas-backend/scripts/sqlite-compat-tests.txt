@@ -249,6 +249,10 @@ tests/routes/organization/goals-delete-routes.test.ts
 services/ai/model-discovery/new-model-discovery-deps.test.ts
 tests/routes/tasks/tasks.milestone-confirm-notice.test.ts
 services/system/startup-warmup.milestone-notice.test.ts
+
+# Theme default goal (task 2225): schema copies, new DB, and a DB without the foreign key.
+prisma/theme-goal-schema.test.ts
+services/goals/goal-deletion.theme.test.ts
 # task 2223: 子と後続が親のゴールと節目を引き継ぐ (実 SQLite)
 services/workflow/task-fit/auto-split/split-goal-inherit.test.ts
 services/task/parent-goal-inherit.test.ts

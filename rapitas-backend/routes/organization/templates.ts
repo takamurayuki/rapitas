@@ -5,6 +5,7 @@ import { Elysia, t } from 'elysia';
 import { prisma } from '../../config/database';
 import { toJsonString, fromJsonString } from '../../utils/database/db-helpers';
 import { parseId } from '../../middleware/error-handler';
+import { withThemeGoal } from '../../services/task/task-theme-goal';
 import { inheritGoalLink } from '../../services/task/parent-goal-fields';
 
 /**
@@ -276,7 +277,7 @@ export const templatesRoutes = new Elysia({ prefix: '/templates' })
       }>(template.templateData);
 
       const task = await prisma.task.create({
-        data: {
+        data: await withThemeGoal(prisma, {
           title: customTitle || data?.title || template.name,
           description: data?.description,
           priority: data?.priority || 'medium',
@@ -286,7 +287,7 @@ export const templatesRoutes = new Elysia({ prefix: '/templates' })
           ...(projectId && { projectId }),
           ...(milestoneId && { milestoneId }),
           ...(dueDate && { dueDate: new Date(dueDate) }),
-        },
+        }),
       });
 
       if (data?.subtasks && Array.isArray(data.subtasks)) {
