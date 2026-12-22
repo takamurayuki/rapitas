@@ -68,6 +68,22 @@ beforeEach(() => {
   });
 });
 
+describe('errorOf (AI reply failure detection)', () => {
+  it('returns the same Error it was given and null for strings, including an empty one', () => {
+    const failure = new Error('ai down');
+    expect(errorOf(failure)).toBe(failure);
+    expect(errorOf('')).toBeNull();
+    expect(errorOf('TITLE: x')).toBeNull();
+  });
+
+  it('a failing AI reply does not undo the completion', async () => {
+    reply = new Error('ai down');
+    expect(await completeTask(1)).toBe(true);
+    await settle();
+    expect(task(1)).toMatchObject({ status: 'done' });
+  });
+});
+
 describe('the entry writes the record with the completion (same transaction)', () => {
   it('writes one time to the task’s updatedAt and the record’s completedAt', async () => {
     expect(await completeTask(1)).toBe(true);
