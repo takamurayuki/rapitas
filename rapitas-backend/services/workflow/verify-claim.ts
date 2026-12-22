@@ -89,7 +89,9 @@ export const FENCE = /^```json:verify-claim[ \t]*\r?\n([\s\S]*?)^```/gm;
 const OPEN_FENCE = /^```json:verify-claim[ \t]*\r?$/gm;
 
 type ParseResult =
-  { kind: 'none' } | { kind: 'malformed'; reason: string } | { kind: 'ok'; claim: VerifyClaim };
+  | { kind: 'none' }
+  | { kind: 'malformed'; reason: string }
+  | { kind: 'ok'; claim: VerifyClaim };
 
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
