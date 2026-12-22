@@ -12,7 +12,7 @@
 // `perl-cache` or `node_modules/.bin/node-x` never counts; node needs an eval flag, python needs -c.
 // NOTE: node/python added in task 2208 — task 2195 and 2202 rewrote import paths through `node -e`.
 const QUOTING_TOOL =
-  /(?:^|[\s;&|(])(?:(?:sed|jq|awk|perl)(?=\s)|node(?:\.exe)?(?:\s+--?[\w=.-]+)*?\s+(?:-e|--eval|-p|--print)(?=[\s"'=])|(?:python3?|py)(?:\.exe)?(?:\s+-[\w=.-]+)*?\s+-c(?=[\s"']))/i;
+  /(?:^|[\s;&|(])(?:(?:sed|jq|awk|perl)(?=\s)|node(?:\.exe)?(?:\s+-\S+)*?\s+(?:-e|--eval|-p|--print)(?=[\s"'=])|(?:python3?|py)(?:\.exe)?(?:\s+-\S+)*?\s+-c(?=[\s"']))/i;
 
 // NOTE: names the cause and one next step. Only the Edit tool is offered because no shell
 // rewrite that keeps `../` in a quoted program is known to pass the classifier (task 2162).

@@ -123,3 +123,10 @@ test('quotedDotDotHint appends for flags before the eval flag and glued program 
   assert.notEqual(quotedDotDotHint(`python -u -c "open('../x')"`, true), '');
   assert.notEqual(quotedDotDotHint(`python3 -c"open('../x')"`, true), '');
 });
+
+test('quotedDotDotHint stays fast on a long run of option-like words (no ReDoS)', () => {
+  const start = Date.now();
+  quotedDotDotHint(`\tnode${' -- -'.repeat(5000)} x`, true);
+  quotedDotDotHint(`py${' -a-'.repeat(5000)} x`, true);
+  assert.ok(Date.now() - start < 1000);
+});
