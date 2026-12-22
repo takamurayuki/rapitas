@@ -193,6 +193,15 @@ describe('task creation takes the theme goal', () => {
     expect(res.status).toBe(200);
     expect(tasks[1]?.projectId).toBe(5);
   });
+
+  test.each([
+    ["keeps the parent's goal over the theme goal", { projectId: 8 }, [8, undefined]],
+    ['of a parent with only a milestone gets no theme goal', { milestoneId: 22 }, [undefined, 22]],
+  ])('subtask %s', async (_name, parentGoal, expected) => {
+    tasks.push({ id: 7, parentId: null, workspaceId: null, ...parentGoal });
+    await postTask({ themeId: 1, parentId: 7 });
+    expect([tasks[1]?.projectId, tasks[1]?.milestoneId]).toEqual(expected);
+  });
 });
 
 describe('theme routes store the goal', () => {

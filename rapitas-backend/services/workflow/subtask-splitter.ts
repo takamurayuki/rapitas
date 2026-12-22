@@ -14,6 +14,7 @@ import { getTaskWorkflowDir } from './workflow-paths';
 import { parseJsonArray } from '../../utils/common/json-extractor';
 import { resolveTaskWithThemeAndCategory } from '../task/task-resolver';
 import { inheritWorkspace } from '../tenancy/parent-workspace';
+import { inheritGoalLink } from '../task/parent-goal-fields';
 import { boundaryCriteriaField, inheritBoundaryTable } from './task-fit/auto-split/inherit';
 
 const log = createLogger('subtask-splitter');
@@ -331,7 +332,6 @@ export async function createSubtasksFromPlan(
       // Build instruction.md content first (used for both file and DB description)
       const instructionContent = buildInstructionMd(planned, researchContent, subtaskIds);
 
-      // Build a readable description from the planned subtask data
       const descParts: string[] = [];
       if (planned.instructions.length > 0) {
         descParts.push(planned.instructions.map((inst, i) => `${i + 1}. ${inst}`).join('\n'));
@@ -355,6 +355,7 @@ export async function createSubtasksFromPlan(
           parentId: parentTaskId,
           // NOTE: No workspace in context here, so take the parent's (else NULL).
           ...inheritWorkspace(parentTask),
+          ...inheritGoalLink(parentTask),
           themeId: parentTask.themeId,
           priority: parentTask.priority,
           status: 'todo',
@@ -388,7 +389,6 @@ export async function createSubtasksFromPlan(
       );
     }
 
-    // Update parent task with subtask count info
     await prisma.task.update({
       where: { id: parentTaskId },
       data: {

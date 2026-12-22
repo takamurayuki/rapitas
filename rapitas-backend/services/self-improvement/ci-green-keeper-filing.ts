@@ -6,6 +6,7 @@
  */
 import { createLogger } from '../../config/logger';
 import { submitConcern } from '../memory/concern-backlog-service';
+import { dedupContentHash } from '../memory/concern-dedup-hash';
 import { jobDedupKey, type CiJob } from './ci-green-keeper-jobs';
 import type { CiRunView } from './ci-green-keeper';
 
@@ -15,6 +16,80 @@ const NO_DETAIL = '(失敗ジョブの詳細を取得できませんでした)';
 
 /** The theme a concern is filed under. */
 export type ThemeRef = { id: number; name: string };
+
+const TITLE_PREFIX = '[CI赤] ';
+const TITLE_SUFFIX = ' が失敗しています';
+const ADVISORY_MARK = ' (advisory)';
+
+/**
+ * Title of a red-CI concern. {@link parseCiRedTitle} reads it back, so change both together.
+ *
+ * @param themeName - Theme name / テーマ名
+ * @param branch - Mainline branch / 本線ブランチ
+ * @param workflow - Workflow name / ワークフロー名
+ * @param jobName - Set for an advisory job / advisoryジョブの場合のみ
+ * @returns Concern title / 題名
+ */
+export function buildCiRedTitle(
+  themeName: string,
+  branch: string,
+  workflow: string,
+  jobName?: string,
+): string {
+  const target = jobName === undefined ? workflow : `${workflow} / ${jobName}${ADVISORY_MARK}`;
+  return `${TITLE_PREFIX}${themeName}/${branch}: ${target}${TITLE_SUFFIX}`;
+}
+
+/** What a red-CI concern watches; jobName is null for a workflow concern. */
+export interface CiRedTarget {
+  branch: string;
+  workflow: string;
+  jobName: string | null;
+}
+
+/** Stable per theme+workflow: a red that persists across runs stays one concern. */
+function workflowDedupKey(themeId: number, workflow: string): string {
+  return `ci-red:${themeId}:${workflow}`;
+}
+
+/**
+ * Branch, workflow and job of a concern titled by {@link buildCiRedTitle}.
+ *
+ * Workflow and job names may themselves contain ' / ', so the title alone is
+ * ambiguous: every reading of it is tried against the dedupKey the concern was
+ * filed under, and only that one is returned.
+ *
+ * @param title - Concern title / 題名
+ * @param theme - Theme the concern belongs to / テーマ
+ * @param dedupHash - contentHash of the stored concern / 保存済み懸念のcontentHash
+ * @returns The filed target, or null when no reading matches / 一致が無ければnull
+ */
+export function parseCiRedTitle(
+  title: string,
+  theme: ThemeRef,
+  dedupHash: string | null,
+): CiRedTarget | null {
+  const prefix = `${TITLE_PREFIX}${theme.name}/`;
+  if (!title.startsWith(prefix) || !title.endsWith(TITLE_SUFFIX)) return null;
+  const rest = title.slice(prefix.length, -TITLE_SUFFIX.length);
+  // A git branch name cannot contain ':', so the first ': ' ends it.
+  const colon = rest.indexOf(': ');
+  if (colon <= 0) return null;
+  const branch = rest.slice(0, colon);
+  const target = rest.slice(colon + 2);
+  const matches = (key: string) => dedupContentHash(key) === dedupHash;
+  if (matches(workflowDedupKey(theme.id, target))) {
+    return { branch, workflow: target, jobName: null };
+  }
+  if (!target.endsWith(ADVISORY_MARK)) return null;
+  const job = target.slice(0, -ADVISORY_MARK.length);
+  for (let at = job.indexOf(' / '); at >= 0; at = job.indexOf(' / ', at + 1)) {
+    const workflow = job.slice(0, at);
+    const jobName = job.slice(at + 3);
+    if (matches(jobDedupKey(theme.id, workflow, jobName))) return { branch, workflow, jobName };
+  }
+  return null;
+}
 
 /**
  * Names of a job's failed or timed-out steps.
@@ -86,15 +161,13 @@ export async function fileWorkflowConcern(
 ): Promise<boolean> {
   try {
     await submitConcern({
-      title: `[CI赤] ${theme.name}/${branch}: ${workflow} が失敗しています`,
+      title: buildCiRedTitle(theme.name, branch, workflow),
       detail: buildRedBody(branch, workflow, detail),
       type: 'bug',
       severity: 'high',
       themeId: theme.id,
       source: 'ci_watch',
-      // Stable per theme+workflow: a red that persists across runs updates
-      // the open concern instead of stacking new ones.
-      dedupKey: `ci-red:${theme.id}:${workflow}`,
+      dedupKey: workflowDedupKey(theme.id, workflow),
     });
     return true;
   } catch (err) {
@@ -124,7 +197,7 @@ export async function fileJobConcern(
 ): Promise<boolean> {
   try {
     await submitConcern({
-      title: `[CI赤] ${theme.name}/${branch}: ${workflow} / ${job.name} (advisory) が失敗しています`,
+      title: buildCiRedTitle(theme.name, branch, workflow, String(job.name)),
       detail,
       location,
       type: 'bug',

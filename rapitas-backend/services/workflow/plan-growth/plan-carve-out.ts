@@ -11,6 +11,7 @@
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import { carveOutSpec } from '../../memory/idea-task-spec';
+import { inheritGoalLink } from '../../task/parent-goal-fields';
 import { CARVE_OUT_CAUSE } from '../plan-decision/decision-timeline';
 import { inheritBoundaryTable, withBoundaryCriterion } from '../task-fit/auto-split/inherit';
 import { withCommonCriteria } from '../task-fit/auto-split/task-fit-split-parts';
@@ -105,6 +106,7 @@ async function settle(taskId: number, seq: number, newFiles: string[], origin?: 
       themeId: true,
       priority: true,
       projectId: true,
+      milestoneId: true,
       workspaceId: true,
       autoRunExcluded: true,
     },
@@ -140,7 +142,7 @@ async function settle(taskId: number, seq: number, newFiles: string[], origin?: 
         description: `${marker}\n\n元のタスク #${taskId}「${task.title}」の計画の作り直しで増えた範囲を切り出した。\n\n## 追加しようとしたファイル\n${newFiles.map((f) => `- ${f}`).join('\n')}${reason}${table}`,
         themeId: task.themeId ?? undefined,
         priority: task.priority ?? undefined,
-        projectId: task.projectId ?? undefined,
+        ...inheritGoalLink(task),
         ...carveOutSpec(taskId, newFiles),
         acceptanceCriteria: withBoundaryCriterion(
           withCommonCriteria([

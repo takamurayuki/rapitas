@@ -13,6 +13,7 @@ import { sanitizeMarkdownContent } from '../../utils/common/mojibake-detector';
 import { findSaturatedTheme, findNearDuplicate, CONCERN_NEARDUP_JACCARD } from './theme-saturation';
 import { resolveTaskThemeId, resolveDefaultThemeId } from './theme-resolution';
 import { resolveFiling } from './concern-recurrence-policy';
+import { dedupContentHash } from './concern-dedup-hash';
 import { checkConcernStillRelevant } from './concern-relevance-check';
 import { captureCitationTag } from './concern-review-snapshot';
 import {
@@ -111,7 +112,7 @@ export async function submitConcern(input: SubmitConcernInput): Promise<ConcernF
   // A stable dedupKey wins over title+detail so a recurring concern whose detail
   // carries volatile parts (stack traces, counts) is still filed only once.
   const hash = input.dedupKey
-    ? contentHash(`concern-dedup:${input.dedupKey}`)
+    ? dedupContentHash(input.dedupKey)
     : contentHash(`concern:${input.title}:${input.detail}`);
 
   const decision = await resolveFiling(prisma, { input, hash, severity, findBlockingDuplicate });
