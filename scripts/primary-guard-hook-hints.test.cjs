@@ -67,3 +67,59 @@ test('decision keeps existing reasons unchanged for other kinds', () => {
   const rm = reasonOf('rm -rf ../../x');
   assert.doesNotMatch(rm, /quoted/i);
 });
+
+// Task 2208: the task 2202 denial (the log keeps only 200 chars; the tail here is a plausible rest
+// with an arrow `=>`, which the classifier counts as a redirect-like write token) came from `node -e` whose quoted import path held `../../`.
+const NODE_2202 = `node -e "const fs=require('fs'); let p='rapitas-backend/routes/self-learning/learning.ts',s=fs.readFileSync(p,'utf8'); s=s.replace(\\" const { getComparisonModel } =\\n await import('../../services/x');\",\"...\"); [p].forEach(q => fs.writeFileSync(q,s))"`;
+
+test('quotedDotDotHint returns empty for empty or non-string command', () => {
+  for (const c of [undefined, null, 7, '']) assert.equal(quotedDotDotHint(c, true), '');
+});
+
+test('quotedDotDotHint appends for node -e with quoted dotdot', () => {
+  const hint = quotedDotDotHint(NODE_2202, true);
+  assert.match(hint, /node -e/);
+  assert.match(hint, /Edit tool/);
+  assert.notEqual(quotedDotDotHint(`node --eval "x('../a')"`, true), '');
+  assert.notEqual(quotedDotDotHint(`cd a && node -p "'../a'"`, true), '');
+});
+
+test('quotedDotDotHint appends for python -c and python3 -c', () => {
+  assert.match(quotedDotDotHint(`python -c "open('../x')"`, true), /python -c/);
+  assert.notEqual(quotedDotDotHint(`python3 -c "open('../x')"`, true), '');
+  assert.notEqual(quotedDotDotHint(`py -c "open('../x')"`, true), '');
+});
+
+test('quotedDotDotHint ignores node without -e and path elements', () => {
+  assert.equal(quotedDotDotHint('node script.js ../../x', true), '');
+  assert.equal(quotedDotDotHint('cat ../../node_modules/.bin/node-x -e', true), '');
+  assert.equal(quotedDotDotHint('python script.py ../../x', true), '');
+  assert.equal(quotedDotDotHint('cat ../../python-notes -c', true), '');
+});
+
+test('quotedDotDotHint skips when not via relative', () => {
+  assert.equal(quotedDotDotHint(NODE_2202, false), '');
+});
+
+test('quotedDotDotHint is case-insensitive', () => {
+  assert.notEqual(quotedDotDotHint(`NODE.EXE -E "'../x'"`, true), '');
+});
+
+test('quotedDotDotHint accepts node.exe', () => {
+  assert.notEqual(quotedDotDotHint(`node.exe -e "'../x'"`, true), '');
+});
+
+test('hook denies 2202-shaped node -e command and reason carries the new hint', () => {
+  assert.notEqual(classify(NODE_2202, ctx), null);
+  const reason = reasonOf(NODE_2202);
+  assert.match(reason, /Command rejected: it modifies the primary checkout/);
+  assert.match(reason, /node -e/);
+});
+
+test('quotedDotDotHint appends for flags before the eval flag and glued program text', () => {
+  assert.notEqual(quotedDotDotHint(`node --max-old-space-size=4096 -e "'../x'"`, true), '');
+  assert.notEqual(quotedDotDotHint(`node --eval="'../x'"`, true), '');
+  assert.notEqual(quotedDotDotHint(`node -e"'../x'"`, true), '');
+  assert.notEqual(quotedDotDotHint(`python -u -c "open('../x')"`, true), '');
+  assert.notEqual(quotedDotDotHint(`python3 -c"open('../x')"`, true), '');
+});
