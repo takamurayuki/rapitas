@@ -5,7 +5,15 @@
  * before/after comparisons can be cut at the switch time. Not responsible for
  * deciding when a switch happens.
  */
-import { appendFileSync, mkdirSync } from 'fs';
+import {
+  appendFileSync,
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from 'fs';
 import { join } from 'path';
 import { getModelOverridesDir } from './model-overrides-store';
 
@@ -20,6 +28,30 @@ export interface ModelOverrideHistoryEntry {
   toModelId: string;
   /** Role (or `table`) the switch applied to. */
   role: string;
+  /**
+   * `intent`: written before the change was attempted; `done`: written only after it really
+   * happened. Absent on rows from before states existed: those never count as either.
+   */
+  state?: 'intent' | 'done';
+}
+
+/** Whether the file has content that does not end in a newline (a torn append). */
+function endsWithoutNewline(file: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(file, 'r');
+  } catch {
+    return false; // no file yet
+  }
+  try {
+    const { size } = fstatSync(fd);
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -36,9 +68,41 @@ export function appendModelOverrideHistory(
     fromModelId: entry.fromModelId,
     toModelId: entry.toModelId,
     role: entry.role,
+    ...(entry.state ? { state: entry.state } : {}),
   };
   const dir = getModelOverridesDir();
   mkdirSync(dir, { recursive: true });
-  appendFileSync(join(dir, MODEL_OVERRIDES_HISTORY_FILE), `${JSON.stringify(line)}\n`, 'utf8');
+  const file = join(dir, MODEL_OVERRIDES_HISTORY_FILE);
+  // Leading newline only after a torn earlier append (no trailing newline), so it cannot swallow this line.
+  appendFileSync(file, `${endsWithoutNewline(file) ? '\n' : ''}${JSON.stringify(line)}\n`, 'utf8');
   return line;
+}
+
+/**
+ * Read every recorded switch, oldest first. A missing file is an empty history
+ * and a line that is not a valid entry is skipped (the file is append-only text).
+ *
+ * @returns Recorded switches / 記録された切り替え
+ */
+export function readModelOverrideHistory(): ModelOverrideHistoryEntry[] {
+  let text: string;
+  try {
+    text = readFileSync(join(getModelOverridesDir(), MODEL_OVERRIDES_HISTORY_FILE), 'utf8');
+  } catch {
+    return [];
+  }
+  const out: ModelOverrideHistoryEntry[] = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const v = JSON.parse(line) as Partial<ModelOverrideHistoryEntry>;
+      if ([v.at, v.fromModelId, v.toModelId, v.role].every((f) => typeof f === 'string')) {
+        const state = v.state === 'intent' || v.state === 'done' ? v.state : undefined;
+        out.push({ ...(v as ModelOverrideHistoryEntry), state });
+      }
+    } catch {
+      // torn or hand-edited line: skip it, the rest of the history is still usable
+    }
+  }
+  return out;
 }

@@ -688,3 +688,7 @@ services/workflow/workflow-researcher-context.exhausted.test.ts
 services/workflow/workflow-planner-context.exhausted.test.ts
 services/ai/model-tier-table/model-family.test.ts
 services/ai/model-tier-table/model-overrides-store.test.ts
+services/ai/model-tier-table/model-overrides-store.strict.test.ts
+services/ai/model-discovery/new-model-discovery.test.ts
+services/ai/model-discovery/new-model-discovery.recovery.test.ts
+src/services/behavior-scheduler.model-discovery.test.ts
