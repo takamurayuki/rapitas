@@ -221,6 +221,8 @@ describe('実際の一覧の読み取り', () => {
     expect(context?.requiredNames).toContain('zizmor');
     expect(context?.requiredNames).not.toContain('security');
     expect(context?.requiredNames).not.toContain('osv-scanner');
+    expect(context?.nonRequiredNames).not.toContain('zizmor');
+    expect(context?.nonRequiredNames).toContain('osv-scanner');
   });
 
   test('子が必須なら裸の security の行は免除しない', async () => {
@@ -241,6 +243,19 @@ describe('実際の一覧の読み取り', () => {
       expect(await rowVerdict(name)).toBe(false);
     }
     expect(await rowVerdict('security / dependency-scan / osv-scanner')).toBe(true);
+  });
+
+  test('このリポジトリの quality-gates.json で必須と必須でないを分ける', async () => {
+    task = taskIn(REPO_ROOT);
+    const context = await loadVerifyExemptionContext(5);
+    expect(context?.requiredNames).toContain('Test Backend');
+    expect(context?.requiredNames).toContain('test-backend');
+    expect(context?.requiredNames).not.toContain('Full Suite (Advisory)');
+    expect(context?.nonRequiredNames).toContain('Full Suite (Advisory)');
+    expect(context?.requiredNames).toContain('zizmor');
+    expect(context?.nonRequiredNames).not.toContain('zizmor');
+    expect(context?.nonRequiredNames).toContain('osv-scanner');
+    expect(context?.nonRequiredNames).not.toContain('Test Backend');
   });
 
   test.each([

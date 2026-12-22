@@ -174,7 +174,7 @@ function checkGates(gates, workflows, options) {
       for (const name of reportedNames(key, job || {})) {
         // The bare caller entry classifies every child; without it each child needs its own.
         if (classified.has(name)) continue;
-        const children = job.uses ? childNames(job.uses, [name], gates.reusableWorkflowJobs) : [];
+        const children = job?.uses ? childNames(job.uses, [name], gates.reusableWorkflowJobs) : [];
         for (const missing of children.length ? children : [name]) {
           if (classified.has(missing)) continue;
           errors.push(

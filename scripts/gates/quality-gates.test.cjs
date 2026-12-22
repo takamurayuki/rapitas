@@ -369,3 +369,12 @@ test('reusable: without it every declared child must be classified', () => {
   assert.equal(errors.length, 1, errors.join('\n'));
   assert.match(errors[0], /unclassified job: "security \/ scan \/ b"/);
 });
+
+test('a job with no body is reported as unclassified instead of crashing', () => {
+  const { errors } = checkGates(
+    gatesWith(),
+    { 'ci.yml': { on: 'pull_request', jobs: { x: null } } },
+    { today: TODAY },
+  );
+  assert.match(errors[0], /unclassified job: "x"/);
+});
