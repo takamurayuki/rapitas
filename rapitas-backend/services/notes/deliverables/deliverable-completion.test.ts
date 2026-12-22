@@ -68,22 +68,6 @@ beforeEach(() => {
   });
 });
 
-describe('errorOf (AI reply failure detection)', () => {
-  it('returns the same Error it was given and null for strings, including an empty one', () => {
-    const failure = new Error('ai down');
-    expect(errorOf(failure)).toBe(failure);
-    expect(errorOf('')).toBeNull();
-    expect(errorOf('TITLE: x')).toBeNull();
-  });
-
-  it('a failing AI reply does not undo the completion', async () => {
-    reply = new Error('ai down');
-    expect(await completeTask(1)).toBe(true);
-    await settle();
-    expect(task(1)).toMatchObject({ status: 'done' });
-  });
-});
-
 describe('the entry writes the record with the completion (same transaction)', () => {
   it('writes one time to the task’s updatedAt and the record’s completedAt', async () => {
     expect(await completeTask(1)).toBe(true);
@@ -91,6 +75,12 @@ describe('the entry writes the record with the completion (same transaction)', (
     expect((record(1)?.completedAt as Date).getTime()).toBe((task(1).updatedAt as Date).getTime());
     await settle();
     expect(db.find('note', { id: 'deliverable-task-1' })).toBeDefined();
+
+    // Boundary: errorOf keeps the same Error and never treats a string (even empty) as one.
+    const failure = new Error('ai down');
+    expect(errorOf(failure)).toBe(failure);
+    expect(errorOf('')).toBeNull();
+    expect(errorOf('TITLE: x')).toBeNull();
   });
 
   it('undoes the completion when the record cannot be written', async () => {
@@ -113,6 +103,14 @@ describe('the entry writes the record with the completion (same transaction)', (
     task(1).status = 'in-progress';
     await completeTask(1, 'recovery');
     expect(record(1)).toMatchObject({ mode: 'recovery', state: 'pending' });
+
+    // A failing AI reply must not undo the completion.
+    await settle();
+    reply = new Error('ai down');
+    task(1).status = 'in-progress';
+    expect(await completeTask(1)).toBe(true);
+    await settle();
+    expect(task(1)).toMatchObject({ status: 'done' });
   });
 
   it('the manual completion carries the record in its batch transaction', async () => {

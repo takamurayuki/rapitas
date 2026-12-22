@@ -174,27 +174,6 @@ beforeEach(() => {
   snapshotOutcome = '[]';
 });
 
-describe('stdoutOf / tasklist outcome handling', () => {
-  test('an Error outcome yields null, a string (including empty) is returned untouched', () => {
-    expect(stdoutOf(new Error('tasklist failed'))).toBeNull();
-    expect(stdoutOf('')).toBe('');
-    expect(stdoutOf('node.exe 7 Console')).toBe('node.exe 7 Console');
-  });
-
-  test.each([
-    ['an Error', new Error('tasklist failed (exit 1)')],
-    ['an empty string', ''],
-  ])('a PID is not counted alive when tasklist yields %s', (_label, outcome) => {
-    existsSyncMock.mockImplementation(() => true);
-    readdirSyncMock.mockImplementation(() => ['cli-agent-100.pid']);
-    readFileSyncMock.mockImplementation(() =>
-      JSON.stringify({ pid: 100, role: 'cli-agent', startedAt: 't', parentPid: 1 }),
-    );
-    tasklistOutcome = outcome;
-    expect(countLiveTrackedProcesses('cli-agent')).toBe(0);
-  });
-});
-
 describe('countLiveTrackedProcesses', () => {
   test('returns 0 when the PID directory does not exist', () => {
     existsSyncMock.mockImplementation(() => false);
@@ -218,6 +197,15 @@ describe('countLiveTrackedProcesses', () => {
     // The dead 300 file self-heals (removed) so it can never pin the count.
     expect(unlinkSyncMock).toHaveBeenCalledWith(join(PID_DIR, 'cli-agent-300.pid'));
     expect(unlinkSyncMock).toHaveBeenCalledTimes(1);
+
+    // Boundary: an Error or empty tasklist result must never count a PID as alive.
+    expect(stdoutOf(new Error('tasklist failed'))).toBeNull();
+    expect(stdoutOf('')).toBe('');
+    expect(stdoutOf('node.exe 7 Console')).toBe('node.exe 7 Console');
+    for (const outcome of [new Error('tasklist failed (exit 1)'), '']) {
+      tasklistOutcome = outcome;
+      expect(countLiveTrackedProcesses('cli-agent')).toBe(0);
+    }
   });
 
   test('removes unparsable PID files without counting them', () => {
