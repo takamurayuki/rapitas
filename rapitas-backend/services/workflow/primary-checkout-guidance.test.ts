@@ -239,3 +239,34 @@ describe('PRIMARY_CHECKOUT_GUIDANCE quoted ../ rule (task 2163)', () => {
     expect(t.implementer.constraints).toContain(cause);
   });
 });
+
+// Task 2208: tasks 2195 and 2202 hit the same `../` denial through `node -e`, which the
+// tool list of task 2163 (sed/jq/awk/perl) did not name.
+describe('PRIMARY_CHECKOUT_GUIDANCE interpreter rule (task 2208)', () => {
+  test.each(['ja', 'en'] as const)(
+    'guidance ja and en both name node -e and python -c (%s)',
+    (lang) => {
+      const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+      expect(text).toContain('node -e');
+      expect(text).toContain('python -c');
+    },
+  );
+
+  test.each([
+    ['ja', 'Edit ツール'],
+    ['en', 'Edit tool'],
+  ] as const)('guidance offers only the Edit tool as the alternative (%s)', (lang, tool) => {
+    const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+    expect(text).toContain(tool);
+    expect(text).not.toMatch(/write the script to a file|スクリプトをファイルに書/);
+  });
+
+  test.each(['ja', 'en'] as const)(
+    'buildRoleTexts includes node -e guidance in implementer constraints (%s)',
+    (lang) => {
+      const t = buildRoleTexts(1, { title: 't', description: null }, lang);
+      expect(t.implementer.constraints).toContain('node -e');
+      expect(t.implementer.constraints).toContain('python -c');
+    },
+  );
+});
