@@ -35,12 +35,11 @@ mock.module('../../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, error: () => {}, warn: () => {}, debug: () => {} }),
 }));
 
-const { milestonesRoutes } = await import('../../../routes/organization/milestones');
-const { default: achievementRoutes } =
-  await import('../../../routes/organization/milestone-achievement.routes');
+// The production entry, so an unregistered confirm route fails these tests.
+const { organizationDomainRoutes } = await import('../../../routes/organization');
 const { errorHandler } = await import('../../../middleware/error-handler');
 
-const app = new Elysia().use(errorHandler).use(milestonesRoutes).use(achievementRoutes);
+const app = new Elysia().use(errorHandler).use(organizationDomainRoutes);
 
 const json = (method: string, path: string, body?: unknown, source?: string) =>
   app.handle(
