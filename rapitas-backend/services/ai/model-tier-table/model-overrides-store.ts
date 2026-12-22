@@ -22,12 +22,14 @@ const FILE_VERSION = 1;
 /** Overrides as read: rows plus a signature that changes whenever the file does. */
 export interface ModelOverrides {
   entries: ModelTierEntry[];
-  /** `none` when the file is absent; otherwise path, mtime and size. */
+  /** Generation plus `none` when the file is absent, otherwise path, mtime and size. */
   signature: string;
 }
 
 let testDir: string | null = null;
 let cached: ModelOverrides | null = null;
+// Bumped on every invalidation so a rewrite with the same mtime and size still changes the signature.
+let generation = 0;
 
 /**
  * Point the store at a scratch directory (tests only).
@@ -36,7 +38,7 @@ let cached: ModelOverrides | null = null;
  */
 export function setModelOverridesDirForTest(dir: string | null): void {
   testDir = dir;
-  cached = null;
+  invalidateModelOverrides();
 }
 
 /**
@@ -59,6 +61,7 @@ export function getModelOverridesPath(): string {
 
 /** Drop the cached read so the next lookup re-checks the file. */
 export function invalidateModelOverrides(): void {
+  generation += 1;
   cached = null;
 }
 
@@ -131,10 +134,10 @@ export function readModelOverrides(): ModelOverrides {
   let signature: string;
   try {
     const stat = statSync(path);
-    signature = `${path}:${stat.mtimeMs}:${stat.size}`;
+    signature = `${generation}:${path}:${stat.mtimeMs}:${stat.size}`;
   } catch {
     // Absent file is the normal "shipped defaults" state; not an error.
-    cached = { entries: [], signature: 'none' };
+    cached = { entries: [], signature: `${generation}:none` };
     return cached;
   }
   if (cached && cached.signature === signature) return cached;

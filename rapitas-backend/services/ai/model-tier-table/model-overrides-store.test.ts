@@ -6,7 +6,15 @@
  * seatableEntries, planSeats, latestModelInFamily) that must see the rows.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 
@@ -158,6 +166,29 @@ describe('有効な一覧', () => {
     expect(error).toHaveBeenCalledTimes(1);
   });
 
+  test('stat は通るが読めないファイルは既定に戻りエラーを出す', () => {
+    // A directory at the file path: statSync succeeds, readFileSync throws EISDIR.
+    mkdirSync(overridesPath());
+    expect(findModelEntry('sonnet')?.modelId).toBe('claude-sonnet-5-5');
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test('同じ大きさで書き換えても直後に反映される', () => {
+    const a = { ...sonnet56, displayName: 'AAAA' };
+    const b = { ...sonnet56, displayName: 'BBBB' };
+    writeModelOverrides([a]);
+    expect(findModelEntry('claude-sonnet-5-6')?.displayName).toBe('AAAA');
+    writeModelOverrides([b]);
+    expect(findModelEntry('claude-sonnet-5-6')?.displayName).toBe('BBBB');
+  });
+
+  test('データディレクトリが無くても作って書く', () => {
+    const nested = join(dir, 'a', 'b');
+    setModelOverridesDirForTest(nested);
+    writeModelOverrides([sonnet56]);
+    expect(findModelEntry('claude-sonnet-5-6')).not.toBeNull();
+  });
+
   test('書き込み後に一時ファイルが残らない', () => {
     writeModelOverrides([sonnet56]);
     writeModelOverrides([sonnet56]);
@@ -172,10 +203,14 @@ describe('入口からの確認', () => {
       requirements: [
         { seatId: 'reviewer-2', role: 'reviewer', minTier: 'standard', independentOf: [] },
       ],
-      candidates: seatableEntries({ vendors: ['anthropic'] }),
-      executor: executorRefOf('claude-opus-5-5'),
+      candidates: seatableEntries({ vendors: ['anthropic'] }).filter((e) =>
+        e.modelId.startsWith('claude-sonnet'),
+      ),
+      executor: executorRefOf('claude-haiku-5-5'),
     });
-    expect(plan.seats.map((s) => s.entry.modelId)).not.toContain('claude-sonnet-5-5');
+    const placed = plan.seats.map((s) => s.entry.modelId);
+    expect(placed).toContain('claude-sonnet-5-6');
+    expect(placed).not.toContain('claude-sonnet-5-5');
   });
 
   test('上書きに 5.6 を足すと sonnet が 5.6 を返す', () => {

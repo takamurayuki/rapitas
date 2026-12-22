@@ -17,8 +17,8 @@ export interface ParsedModelId {
 }
 
 const CLAUDE_RE = /^claude-([a-z]+)-(\d+)-(\d+)$/;
-const GPT_RE = /^gpt-(\d+(?:\.\d+)*)-([a-z][a-z0-9-]*)$/;
-const GEMINI_RE = /^gemini-(\d+(?:\.\d+)*)-([a-z][a-z0-9-]*)$/;
+const GPT_RE = /^gpt-(\d+(?:\.\d+)*)-([a-z]+(?:-[a-z]+)*)$/;
+const GEMINI_RE = /^gemini-(\d+(?:\.\d+)*)-([a-z]+(?:-[a-z]+)*)$/;
 
 function toVersion(text: string): number[] {
   return text.split('.').map((part) => Number(part));

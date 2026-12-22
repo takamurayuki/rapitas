@@ -26,7 +26,15 @@ describe('parseModelId', () => {
   });
 
   test('形に合わない id は null', () => {
-    for (const id of ['my-local-model', 'claude-haiku-4-5-20251001', 'claude-sonnet-5', '', null]) {
+    for (const id of [
+      'my-local-model',
+      'claude-haiku-4-5-20251001',
+      'claude-sonnet-5',
+      'gemini-4-flash-20260101',
+      'gpt-6-sol-20260101',
+      '',
+      null,
+    ]) {
       expect(parseModelId(id)).toBeNull();
     }
   });
