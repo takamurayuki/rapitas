@@ -20,6 +20,7 @@ import {
 import { dirname, join } from 'path';
 import { createLogger } from '../../../config/logger';
 import { getCycleLogFilePath } from '../../observability/cycle-event-logger';
+import { assertModelOverridesWritable } from './model-overrides-write-guard';
 import type { ModelTierEntry } from './tier-table-types';
 
 const log = createLogger('model-tier-table:overrides');
@@ -230,9 +231,11 @@ export function inspectModelOverrides(): ModelOverridesInspection {
  * Replace the overrides file atomically (temp file in the same directory, then rename).
  *
  * @param entries - Rows to persist / 保存する行
+ * @throws {Error} When a working copy targets the production data directory / 作業用コピーから本番へ書くとき
  */
 export function writeModelOverrides(entries: readonly ModelTierEntry[]): void {
   const dir = getModelOverridesDir();
+  assertModelOverridesWritable(dir, import.meta.dir);
   mkdirSync(dir, { recursive: true });
   const path = getModelOverridesPath();
   const tmp = `${path}.${process.pid}.tmp`;

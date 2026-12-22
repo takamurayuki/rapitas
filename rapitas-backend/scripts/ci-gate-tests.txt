@@ -1,6 +1,5 @@
 # CI ゲートスイートのテスト一覧（1 行 1 ファイル、rapitas-backend/ からの相対パス）。
-# '#' 始まりと空行は無視される。`bun run test:ci` と test-backend ジョブがここを読む。
-# 追加・削除のルールと各登録の経緯は ci-gate-tests-notes.md に書く（この一覧には足さない）。
+# '#' 始まりと空行は無視。`bun run test:ci` と test-backend が読む。追加・削除のルールと経緯は ci-gate-tests-notes.md に書く。
 tests/debug-log-analyzer.test.ts
 tests/debug-log-parsers.test.ts
 tests/event-emitter.test.ts
@@ -692,6 +691,7 @@ services/workflow/workflow-planner-context.exhausted.test.ts
 services/ai/model-tier-table/model-family.test.ts
 services/ai/model-tier-table/model-overrides-store.test.ts
 services/ai/model-tier-table/model-overrides-store.strict.test.ts
+services/ai/model-tier-table/model-overrides-write-guard.test.ts
 services/ai/model-discovery/new-model-discovery.test.ts
 services/ai/model-discovery/new-model-discovery.recovery.test.ts
 services/ai/model-discovery/new-model-discovery.generations.test.ts
