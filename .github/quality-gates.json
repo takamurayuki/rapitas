@@ -1,8 +1,17 @@
 {
-  "$comment": "Single definition of which CI checks gate a merge (#1410). required = runs on every PR and blocks: GitHub branch protection AND the in-app auto-merge. conditional = path-filtered, blocks only when it runs: auto-merge only, NEVER branch protection (an unreported required context is pending forever). advisory = reported, never blocks. `name` must equal the reported check-run name exactly (matrix jobs expand, e.g. 'Build (ubuntu-latest)'). Validated by `node scripts/gates/quality-gates.cjs --check` in CI; branch protection is generated from this file with `--print-protection <branch>`.",
+  "$comment": "Single definition of which CI checks gate a merge (#1410). required = runs on every PR and blocks: GitHub branch protection AND the in-app auto-merge. conditional = path-filtered, blocks only when it runs: auto-merge only, NEVER branch protection (an unreported required context is pending forever). advisory = reported, never blocks. `name` must equal the reported check-run name exactly (matrix jobs expand, e.g. 'Build (ubuntu-latest)'). Validated by `node scripts/gates/quality-gates.cjs --check` in CI; branch protection is generated from this file with `--print-protection <branch>`. A reusable-workflow call reports '<job> / <child>' names; reusableWorkflowJobs declares the children per exact `uses` ref, and the bare job name may only be advisory.",
   "version": 1,
   "protectedBranches": ["main", "develop"],
   "alwaysClassify": ["test-lint.yml", "security-scan.yml", "tauri-build.yml"],
+  "reusableWorkflowJobs": {
+    "takamurayuki/security-ci/.github/workflows/security.yml@v1": [
+      "secret-scan / gitleaks",
+      "workflow-lint / actionlint",
+      "workflow-lint / zizmor",
+      "dependency-scan / osv-scanner",
+      "codeql"
+    ]
+  },
   "checks": [
     {
       "name": "Secret scanning",
@@ -167,11 +176,32 @@
       "reason": "Proves the committed lockfiles install frozen — the lockfile is what ships and what dep-sync installs (#1408). Runs on every PR; promoted 2026-11-03 after 25/25 green on the last 25 merged develop PRs."
     },
     {
+      "name": "security / secret-scan / gitleaks",
+      "workflow": "security.yml",
+      "job": "security",
+      "mode": "required",
+      "reason": "A leaked credential cannot be un-merged (#1515). Promoted 2026-12-23: green on 25 of the last 25 merged develop PRs (#2258-#2282), counted from the check-runs of each head sha, where every run of this name had to be completed and successful."
+    },
+    {
+      "name": "security / workflow-lint / actionlint",
+      "workflow": "security.yml",
+      "job": "security",
+      "mode": "required",
+      "reason": "A broken workflow can silently stop other gates (#1515). Promoted 2026-12-23: green on 25 of the last 25 merged develop PRs (#2258-#2282), counted from the check-runs of each head sha, where every run of this name had to be completed and successful."
+    },
+    {
+      "name": "security / workflow-lint / zizmor",
+      "workflow": "security.yml",
+      "job": "security",
+      "mode": "required",
+      "reason": "Dangerous workflow constructs must not merge (#1515). Promoted 2026-12-23: green on 25 of the last 25 merged develop PRs (#2258-#2282), counted from the check-runs of each head sha, where every run of this name had to be completed and successful."
+    },
+    {
       "name": "security",
       "workflow": "security.yml",
       "job": "security",
       "mode": "advisory",
-      "reason": "Caller of the shared security-ci kit (gitleaks, zizmor, actionlint, osv-scanner; CodeQL runs once, in security-scan.yml), added 2026-11-11 without a classification, which turned --check red on every push. Red since it landed: zizmor and actionlint flag the existing workflows and osv-scanner flags dependencies. Advisory until those findings are fixed; the repository's own CodeQL and Gitleaks workflows keep running.",
+      "reason": "Stands for osv-scanner (security / dependency-scan / osv-scanner) in the shared security-ci kit; gitleaks, actionlint and zizmor are required above and CodeQL runs once, in security-scan.yml. osv-scanner turns red when a new vulnerability is published, not because of the PR's content (2026-12-23 decision), so it stays advisory; new findings are fixed through the automatic [Security] tasks.",
       "expires": "2027-02-01"
     },
     {

@@ -86,6 +86,26 @@ function mentionsNonRequired(row: string, names: readonly string[]): boolean {
   });
 }
 
+/**
+ * Whether the row reports the bare caller itself: a cell holding just its name,
+ * or the name in the check column. `<caller> / <child>` is a child's row, and a
+ * note that merely mentions the caller beside another check is not.
+ */
+function reportsCaller(row: string, names: readonly string[]): boolean {
+  const cells = nfkc(row)
+    .replace(/[`*]/g, '')
+    .split('|')
+    .map((cell) => cell.replace(/^[-\s]*(?:⚠️?|❌)?/, '').trim());
+  const checkCell = cells.find((cell) => cell !== '') ?? '';
+  return names.some((name) => {
+    // Not part of a path, a longer name, or a `<caller> / <child>` path.
+    const bare = new RegExp(
+      `(?<![a-z0-9_\\-/.])${escapeRegExp(nfkc(name))}(?![a-z0-9_\\-/]|\\.[a-z0-9]|\\s*/)`,
+    );
+    return cells.includes(nfkc(name)) || bare.test(checkCell);
+  });
+}
+
 function refersToCriterionNumber(row: string): boolean {
   const text = withoutMarkers(row.normalize('NFKC'));
   if (CRITERION_REF.test(text)) return true;
@@ -144,7 +164,9 @@ function everyFindingExempt(content: string, context: VerifyExemptionContext): b
   if (rows.length === 0) return false;
   const lines = stripNonEvidenceRegions(prepared).split(/\r?\n/);
   const inCriteria = linesInCriteriaContext(lines);
-  const namesRequired = (line: string) => context.requiredNames.some((n) => mentions(line, n));
+  const namesRequired = (line: string) =>
+    context.requiredNames.some((n) => mentions(line, n)) ||
+    reportsCaller(line, context.blockedCallerNames ?? []);
 
   const rowExempt = (row: string): boolean => {
     if (inCriteria.has(row) || refersToCriterionNumber(row)) return false;
