@@ -25,6 +25,13 @@ describe('parseModelId', () => {
     expect(parseModelId('anthropic.CLAUDE-opus-5-6')?.family).toBe('opus');
   });
 
+  test.each(['claude-sonnet-5-20260101', 'claude-opus-5-20251201'])(
+    '日付付きのClaudeモデルID %s は最新版候補にしない',
+    (modelId) => {
+      expect(parseModelId(modelId)).toBeNull();
+    },
+  );
+
   test('形に合わない id は null', () => {
     for (const id of [
       'my-local-model',
