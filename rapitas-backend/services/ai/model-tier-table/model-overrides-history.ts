@@ -16,6 +16,7 @@ import {
 } from 'fs';
 import { join } from 'path';
 import { getModelOverridesDir } from './model-overrides-store';
+import { assertModelOverridesWritable } from './model-overrides-write-guard';
 
 /** File name of the switch history inside the data directory. */
 export const MODEL_OVERRIDES_HISTORY_FILE = 'model-overrides-history.ndjson';
@@ -59,6 +60,7 @@ function endsWithoutNewline(file: string): boolean {
  *
  * @param entry - The switch; `at` defaults to now / 切り替えの内容（at は既定で現在時刻）
  * @returns The line that was written / 書いた行
+ * @throws {Error} When a working copy targets the production data directory / 作業用コピーから本番へ書くとき
  */
 export function appendModelOverrideHistory(
   entry: Omit<ModelOverrideHistoryEntry, 'at'> & { at?: string },
@@ -71,6 +73,7 @@ export function appendModelOverrideHistory(
     ...(entry.state ? { state: entry.state } : {}),
   };
   const dir = getModelOverridesDir();
+  assertModelOverridesWritable(dir, import.meta.dir);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, MODEL_OVERRIDES_HISTORY_FILE);
   // Leading newline only after a torn earlier append (no trailing newline), so it cannot swallow this line.
