@@ -15,6 +15,7 @@ import type { SubtaskProposal } from '../../../services/claude-agent';
 import { resolveAgentForTask } from '../../../services/workflow/role-resolver';
 import { isShutdownError } from '../../../services/agents/agent-worker/shutdown-error';
 import { readParentWorkspace } from '../../../services/tenancy/parent-workspace';
+import { readParentGoalLink } from '../../../services/task/parent-goal-fields';
 
 const log = createLogger('routes:approvals:bulk-approve');
 
@@ -43,6 +44,7 @@ export async function createSubtasksInTransaction(
   // NOTE: Approvals run with no workspace in context, so the extension would
   // leave each subtask NULL; take the parent's instead.
   const workspace = await readParentWorkspace(tx, taskId);
+  const goalLink = await readParentGoalLink(tx, taskId);
 
   const created = [];
   for (const subtask of subtasksToCreate) {
@@ -61,6 +63,7 @@ export async function createSubtasksInTransaction(
         estimatedHours: subtask.estimatedHours,
         parentId: taskId,
         ...workspace,
+        ...goalLink,
         agentGenerated: true,
       },
     });

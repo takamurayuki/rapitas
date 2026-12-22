@@ -2,6 +2,7 @@
 
 import type { Prisma } from '../../../../generated/prisma-postgres';
 import { DEFAULT_SPLIT_CONSTRAINTS } from '../../../memory/idea-task-spec';
+import { inheritGoalLink } from '../../../task/parent-goal-fields';
 import { parseSpecArray } from '../../../intake/spec-quality-checker';
 import { writeTaskCriteria, type CriteriaWriteDb } from '../../../task/task-criteria-write';
 import type { CreateTaskInput } from '../../../task/task-mutations';
@@ -11,7 +12,6 @@ import { TASK_FIT_CAUSES, withDecisions } from '../task-fit-apply';
 import {
   childDescription,
   decisionText,
-  droppedBoundaryRows,
   withBoundaryCriterion,
   parentExclusion,
   readFitDecisions,
@@ -26,6 +26,9 @@ import {
   readCriteriaRewrite,
   type CriteriaRewrite,
 } from './wording';
+import { splitRecord } from './task-fit-split-record';
+
+export { splitRecord };
 
 export const DECISION_SUMMARY = '分割';
 
@@ -142,6 +145,7 @@ export async function fileFollowUps(
       themeId: true,
       priority: true,
       projectId: true,
+      milestoneId: true,
       constraints: true,
       outOfScope: true,
       workspaceId: true,
@@ -175,7 +179,7 @@ export async function fileFollowUps(
         goals: [part.scope],
         themeId: task.themeId ?? undefined,
         priority: task.priority ?? undefined,
-        projectId: task.projectId ?? undefined,
+        ...inheritGoalLink(task),
         constraints: constraints.length > 0 ? constraints : DEFAULT_SPLIT_CONSTRAINTS,
         outOfScope: outOfScope.length > 0 ? outOfScope : undefined,
         acceptanceCriteria: withBoundaryCriterion(part.acceptanceCriteria, task.description, part),
@@ -267,34 +271,4 @@ export async function finishSplit(
   const exclusion = parentExclusion(parts, followUps, decisions);
   await writeDecisionLine(db, taskId, text, exclusion.description);
   return { text, excluded: exclusion.excluded };
-}
-
-const pick = (p: SplitPart) => ({
-  purposeIds: p.purposeIds,
-  title: p.title,
-  scope: p.scope,
-  files: p.files,
-});
-
-export function splitRecord(
-  opts: TaskFitSplitOptions,
-  parts: SplitPart[],
-  before: string[],
-  followUps: number[],
-  unassigned: string[],
-  excludedDecisions: ParentExclusion['excluded'],
-  parentDescription?: string | null,
-) {
-  return {
-    stage: opts.stage ?? 'research',
-    before,
-    after: parts[0].acceptanceCriteria,
-    followUpTaskIds: followUps,
-    kept: pick(parts[0]),
-    moved: parts.slice(1).map((p, i) => ({ taskId: followUps[i], ...pick(p) })),
-    unassignedCriteria: unassigned,
-    excludedDecisions,
-    droppedDependencies: opts.droppedDependencies ?? [],
-    droppedBoundaryRows: droppedBoundaryRows(parentDescription, parts.slice(1)),
-  };
 }
