@@ -694,6 +694,7 @@ services/ai/model-tier-table/model-overrides-store.test.ts
 services/ai/model-tier-table/model-overrides-store.strict.test.ts
 services/ai/model-discovery/new-model-discovery.test.ts
 services/ai/model-discovery/new-model-discovery.recovery.test.ts
+services/ai/model-discovery/new-model-discovery.generations.test.ts
 src/services/behavior-scheduler.model-discovery.test.ts
 services/ai/model-discovery/claude-alias-switch.test.ts
 services/ai/model-tier-table/pinned-roles.test.ts

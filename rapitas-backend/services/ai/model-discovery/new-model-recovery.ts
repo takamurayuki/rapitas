@@ -1,9 +1,11 @@
 /**
  * model-discovery/new-model-recovery
  *
- * Finishes switches from the intent/done history: only pairs with an `intent`
- * and no `done` are touched; a pair with `done` is never read again, so a
- * person who changed a role back is not overridden. Not responsible for
+ * Finishes switches from the intent/done history. A table `done` closes a
+ * generation of its (from, to) pair; only the open generation (lines after the
+ * last table done) is read, so a person who changed a role back is not
+ * overridden, while a later re-switch (overrides file deleted, new id still in
+ * use) opens a new generation that is recorded, recovered and notified. Not responsible for
  * finding candidates or writing the overrides file (new-model-discovery.ts).
  */
 import { createLogger } from '../../../config/logger';
@@ -16,7 +18,9 @@ const log = createLogger('new-model-recovery');
 const NOTICE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * Append one history line unless the same (from, to, role, state) is already there.
+ * Append one history line unless the same (from, to, role, state) is already in
+ * the current generation. A table intent opens a new generation after a table
+ * done; other lines are dropped while the generation is closed.
  *
  * @param deps - Dependencies / 依存
  * @param from - Old modelId / 旧
@@ -31,10 +35,20 @@ export function recordHistory(
   role: string,
   state: 'intent' | 'done',
 ): void {
-  const has = readModelOverrideHistory().some(
-    (e) => e.fromModelId === from && e.toModelId === to && e.role === role && e.state === state,
+  const rows = readModelOverrideHistory().filter(
+    (e) => e.state && e.fromModelId === from && e.toModelId === to,
   );
-  if (!has) {
+  // Position, not time, splits generations: lines can share a timestamp.
+  let lastDone = -1;
+  rows.forEach((e, i) => {
+    if (e.role === 'table' && e.state === 'done') lastDone = i;
+  });
+  const current = rows.slice(lastDone + 1);
+  const opens = role === 'table' && state === 'intent';
+  if (lastDone >= 0 && !opens && !current.some((e) => e.role === 'table' && e.state === 'intent')) {
+    return; // closed generation: a late line must not open a new one
+  }
+  if (!current.some((e) => e.role === role && e.state === state)) {
     deps.appendHistory({
       fromModelId: from,
       toModelId: to,
@@ -49,6 +63,8 @@ export interface PairState {
   from: string;
   to: string;
   tableDoneAt: string | null;
+  /** Completed generations (table done lines); numbers the notice link. */
+  completed: number;
   tableIntent: boolean;
   roles: Map<string, { intent: boolean; done: boolean }>;
 }
@@ -62,13 +78,19 @@ function collectPairs(): PairState[] {
       from: h.fromModelId,
       to: h.toModelId,
       tableDoneAt: null,
+      completed: 0,
       tableIntent: false,
       roles: new Map(),
     };
     pairs.set(key, pair);
     if (h.role === 'table') {
-      if (h.state === 'done') pair.tableDoneAt = h.at;
-      else pair.tableIntent = true;
+      if (h.state === 'done') {
+        // A done closes the generation: later lines belong to the next one.
+        pair.tableDoneAt = h.at;
+        pair.completed += 1;
+        pair.tableIntent = false;
+        pair.roles = new Map();
+      } else pair.tableIntent = true;
       continue;
     }
     const role = pair.roles.get(h.role) ?? { intent: false, done: false };
@@ -135,13 +157,15 @@ export async function applySwitch(
   if (clean) {
     recordHistory(deps, pair.from, pair.to, 'table', 'done');
     pair.tableDoneAt = deps.now().toISOString();
+    pair.completed += 1;
+    pair.tableIntent = false;
   }
   return 'ok';
 }
 
 /**
- * Redo every switch that has a table intent and no table done, then make sure a
- * recent switch has its notice. Pairs with a table done are never re-applied.
+ * Redo every switch whose open generation has a table intent, then make sure a
+ * recent switch has its notice. A closed generation is never re-applied.
  *
  * @param deps - Dependencies / 依存
  * @param writeRows - Writes the retired and new rows; false when the file is broken / 行の書き込み
@@ -154,7 +178,7 @@ export async function completePending(
   let status: 'ok' | 'corrupt' = 'ok';
   for (const pair of collectPairs()) {
     try {
-      if (!pair.tableDoneAt && pair.tableIntent) {
+      if (pair.tableIntent) {
         if ((await applySwitch(deps, writeRows, pair)) === 'corrupt') {
           status = 'corrupt';
           continue;
@@ -163,7 +187,8 @@ export async function completePending(
       if (!pair.tableDoneAt) continue;
       const known = getEffectiveTable().rows.some((r) => r.modelId === pair.to);
       const age = deps.now().getTime() - new Date(pair.tableDoneAt).getTime();
-      const link = `model-switch:${pair.from}:${pair.to}`;
+      // The first generation keeps the original link so its dedup holds.
+      const link = `model-switch:${pair.from}:${pair.to}${pair.completed > 1 ? `:gen${pair.completed}` : ''}`;
       if (known && age <= NOTICE_WINDOW_MS && !(await deps.hasNotice(link))) {
         await deps.notify({
           title: `モデルを切り替えました: ${pair.from} → ${pair.to}`,
