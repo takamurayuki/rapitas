@@ -38,7 +38,8 @@ export interface CiRedDeps {
   ) => Promise<string>;
   getStatus: (concernId: number) => Promise<string | null>;
   markResolved: (concernId: number) => Promise<unknown>;
-  writeBody: (concernId: number, content: string, location?: string) => Promise<unknown>;
+  /** False when the concern was no longer open, so nothing was written. */
+  writeBody: (concernId: number, content: string, location?: string) => Promise<boolean>;
   record: (themeId: number, concernId: number, msg: string) => void;
 }
 
@@ -78,13 +79,15 @@ const defaultDeps: CiRedDeps = {
         where: { id: concernId },
         select: { tags: true },
       });
-      tags = JSON.stringify([...(JSON.parse(row?.tags || '[]') as string[]), `loc:${location}`]);
+      const kept = (JSON.parse(row?.tags || '[]') as string[]).filter((t) => !t.startsWith('loc:'));
+      tags = JSON.stringify([...kept, `loc:${location}`]);
     }
     // contentHash stays: it derives from the dedupKey, not from the body.
-    return prisma.knowledgeEntry.update({
-      where: { id: concernId },
+    const { count } = await prisma.knowledgeEntry.updateMany({
+      where: { id: concernId, sourceId: 'open' },
       data: { content, ...(tags ? { tags } : {}) },
     });
+    return count > 0;
   },
   record: (themeId, concernId, msg) => {
     void import('../../observability')
@@ -286,7 +289,7 @@ export async function refreshOrRetireCiRedConcern(
 
     const content = withSection(concern.detail, reading);
     const location = concern.location ? undefined : reading.location;
-    await d.writeBody(concern.id, content, location);
+    if (!(await d.writeBody(concern.id, content, location))) return true;
     concern.detail = content;
     if (location) concern.location = location;
     return false;

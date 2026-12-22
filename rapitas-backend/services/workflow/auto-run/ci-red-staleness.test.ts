@@ -56,6 +56,7 @@ function fakes(setup: Setup = {}) {
     markResolved,
     writeBody: async (_id, content, location) => {
       writes.push({ content, location });
+      return true;
     },
     record: (_theme, _id, msg) => void records.push(msg),
   };
@@ -121,6 +122,14 @@ describe('refreshOrRetireCiRedConcern', () => {
       expect(f.writes).toHaveLength(0);
       expect(f.markResolved).not.toHaveBeenCalled();
     }
+  });
+
+  test('状態確認の後に閉じられたら本文を変えず起票しない', async () => {
+    const f = fakes();
+    const concern = jobConcern();
+    const deps = { ...f.deps, writeBody: async () => false };
+    expect(await refreshOrRetireCiRedConcern(1, concern, deps)).toBe(true);
+    expect(concern.detail).toBe('filed body with old test');
   });
 
   test('解消できない懸念は記録せず昇格もしない', async () => {

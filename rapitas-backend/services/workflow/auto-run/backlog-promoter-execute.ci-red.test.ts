@@ -61,14 +61,16 @@ mock.module('node:child_process', () => ({
 }));
 
 let writtenContent: string | null = null;
+let closedBeforeWrite = false;
 mock.module('../../../config/database', () => ({
   ensureDatabaseConnection: async () => {},
   prisma: {
     knowledgeEntry: {
       findUnique: async () => ({ validationStatus: null, tags: '[]' }),
-      update: async (args: { data: { content?: string } }) => {
+      updateMany: async (args: { where: { sourceId?: string }; data: { content?: string } }) => {
+        if (args.where.sourceId !== 'open' || closedBeforeWrite) return { count: 0 };
         writtenContent = args.data.content ?? writtenContent;
-        return {};
+        return { count: 1 };
       },
     },
     theme: { findUnique: async () => ({ name: 'rapitas', workingDirectory: 'C:/repo' }) },
@@ -137,6 +139,7 @@ describe('promoteBacklogForTheme and red-CI concerns', () => {
     failedTests = ['old test A'];
     ghFails = false;
     writtenContent = null;
+    closedBeforeWrite = false;
   });
 
   test('場面1: 増えた失敗と最新の run の id で起票する', async () => {
@@ -151,6 +154,12 @@ describe('promoteBacklogForTheme and red-CI concerns', () => {
     expect(convertConcernToTask).toHaveBeenCalledTimes(1);
     expect(writtenContent).toContain('old test A');
     expect(writtenContent).toContain('run: 200');
+  });
+
+  test('書き込みの直前に閉じられた懸念は起票しない', async () => {
+    closedBeforeWrite = true;
+    expect(await promoteBacklogForTheme(1)).toBe(0);
+    expect(convertConcernToTask).not.toHaveBeenCalled();
   });
 
   test('場面3: 緑なら起票せず解消してサイクルログに残す', async () => {
