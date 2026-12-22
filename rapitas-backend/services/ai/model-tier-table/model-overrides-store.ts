@@ -192,6 +192,40 @@ export function readModelOverrides(): ModelOverrides {
   return cached;
 }
 
+/** Strict view of the overrides file: unlike readModelOverrides it never forgives a bad row. */
+export type ModelOverridesInspection =
+  | { state: 'absent' }
+  | { state: 'ok'; entries: ModelTierEntry[] }
+  | { state: 'corrupt'; reason: string };
+
+/**
+ * Read the overrides file strictly so a writer can tell "nothing here" from "broken".
+ * An empty `entries` list is ok; invalid JSON, a wrong shape or any invalid row is corrupt.
+ *
+ * @returns absent, ok with every row, or corrupt with a reason / 状態
+ */
+export function inspectModelOverrides(): ModelOverridesInspection {
+  let text: string;
+  try {
+    text = readFileSync(getModelOverridesPath(), 'utf8');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'unknown';
+    return code === 'ENOENT'
+      ? { state: 'absent' }
+      : { state: 'corrupt', reason: `unreadable: ${code}` };
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!isRecord(parsed) || parsed.version !== FILE_VERSION || !Array.isArray(parsed.entries)) {
+      return { state: 'corrupt', reason: 'unexpected shape' };
+    }
+    if (!parsed.entries.every(isValidEntry)) return { state: 'corrupt', reason: 'invalid row' };
+    return { state: 'ok', entries: parsed.entries };
+  } catch {
+    return { state: 'corrupt', reason: 'invalid JSON' };
+  }
+}
+
 /**
  * Replace the overrides file atomically (temp file in the same directory, then rename).
  *

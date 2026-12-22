@@ -246,3 +246,4 @@ routes/workflow/handlers/ask-rapi/ask-rapi-phase.sqlite.test.ts
 # task 2178: ゴール削除 (実 SQLite)
 services/goals/goal-deletion.test.ts
 tests/routes/organization/goals-delete-routes.test.ts
+services/ai/model-discovery/new-model-discovery-deps.test.ts

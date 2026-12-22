@@ -186,6 +186,17 @@ export class BehaviorScheduler {
           });
       }
 
+      // 8 AM: find newer model versions and switch to them. Its own slot (not the
+      // 9:00 one) so model switches land before the morning goal-stall notices.
+      if (h === 8 && m === 0) {
+        log.info('[BehaviorScheduler] Running daily new-model discovery');
+        await import('../../services/ai/model-discovery/new-model-discovery')
+          .then(({ runDailyModelDiscovery }) => runDailyModelDiscovery())
+          .catch((err: Error) => {
+            log.error({ err }, '[BehaviorScheduler] New-model discovery failed');
+          });
+      }
+
       // 9 AM: knowledge reminders + Monday weekly review
       if (h === 9 && m === 0) {
         log.info('[BehaviorScheduler] Triggering knowledge reminder scan');
