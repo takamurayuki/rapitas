@@ -86,8 +86,14 @@ export function buildSecurityTaskPayload(
     acceptanceCriteria: [
       isDep
         ? `差分が ${group.label} を直る版以上に上げ、ロックファイルに反映している`
-        : `差分が ${group.label} の警告の原因となる箇所を修正し、同じ警告を再発させない`,
+        : // NOTE: CodeQL re-analysis runs only in CI, so the criterion names what an agent can check at work time.
+          `差分が、警告の対象の各行（説明に挙げたファイル:行）にある ${group.label} の原因を取り除いている。確かめるのは該当行の差分と、変更したファイルのテストが通ること。CodeQL の再解析は CI での確認事項として verify.md に書く`,
       '差分に、修正を確かめるテストまたは検査の変更が含まれる（変更できない根拠がある場合は verify.md に書く）',
+      ...(isDep
+        ? []
+        : [
+            '警告の対象の行が現在のコードで既に直っている（原因の式が無い）と分かった場合は、確かめたファイル・行を verify.md に書き、その行は直す対象なしとして扱う',
+          ]),
     ],
   };
 }
