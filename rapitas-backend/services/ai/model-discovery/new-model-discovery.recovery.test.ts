@@ -7,6 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { appendModelOverrideHistory } from '../model-tier-table/model-overrides-history';
+import { writeModelOverrides } from '../model-tier-table/model-overrides-store';
+import { getEffectiveTable } from '../model-tier-table/tier-table';
 import { runDailyModelDiscovery } from './new-model-discovery';
 import { makeWorld, useScratchDir, type ScratchDir } from './new-model-discovery.fixtures';
 
@@ -359,5 +361,122 @@ describe('runDailyModelDiscovery safety', () => {
       expect(states()).toEqual(history);
       expect(world.notices).toHaveLength(1);
     });
+  });
+});
+
+describe('runDailyModelDiscovery rewrite target', () => {
+  const NEWER = 'claude-sonnet-5-7';
+  const at = '2026-12-21T07:59:00.000Z';
+  const intent = (to: string) =>
+    appendModelOverrideHistory({
+      fromModelId: OLD,
+      toModelId: to,
+      role: 'table',
+      state: 'intent',
+      at,
+    });
+  /** Retire rows the way a hand-edited overrides file would. */
+  const deprecate = (match: (modelId: string) => boolean) => {
+    const base = getEffectiveTable().rows.find((r) => r.modelId === OLD)!;
+    const ids = new Set([...getEffectiveTable().rows.map((r) => r.modelId), NEW].filter(match));
+    writeModelOverrides(
+      [...ids].map((modelId) => ({
+        ...base,
+        modelId,
+        aliases: [],
+        cliAlias: null,
+        status: 'deprecated' as const,
+      })),
+    );
+  };
+  const donePairs = () =>
+    scratch
+      .readHistory()
+      .filter((h) => h.state === 'done')
+      .map((h) => `${h.fromModelId}>${h.toModelId}:${h.role}`);
+
+  /** 5.5→5.6 fails on the role, then 5.6→5.7 completes with no role on 5.6. */
+  const strandOldSwitch = async () => {
+    const world = makeWorld({
+      executions: [NEW],
+      roles: implementer(),
+      rewriteFailPoint: 'before-update',
+    });
+    await runDailyModelDiscovery(world.deps);
+    world.executions = [NEWER];
+    await runDailyModelDiscovery(world.deps);
+    world.rewriteFailPoint = null;
+    world.executions = [];
+    return world;
+  };
+
+  it('recovery after a newer switch moves the role to the latest version', async () => {
+    const world = await strandOldSwitch();
+    await runDailyModelDiscovery(world.deps);
+    expect(world.roles[0].modelId).toBe(NEWER);
+  });
+
+  it('rewrites to the recorded target while it is current', async () => {
+    const world = makeWorld({ executions: [NEW], roles: implementer() });
+    await runDailyModelDiscovery(world.deps);
+    expect(world.roles[0].modelId).toBe(NEW);
+  });
+
+  it('falls back to the recorded target when the family has no current row', async () => {
+    deprecate((id) => id.startsWith('claude-sonnet-'));
+    intent(NEW);
+    const world = makeWorld({ roles: implementer() });
+    expect((await runDailyModelDiscovery(world.deps)).status).toBe('ok');
+    expect(world.roles[0].modelId).toBe(NEW);
+  });
+
+  it('falls back to the recorded target when its id cannot be parsed', async () => {
+    intent('local-model');
+    const world = makeWorld({ roles: implementer() });
+    expect((await runDailyModelDiscovery(world.deps)).status).toBe('ok');
+    expect(world.roles[0].modelId).toBe('local-model');
+  });
+
+  it('keeps the role on the old id when it is the latest current version', async () => {
+    deprecate((id) => id === NEW);
+    intent(NEW);
+    const world = makeWorld({ roles: implementer() });
+    expect((await runDailyModelDiscovery(world.deps)).status).toBe('ok');
+    expect(world.roles[0].modelId).toBe(OLD);
+  });
+
+  it('records the lost done line when the role moved past the recorded target', async () => {
+    const world = await strandOldSwitch();
+    world.doneAppendFails = true;
+    await runDailyModelDiscovery(world.deps);
+    expect(world.roles[0].modelId).toBe(NEWER);
+    expect(donePairs()).not.toContain(`${OLD}>${NEW}:table`);
+    world.doneAppendFails = false;
+    await runDailyModelDiscovery(world.deps);
+    expect(donePairs()).toContain(`${OLD}>${NEW}:implementer`);
+    expect(donePairs()).toContain(`${OLD}>${NEW}:table`);
+  });
+
+  it('records the lost done line when the role still holds the recorded target', async () => {
+    const world = makeWorld({
+      executions: [NEW],
+      roles: implementer(),
+      rewriteFailPoint: 'after-update',
+    });
+    await runDailyModelDiscovery(world.deps);
+    const currentRoleModel = world.deps.currentRoleModel;
+    world.deps.currentRoleModel = async () => {
+      throw new Error('db down');
+    };
+    world.rewriteFailPoint = 'before-update';
+    world.executions = [NEWER];
+    await runDailyModelDiscovery(world.deps);
+    expect(world.roles[0].modelId).toBe(NEW);
+    world.deps.currentRoleModel = currentRoleModel;
+    world.rewriteFailPoint = null;
+    world.executions = [];
+    await runDailyModelDiscovery(world.deps);
+    expect(donePairs()).toContain(`${OLD}>${NEW}:implementer`);
+    expect(world.roles[0].modelId).toBe(NEWER);
   });
 });
