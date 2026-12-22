@@ -352,6 +352,34 @@ describe('callClaudeForReview', () => {
   });
 });
 
+/** Prisma mock for a week with one completed task; `created.data` captures the saved review. */
+function nonEmptyWeekPrisma() {
+  const created: { data?: unknown } = {};
+  const prisma = makePrismaMock({
+    task: {
+      findMany: mock(() =>
+        Promise.resolve([
+          {
+            title: 'A',
+            completedAt: new Date('2026-04-07T10:00:00Z'),
+            actualHours: 1,
+            estimatedHours: 1,
+            theme: null,
+          },
+        ]),
+      ),
+    },
+    weeklyReview: {
+      findFirst: mock(() => Promise.resolve(null)),
+      create: mock((args: { data: unknown }) => {
+        created.data = args.data;
+        return Promise.resolve({ id: 2, ...args.data });
+      }),
+    },
+  });
+  return { created, prisma };
+}
+
 describe('generateWeeklyReview', () => {
   const weekStart = new Date('2026-04-06T00:00:00Z');
 
@@ -399,29 +427,7 @@ describe('generateWeeklyReview', () => {
         writeModelOverrides([{ ...haiku, modelId: 'claude-haiku-5-6', aliases: [] }]);
         return Promise.resolve({ content: [{ type: 'text', text: 'ok' }] });
       });
-      const created: { data?: unknown } = {};
-      const prisma = makePrismaMock({
-        task: {
-          findMany: mock(() =>
-            Promise.resolve([
-              {
-                title: 'A',
-                completedAt: new Date('2026-04-07T10:00:00Z'),
-                actualHours: 1,
-                estimatedHours: 1,
-                theme: null,
-              },
-            ]),
-          ),
-        },
-        weeklyReview: {
-          findFirst: mock(() => Promise.resolve(null)),
-          create: mock((args: { data: unknown }) => {
-            created.data = args.data;
-            return Promise.resolve({ id: 3, ...args.data });
-          }),
-        },
-      });
+      const { created, prisma } = nonEmptyWeekPrisma();
       await generateWeeklyReview(prisma, weekStart);
       const sent = (mockAnthropicCreate.mock.calls[0] as unknown as [{ model: string }])[0].model;
       expect(sent).toBe('claude-haiku-5-5');
@@ -439,29 +445,7 @@ describe('generateWeeklyReview', () => {
     mockCallClaudeCli.mockImplementation(() =>
       Promise.resolve({ content: '今週も頑張りました', tokensUsed: 5 }),
     );
-    const created: { data?: unknown } = {};
-    const prisma = makePrismaMock({
-      task: {
-        findMany: mock(() =>
-          Promise.resolve([
-            {
-              title: 'A',
-              completedAt: new Date('2026-04-07T10:00:00Z'),
-              actualHours: 1,
-              estimatedHours: 1,
-              theme: null,
-            },
-          ]),
-        ),
-      },
-      weeklyReview: {
-        findFirst: mock(() => Promise.resolve(null)),
-        create: mock((args: { data: unknown }) => {
-          created.data = args.data;
-          return Promise.resolve({ id: 2, ...args.data });
-        }),
-      },
-    });
+    const { created, prisma } = nonEmptyWeekPrisma();
     const result = await generateWeeklyReview(prisma, weekStart);
     expect((created.data as { summary: string }).summary).toBe('今週も頑張りました');
     expect((result as { summary: string }).summary).toBe('今週も頑張りました');
