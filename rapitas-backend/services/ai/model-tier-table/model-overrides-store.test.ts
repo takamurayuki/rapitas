@@ -29,6 +29,7 @@ const {
   getModelOverridesDir,
   getModelOverridesPath,
   setModelOverridesDirForTest,
+  setModelOverridesFstatForTest,
   writeModelOverrides,
 } = await import('./model-overrides-store');
 const { appendModelOverrideHistory } = await import('./model-overrides-history');
@@ -171,6 +172,21 @@ describe('有効な一覧', () => {
     mkdirSync(overridesPath());
     expect(findModelEntry('sonnet')?.modelId).toBe('claude-sonnet-5-5');
     expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test('fstat 失敗も既定へ戻り例外を漏らさずエラーを 1 回記録する', () => {
+    writeModelOverrides([sonnet56]);
+    setModelOverridesFstatForTest(() => {
+      throw new Error('EIO injected');
+    });
+    try {
+      expect(findModelEntry('claude-sonnet-5-6')).toBeNull();
+      expect(findModelEntry('sonnet')?.modelId).toBe('claude-sonnet-5-5');
+      expect(error).toHaveBeenCalledTimes(1);
+    } finally {
+      setModelOverridesFstatForTest(null);
+    }
+    expect(findModelEntry('claude-sonnet-5-6')).not.toBeNull();
   });
 
   test('同じ大きさで書き換えても直後に反映される', () => {

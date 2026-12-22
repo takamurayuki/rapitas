@@ -16,7 +16,7 @@ export interface ParsedModelId {
   version: readonly number[];
 }
 
-const CLAUDE_RE = /^claude-([a-z]+)-(\d+)-(\d+)$/;
+const CLAUDE_RE = /^claude-([a-z]+)-(\d{1,2})-(\d{1,2})$/;
 const GPT_RE = /^gpt-(\d+(?:\.\d+)*)-([a-z]+(?:-[a-z]+)*)$/;
 const GEMINI_RE = /^gemini-(\d+(?:\.\d+)*)-([a-z]+(?:-[a-z]+)*)$/;
 

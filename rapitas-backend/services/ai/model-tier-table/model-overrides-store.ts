@@ -15,6 +15,7 @@ import {
   renameSync,
   unlinkSync,
   writeFileSync,
+  type Stats,
 } from 'fs';
 import { dirname, join } from 'path';
 import { createLogger } from '../../../config/logger';
@@ -39,6 +40,17 @@ let testDir: string | null = null;
 let cached: ModelOverrides | null = null;
 // Bumped on every invalidation so a rewrite with the same mtime and size still changes the signature.
 let generation = 0;
+let fstatImpl: (fd: number) => Stats = fstatSync;
+
+/**
+ * Replace fstat (tests only): a real descriptor cannot be made to fail after open.
+ *
+ * @param impl - Replacement, or null for the real fstatSync / 差し替え関数
+ */
+export function setModelOverridesFstatForTest(impl: ((fd: number) => Stats) | null): void {
+  fstatImpl = impl ?? fstatSync;
+  invalidateModelOverrides();
+}
 
 /**
  * Point the store at a scratch directory (tests only).
@@ -158,21 +170,26 @@ export function readModelOverrides(): ModelOverrides {
     cached = { entries: [], signature };
     return cached;
   }
+  let signature = `${generation}:fstat-error`;
   try {
-    const stat = fstatSync(fd);
-    const signature = `${generation}:${path}:${stat.mtimeMs}:${stat.size}`;
+    const stat = fstatImpl(fd);
+    signature = `${generation}:${path}:${stat.mtimeMs}:${stat.size}`;
     if (cached && cached.signature === signature) return cached;
-    let entries: ModelTierEntry[] = [];
-    try {
-      entries = parseOverrides(readFileSync(fd, 'utf8'), path);
-    } catch (err) {
+    cached = { entries: parseOverrides(readFileSync(fd, 'utf8'), path), signature };
+  } catch (err) {
+    // fstat/read/parse failures all fall back to the shipped defaults; one log per file state.
+    if (cached?.signature !== signature) {
       log.error({ path, err }, 'model-overrides: unreadable, using shipped defaults only');
     }
-    cached = { entries, signature };
-    return cached;
+    cached = { entries: [], signature };
   } finally {
-    closeSync(fd);
+    try {
+      closeSync(fd);
+    } catch {
+      // nothing left to recover: the data was already read or abandoned
+    }
   }
+  return cached;
 }
 
 /**
