@@ -6,6 +6,7 @@ import { prisma } from '../../config/database';
 import { projectSchema } from '../../schemas/project.schema';
 import { ValidationError } from '../../middleware/error-handler';
 import { isValidEntityId } from '../../utils/common/id-validation';
+import { releaseThemesFromGoal } from '../../services/task/task-theme-goal';
 
 export const projectsRoutes = new Elysia({ prefix: '/projects' })
   // Get all projects
@@ -117,8 +118,10 @@ export const projectsRoutes = new Elysia({ prefix: '/projects' })
       }
       const id = Number(params.id);
 
-      return await prisma.project.delete({
-        where: { id },
+      return await prisma.$transaction(async (tx) => {
+        const deleted = await tx.project.delete({ where: { id } });
+        await releaseThemesFromGoal(tx, id);
+        return deleted;
       });
     },
     {

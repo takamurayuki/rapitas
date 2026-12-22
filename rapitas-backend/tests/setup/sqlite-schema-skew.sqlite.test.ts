@@ -179,8 +179,10 @@ describe('version skew with the real client', () => {
       });
       expect(result.out.trim()).toBe('filled');
       expect(result.code).toBe(0);
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain(FILLED_LINE);
+      // NOTE: A branch that adds a column also gets a real "shared client is
+      // older" line, so count the filled line and require only skew lines.
+      expect(lines.filter((line) => line.includes(FILLED_LINE))).toHaveLength(1);
+      expect(lines.filter((line) => !line.includes(SKEW_PREFIX))).toEqual([]);
 
       const failed = await runSqliteProbe({
         script: join(repo, 'probe.ts'),

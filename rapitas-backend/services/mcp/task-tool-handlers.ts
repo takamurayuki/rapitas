@@ -8,6 +8,7 @@
 import { prisma } from '../../config/database';
 import { writeBlockedTaskWithReason } from '../workflow/blocked-task-write';
 import { MANUAL_BLOCK_MCP_CAUSE } from '../workflow/blocked-write-causes';
+import { withThemeGoal } from '../task/task-theme-goal';
 import type { MCPToolResult } from './mcp-types';
 
 /**
@@ -84,13 +85,13 @@ async function handleGetTask(args: Record<string, string>): Promise<MCPToolResul
 
 async function handleCreateTask(args: Record<string, string>): Promise<MCPToolResult> {
   const task = await prisma.task.create({
-    data: {
+    data: await withThemeGoal(prisma, {
       title: args.title,
       description: args.description || null,
       themeId: args.themeId ? parseInt(args.themeId) : null,
       priority: args.priority || 'medium',
       status: 'todo',
-    },
+    }),
   });
 
   return { content: [{ type: 'text', text: `Created task #${task.id}: ${task.title}` }] };

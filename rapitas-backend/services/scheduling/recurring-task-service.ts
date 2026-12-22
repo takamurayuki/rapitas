@@ -8,6 +8,7 @@ import { PrismaClient, Task } from '../../generated/prisma-postgres';
 import { createLogger } from '../../config/logger';
 import { parseRRule, expandRecurrence, RECURRENCE_PRESETS } from './recurrence-service';
 import { readWorkflowFile } from '../workflow/workflow-file-utils';
+import { withThemeGoal } from '../task/task-theme-goal';
 
 type PrismaInstance = InstanceType<typeof PrismaClient>;
 
@@ -230,7 +231,7 @@ export async function generateNextTaskInstance(
 
   // Create the new task instance
   const newTask = await prisma.task.create({
-    data: {
+    data: await withThemeGoal(prisma, {
       title: `${masterTask.title} (#${executionNumber})`,
       description: enhancedDescription,
       status: 'todo',
@@ -246,7 +247,7 @@ export async function generateNextTaskInstance(
       isAiTaskAnalysis: masterTask.isAiTaskAnalysis,
       workflowMode: masterTask.workflowMode,
       sourceTaskId: masterTask.id, // Link to master task
-    },
+    }),
   });
 
   // Copy task labels

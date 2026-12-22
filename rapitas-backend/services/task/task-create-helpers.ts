@@ -29,6 +29,7 @@ import { UserBehaviorService } from '../../src/services/user-behavior-service';
 import { scopeTestCriteria } from '../intake/criteria-autofix';
 import { assignInitialWorkflowMode } from './task-create-workflow-mode';
 import { inheritWorkspace } from '../tenancy/parent-workspace';
+import { withThemeGoal } from './task-theme-goal';
 import { TASK_FULL_INCLUDE } from './task-mutations';
 import type { CreateTaskInput } from './task-mutations';
 
@@ -86,7 +87,7 @@ export async function createSubtask(
   labelIds: number[] | undefined,
   input: Omit<CreateTaskInput, 'title' | 'parentId' | 'labelIds'>,
 ) {
-  const data = withScopedCriteria(title, input);
+  const data = withScopedCriteria(title, await withThemeGoal(prisma, input));
   const parentTask = await prisma.task.findUnique({
     where: { id: parentId },
     select: { id: true, workspaceId: true },
@@ -213,14 +214,15 @@ function parentTaskData(
   return taskData;
 }
 
-type ParentTaskCreateDb = Pick<PrismaInstance, 'task'>;
+type ParentTaskCreateDb = Pick<PrismaInstance, 'task' | 'theme' | 'project'>;
 
 /** 自動分割の後続を通常のトップレベル起票と同じ規則で挿入する。 */
-export function insertParentTask(
+export async function insertParentTask(
   db: ParentTaskCreateDb,
   input: Omit<CreateTaskInput, 'parentId' | 'labelIds' | 'companion'>,
 ) {
-  return db.task.create({ data: parentTaskData(input.title, input) });
+  const data = parentTaskData(input.title, await withThemeGoal(db, input));
+  return db.task.create({ data });
 }
 
 export async function createParentTask(
@@ -229,7 +231,7 @@ export async function createParentTask(
   labelIds: number[] | undefined,
   input: Omit<CreateTaskInput, 'title' | 'parentId' | 'labelIds'>,
 ) {
-  const taskData = parentTaskData(title, input);
+  const taskData = parentTaskData(title, await withThemeGoal(prisma, input));
   const companion = input.companion;
   const task = companion
     ? // NOTE: One transaction holding exactly the two inserts, so a task ラピ

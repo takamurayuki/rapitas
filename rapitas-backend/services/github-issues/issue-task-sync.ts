@@ -10,6 +10,7 @@ import { prisma } from '../../config/database';
 import { getProjectRoot } from '../../config';
 import { createLogger } from '../../config/logger';
 import { createNotification } from '../communication/notification-service';
+import { withThemeGoal } from '../task/task-theme-goal';
 import {
   decideIssueActions,
   normalizeRepoUrl,
@@ -163,7 +164,7 @@ const productionDeps: IssueTaskDeps = {
     });
     if (exists) return null;
     const task = await prisma.task.create({
-      data: {
+      data: await withThemeGoal(prisma, {
         title: spec.title,
         description: spec.description,
         goals: JSON.stringify(spec.goals),
@@ -175,7 +176,7 @@ const productionDeps: IssueTaskDeps = {
         autoExecutable: true,
         agentGenerated: true,
         isDeveloperMode: true,
-      },
+      }),
     });
     return task.id;
   },

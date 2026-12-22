@@ -47,6 +47,9 @@ model Theme {
   // Auto-run priority across themes (task 1543): when one slot frees up, the
   // running theme with the HIGHER value takes it first; ties keep themeId order.
   autoRunPriority  Int            @default(0)
+  /// Default goal of tasks filed into this theme.
+  projectId        Int?
+  project          Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
   categoryId       Int?
   category         Category?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   createdAt        DateTime       @default(now())
@@ -76,6 +79,7 @@ model Project {
   tasks       Task[]
   milestones  Milestone[]
   reflections GoalReflection[]
+  themes      Theme[]
   @@index([workspaceId])
 }
 

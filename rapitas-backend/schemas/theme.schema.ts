@@ -17,6 +17,7 @@ export const themeSchema = {
     // Auto-run priority across themes (task 1543); clamped -100..100 in theme-auto-run-priority.ts.
     autoRunPriority: t.Optional(t.Number()),
     categoryId: t.Number(),
+    projectId: t.Optional(t.Nullable(t.Number())),
   }),
 
   update: t.Object({
@@ -31,6 +32,7 @@ export const themeSchema = {
     runtimeConfigJson: t.Optional(t.Nullable(t.String())),
     categoryId: t.Optional(t.Nullable(t.Number())),
     sortOrder: t.Optional(t.Number()),
+    projectId: t.Optional(t.Nullable(t.Number())),
     autoRunPriority: t.Optional(t.Number()),
   }),
 
