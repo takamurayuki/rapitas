@@ -131,7 +131,9 @@ export async function lookupClaudeAlias(alias: ClaudeAlias): Promise<ClaudeAlias
  * The name to pass to `--model` for a routed model id.
  *
  * An alias becomes the official id while its mapping is fresh; otherwise the
- * alias is kept and the reason logged. An official id whose mapping has expired
+ * alias is kept and the reason logged. When the alias has moved to another row
+ * (the shipped owner is no longer current) the current owner's official id is
+ * returned instead, and a deprecated official id reads as that owner. An official id whose mapping has expired
  * goes back to the alias so the next run relearns it — pins and the discovery
  * cache would otherwise keep serving the old id. Non-Claude ids pass through.
  *

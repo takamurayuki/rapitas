@@ -5,7 +5,7 @@
  * deprecated and moves `sonnet` to claude-sonnet-5-6, neither the learned alias
  * nor a route pin may hand 5.5 to the CLI again. Overrides live in a scratch dir.
  */
-import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { describe, test, expect, mock, spyOn, beforeEach, afterEach } from 'bun:test';
 
 const logger = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} };
 mock.module('../../../config/logger', () => ({ createLogger: () => logger, logger }));
@@ -17,7 +17,7 @@ type Row = {
   createdAt: Date;
 };
 let rows: Row[] = [];
-let readMode: 'ok' | 'throw' = 'ok';
+let readMode: 'ok' | 'throw' | 'hang' = 'ok';
 mock.module('../../memory/timeline', () => ({
   appendEvent: async (event: { correlationId?: string; payload: Record<string, unknown> }) => {
     rows.push({ ...event, createdAt: new Date() });
@@ -25,6 +25,7 @@ mock.module('../../memory/timeline', () => ({
   },
   queryEvents: async (options: { correlationId?: string; limit?: number }) => {
     if (readMode === 'throw') throw new Error('timeline unavailable');
+    if (readMode === 'hang') return new Promise<never>(() => {});
     const events = rows
       .filter((r) => !options.correlationId || r.correlationId === options.correlationId)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
@@ -48,6 +49,7 @@ const { useScratchDir } = await import('./new-model-discovery.fixtures');
 const { writeModelOverrides } = await import('../model-tier-table/model-overrides-store');
 const { MODEL_TIER_TABLE } = await import('../model-tier-table/tier-table');
 const { assignSeats } = await import('../../agents/verification/jury-seats');
+const { judgeModelForReview } = await import('../../workflow/verifier-model-eligibility');
 
 type Scratch = ReturnType<typeof useScratchDir>;
 let scratch: Scratch | null = null;
@@ -172,9 +174,69 @@ describe('scene 3 read failure and jury seats', () => {
     expect(got.recommendedModel).toBe(NEW);
   });
   test('scene1: jury seat model is the current official id', () => {
+    const executorModel = NEW;
+    const seatModels = () => {
+      const { reviewers, verifier } = assignSeats({
+        providers: ['claude'],
+        auxMode: 'cli',
+        executorModel,
+      });
+      return [...reviewers, verifier].map((s) => s.model);
+    };
+    // Control: the switch is what puts 5.6 on a seat, not the executor's own id.
+    const before = seatModels();
     switchTo56();
-    const { reviewers, verifier } = assignSeats({ providers: ['claude'], auxMode: 'cli' });
-    const models = [...reviewers, verifier].map((s) => s.model);
-    expect(models).not.toContain(OLD);
+    const after = seatModels();
+    expect(after).not.toContain(OLD);
+    expect(after).toContain(NEW);
+    expect(before).not.toContain(NEW);
+  });
+});
+
+describe('scene 3: pin made before the switch, then judged', () => {
+  const executor = { modelId: NEW, vendor: 'anthropic', tier: 'standard', verified: true } as const;
+
+  test('scene3: getStableSmartRoute re-routes after the switch and the review is eligible', async () => {
+    freshModel = OLD;
+    const first = await getStableSmartRoute(9, 'verifier', {});
+    expect(first.recommendedModel).toBe(OLD);
+    expect(judgeModelForReview('verifier', OLD, executor).ok).toBe(true);
+    switchTo56();
+    // The pin now sits in process memory, as it would across a daily switch.
+    freshModel = NEW;
+    const second = await getStableSmartRoute(9, 'verifier', {});
+    expect(second.recommendedModel).toBe(NEW);
+    expect(judgeModelForReview('verifier', second.recommendedModel, executor).ok).toBe(true);
+    // Control: staying on 5.5 would be the ineligible hold the task describes.
+    expect(judgeModelForReview('verifier', OLD, executor)).toMatchObject({
+      ok: false,
+      kind: 'not_review',
+    });
+  });
+});
+
+describe('TTL boundary and read timeout', () => {
+  const T0 = 1_800_000_000_000;
+  const at = (offsetMs: number) => spyOn(Date, 'now').mockReturnValue(T0 + offsetMs);
+
+  test('exactly 7 days is still fresh, one ms later is expired', async () => {
+    rows.push({
+      correlationId: 'claude_alias_sonnet',
+      payload: { alias: 'sonnet', model: NEW },
+      createdAt: new Date(T0),
+    });
+    switchTo56();
+    const exact = at(7 * DAY);
+    expect(await lookupClaudeAlias('sonnet')).toEqual({ status: 'fresh', model: NEW });
+    exact.mockRestore();
+    const over = at(7 * DAY + 1);
+    expect(await lookupClaudeAlias('sonnet')).toEqual({ status: 'expired', model: NEW });
+    over.mockRestore();
+  });
+
+  test('scene1: a timed-out lookup on a moved alias still resolves to 5.6', async () => {
+    switchTo56();
+    readMode = 'hang';
+    expect(await resolveClaudeModelName('sonnet', {})).toBe(NEW);
   });
 });
