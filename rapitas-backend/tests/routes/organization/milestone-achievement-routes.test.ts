@@ -4,6 +4,7 @@
  * Milestone criteria are edited through PATCH, but `reached` can only be
  * reached through POST /milestones/:id/confirm — with every criterion ticked
  * and the evidence written — and undone through POST /milestones/:id/reopen.
+ * Only the person's own screen (X-Rapitas-Source: ui) may confirm.
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import { Elysia } from 'elysia';
@@ -41,11 +42,14 @@ const { errorHandler } = await import('../../../middleware/error-handler');
 
 const app = new Elysia().use(errorHandler).use(milestonesRoutes).use(achievementRoutes);
 
-const json = (method: string, path: string, body?: unknown) =>
+const json = (method: string, path: string, body?: unknown, source?: string) =>
   app.handle(
     new Request(`http://localhost${path}`, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(source === undefined ? {} : { 'X-Rapitas-Source': source }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
   );
@@ -100,10 +104,12 @@ describe('PATCH /milestones/:id — criteria and status', () => {
 describe('POST /milestones/:id/confirm', () => {
   test('marks the milestone reached with the evidence when every criterion is checked', async () => {
     mockPrisma.milestone.findUnique.mockResolvedValue(stored());
-    const res = await json('POST', '/milestones/1/confirm', {
-      checkedCriteria: CRITERIA,
-      evidence: ' 11/10 の模試で 74% ',
-    });
+    const res = await json(
+      'POST',
+      '/milestones/1/confirm',
+      { checkedCriteria: CRITERIA, evidence: ' 11/10 の模試で 74% ' },
+      'ui',
+    );
     expect(res.status).toBe(200);
     const data = mockPrisma.milestone.update.mock.calls[0][0].data;
     expect(data.status).toBe('reached');
@@ -113,10 +119,12 @@ describe('POST /milestones/:id/confirm', () => {
 
   test('refuses with the reason when a criterion is left unchecked', async () => {
     mockPrisma.milestone.findUnique.mockResolvedValue(stored());
-    const res = await json('POST', '/milestones/1/confirm', {
-      checkedCriteria: ['模試で7割'],
-      evidence: '途中',
-    });
+    const res = await json(
+      'POST',
+      '/milestones/1/confirm',
+      { checkedCriteria: ['模試で7割'], evidence: '途中' },
+      'ui',
+    );
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe('milestone_criteria_unchecked');
     expect(mockPrisma.milestone.update).not.toHaveBeenCalled();
@@ -124,8 +132,64 @@ describe('POST /milestones/:id/confirm', () => {
 
   test('404 for a milestone that does not exist', async () => {
     mockPrisma.milestone.findUnique.mockResolvedValue(null);
-    const res = await json('POST', '/milestones/9/confirm', { checkedCriteria: [], evidence: 'x' });
+    const body = { checkedCriteria: [], evidence: 'x' };
+    const res = await json('POST', '/milestones/9/confirm', body, 'ui');
     expect(res.status).toBe(404);
+  });
+});
+
+describe('POST /milestones/:id/confirm — only the person on the screen', () => {
+  // Every case is otherwise confirmable, so only the source check can refuse it.
+  const confirm = (source?: string) =>
+    json(
+      'POST',
+      '/milestones/1/confirm',
+      { checkedCriteria: CRITERIA, evidence: '模試で 74%' },
+      source,
+    );
+
+  const expectRefused = async (res: Response) => {
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('milestone_confirm_requires_user');
+    expect(mockPrisma.milestone.update).not.toHaveBeenCalled();
+  };
+
+  beforeEach(() => {
+    mockPrisma.milestone.findUnique.mockResolvedValue(stored());
+  });
+
+  test('refuses a confirmation with no source header', async () => {
+    await expectRefused(await confirm());
+  });
+
+  test('refuses a confirmation sent by an assistant tool without the screen mark', async () => {
+    // Shaped like a server-side tool call: its own headers, none naming a screen.
+    const res = await app.handle(
+      new Request('http://localhost/milestones/1/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': 'rapi-assistant' },
+        body: JSON.stringify({ checkedCriteria: CRITERIA, evidence: '模試で 74%' }),
+      }),
+    );
+    await expectRefused(res);
+  });
+
+  test.each(['operator', 'agent', '', 'ui-poll', 'constructor'])(
+    'refuses a confirmation from %s',
+    async (source) => {
+      await expectRefused(await confirm(source));
+    },
+  );
+
+  test('accepts the screen mark regardless of case', async () => {
+    expect((await confirm('UI')).status).toBe(200);
+    expect(mockPrisma.milestone.update.mock.calls[0][0].data.status).toBe('reached');
+  });
+
+  test('refuses without reading the milestone when the mark is missing', async () => {
+    mockPrisma.milestone.findUnique.mockResolvedValue(null);
+    await expectRefused(await confirm());
+    expect(mockPrisma.milestone.findUnique).not.toHaveBeenCalled();
   });
 });
 
