@@ -703,3 +703,7 @@ services/memory/concern-review-snapshot.test.ts
 services/memory/concern-backlog-submit.review-snapshot.test.ts
 services/workflow/auto-run/origin-resolved-staleness.test.ts
 services/workflow/auto-run/backlog-promoter-execute.origin-resolved.test.ts
+
+# task 2220: マイルストーンの達成確認の依頼通知
+services/goals/milestone-confirm-notice.test.ts
+src/services/behavior-scheduler.milestone-notice.test.ts
