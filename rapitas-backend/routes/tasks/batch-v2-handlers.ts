@@ -4,15 +4,21 @@
  * The request handlers the v2 batch API dispatches to, keyed by `METHOD:/path` pattern.
  * Not responsible for parsing batch requests or dispatching them (batch-v2).
  */
+import { Elysia } from 'elysia';
 import { prisma } from '../../config';
 import { cacheService, CacheKeys } from '../../services/core/cache-service';
 import { PrismaOptimizer, QueryOptimizers } from '../../utils/database/prisma-optimization';
 import { deleteTaskWithTrash } from '../../services/task/task-deletion';
-import { NotFoundError, ValidationError } from '../../middleware/error-handler';
+import {
+  AppError,
+  errorHandler,
+  NotFoundError,
+  ValidationError,
+} from '../../middleware/error-handler';
 import { isValidEntityId } from '../../utils/common/id-validation';
 import { writeBlockedTaskWithReason } from '../../services/workflow/blocked-task-write';
 import { MANUAL_BLOCK_BATCH_CAUSE } from '../../services/workflow/blocked-write-causes';
-import { withThemeGoal } from '../../services/task/task-theme-goal';
+import { taskCreateRoute } from './task-create-route';
 
 export type HandlerContext = {
   query?: Record<string, string>;
@@ -201,17 +207,33 @@ registerHandler('GET:/statistics/tasks', async () => {
   return stats;
 });
 
+// NOTE: The batch calls the POST /tasks route itself, so validation, unknown
+// column stripping and creation rules cannot drift apart (task 2230).
+// errorHandler is required: without it the route's AppError answers 500.
+const createApp = new Elysia().use(errorHandler).use(taskCreateRoute);
+
 registerHandler('POST:/tasks', async (context) => {
-  const { body } = context;
-  const task = await prisma.task.create({
-    data: await withThemeGoal(prisma, body as Parameters<typeof prisma.task.create>[0]['data']),
-    ...QueryOptimizers.taskWithRelations(),
-  } as Parameters<typeof prisma.task.create>[0]);
+  const res = await createApp.handle(
+    new Request('http://localhost/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(context.body),
+    }),
+  );
+  const text = await res.text();
+  const payload = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    const message = [payload?.error, payload?.details].filter(Boolean).join(': ');
+    throw new AppError(res.status, message, payload?.code);
+  }
 
   // Invalidate related caches
   await cacheService.clear('tasks:');
   await cacheService.clear('stats:');
 
+  if (!payload) return payload;
+  // NOTE: The batch answers with the task alone; the filing advice stays on POST /tasks.
+  const { filingIssues: _issues, filingGaps: _gaps, filingNotes: _notes, ...task } = payload;
   return task;
 });
 
