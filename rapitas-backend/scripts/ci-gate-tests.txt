@@ -466,8 +466,11 @@ services/goals/goal-insights.test.ts
 services/goals/goal-reflection.test.ts
 services/goals/reflection-prompt-settings.test.ts
 services/goals/reflection-prompt.test.ts
+services/goals/goal-stall-notice.test.ts
+src/services/behavior-scheduler.goal-stall.test.ts
 services/intake/criteria-autofix.reachable.test.ts
 services/intake/criteria-autofix.test.ts
+services/intake/criteria-autofix.prior-artifact.test.ts
 services/intake/intake-criteria-check.test.ts
 services/intake/intake-gate.enrich-cap.test.ts
 services/intake/intake-gate.test.ts
@@ -674,3 +677,11 @@ services/workflow/workflow-worktree-setup.test.ts
 services/workflow/workflow-cli-executor.worktree-setup.test.ts
 services/assistant/criteria-proposal.development.test.ts
 services/assistant/roadmap-draft.development.test.ts
+scripts/diagnostics/isolated-result.test.ts
+scripts/analysis/rework/rework-classify.test.ts
+scripts/analysis/rework/rework-report.test.ts
+scripts/analysis/rework/rework-line.test.ts
+scripts/analysis/rework/rework-line-edge.test.ts
+services/workflow/phase-critic/phase-critic-gate.context.test.ts
+services/workflow/workflow-researcher-context.exhausted.test.ts
+services/workflow/workflow-planner-context.exhausted.test.ts

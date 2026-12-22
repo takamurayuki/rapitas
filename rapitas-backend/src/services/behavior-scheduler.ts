@@ -10,6 +10,7 @@ import { processAllPendingRecurrences } from '../../services/scheduling/recurrin
 import { runScheduledTechDebtScan } from '../../services/misc/tech-debt-liquidator';
 import { runProjectHealthScan } from '../../services/analytics/project-health-monitor';
 import { generateWeeklyReview } from '../../services/ai/weekly-review-service';
+import { notifyStalledGoals } from '../../services/goals/goal-stall-notice';
 import { prisma } from '../../config/database';
 
 const log = createLogger('behavior-scheduler');
@@ -190,6 +191,10 @@ export class BehaviorScheduler {
         log.info('[BehaviorScheduler] Triggering knowledge reminder scan');
         await scanAndRemind().catch((err: Error) => {
           log.error({ err }, '[BehaviorScheduler] Failed to scan knowledge reminders');
+        });
+        // Goals idle for GOAL_STALL_DAYS: one notice per stall (never throws).
+        await notifyStalledGoals(now).catch((err: Error) => {
+          log.error({ err }, '[BehaviorScheduler] Goal stall check failed');
         });
         if (dow === 1) {
           log.info('[BehaviorScheduler] Triggering AI weekly review generation');

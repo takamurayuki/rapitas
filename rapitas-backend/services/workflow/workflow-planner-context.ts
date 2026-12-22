@@ -24,6 +24,7 @@ import { buildPlanBreadthContext } from './plan-breadth/plan-breadth-records';
 import { buildCaseContext } from './workflow-case-context';
 import { buildPlaybookContext } from '../memory/playbook/playbook-inject';
 import { buildCriticFeedback, buildCriticLessonsSection } from './phase-critic';
+import { buildCriticExhaustedFeedback } from './phase-critic/phase-critic-gate.context';
 import { buildSubtaskSplitDirective } from './subtask-split-policy';
 import { recordContextMetrics } from './workflow-context-metrics';
 import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-section';
@@ -120,6 +121,10 @@ ${decisions}`;
   if (planCritic) {
     ctx += `\n\n${planCritic}`;
   }
+  // Research-stage issues the critic never saw fixed (retry budget spent); separate
+  // heading so they are not read as this plan's own critic feedback (task 2187).
+  const researchExhausted = await buildCriticExhaustedFeedback(taskId, 'research', language);
+  if (researchExhausted) ctx += `\n\n${researchExhausted}`;
   // Cross-task learning loop — see the researcher case for rationale.
   const planLessons = await observeWorkflowStage(taskId, 'context.buildCriticLessonsSection', () =>
     snapshotSection(taskId, 'lessons', () => buildCriticLessonsSection('plan', language)),

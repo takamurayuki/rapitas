@@ -32,6 +32,7 @@ const {
   resolveCandidate,
   isIndependentOfImplementers,
   loadImplementerVendors,
+  isSafeToSend,
 } = await import('./candidate-shadow-policy');
 
 beforeEach(() => {
@@ -215,5 +216,68 @@ describe('CI ゲートへの登録', () => {
     // The history lives beside the list, so the list itself stays short.
     expect(manifest).toContain('ci-gate-tests-notes.md');
     expect(read('ci-gate-tests-notes.md')).toContain('services/');
+  });
+});
+
+describe('isSafeToSend', () => {
+  const MAX = 512 * 1024;
+  const secret = `ghp_${'a'.repeat(36)}`;
+
+  it('isSafeToSend: 空の入力は true', async () => {
+    expect(await isSafeToSend([], '')).toBe(true);
+  });
+  it('isSafeToSend: 秘密のパス名は false', async () => {
+    expect(await isSafeToSend(['.env'], 'ok')).toBe(false);
+  });
+  it('isSafeToSend: リネーム表記の右側も検査する', async () => {
+    expect(await isSafeToSend(['a.ts => .env'], 'ok')).toBe(false);
+  });
+  it('isSafeToSend: .env.example は true', async () => {
+    expect(await isSafeToSend(['.env.example'], 'ok')).toBe(true);
+  });
+  it('isSafeToSend: 本文の秘密の形は false', async () => {
+    expect(await isSafeToSend(['a.ts'], `x ${secret}`)).toBe(false);
+  });
+  it('isSafeToSend: 上限ちょうどは true', async () => {
+    expect(await isSafeToSend(['a.ts'], 'a'.repeat(MAX))).toBe(true);
+  });
+  it('isSafeToSend: 上限超過は false', async () => {
+    expect(await isSafeToSend(['a.ts'], 'a'.repeat(MAX + 1))).toBe(false);
+  });
+  it('isSafeToSend: scanForSecrets 経由と同じ結果', async () => {
+    const { scanForSecrets } = await import('../check-catalog/presave-scan');
+    const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const cases: Array<[string[], string]> = [
+      [['.env'], 'ok'],
+      [['a.ts'], secret],
+      [['a.ts'], 'ok'],
+    ];
+    for (const [names, body] of cases) {
+      const dir = await mkdtemp(join(tmpdir(), 'rapitas-equiv-'));
+      try {
+        await writeFile(join(dir, 'input.txt'), body, 'utf8');
+        const viaFile =
+          (await scanForSecrets(dir, names)).length === 0 &&
+          (await scanForSecrets(dir, ['input.txt'])).length === 0;
+        expect(await isSafeToSend(names, body)).toBe(viaFile);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  });
+  it('isSafeToSend: 一時ファイルを作らない', async () => {
+    const keys = ['TMPDIR', 'TEMP', 'TMP'] as const;
+    const saved = keys.map((k) => process.env[k]);
+    const missing = join(import.meta.dir, '__no_such_tmp_dir__');
+    try {
+      for (const k of keys) process.env[k] = missing;
+      expect(await isSafeToSend(['a.ts'], 'ok')).toBe(true);
+    } finally {
+      keys.forEach((k, i) => {
+        if (saved[i] === undefined) delete process.env[k];
+        else process.env[k] = saved[i];
+      });
+    }
   });
 });

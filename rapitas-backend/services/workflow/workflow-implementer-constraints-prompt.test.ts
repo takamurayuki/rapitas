@@ -294,3 +294,24 @@ describe('implementer constraints use waitSeconds in ja and en', () => {
     expect(askRapi.join('\n')).toContain(l === 'ja' ? '10秒の sleep' : 'sleeps 10 seconds');
   });
 });
+
+// Task 2195: an implementer redirected the poll result to `../../.wf-v2.json` and the primary
+// guard denied it. The poll answer is read from stdout, so no output file is needed.
+describe('buildImplementerConstraints result retrieval output (task 2195)', () => {
+  test('constraints prompt ja and en both prefer stdout and forbid parent-relative output paths', () => {
+    for (const l of ['ja', 'en'] as const) {
+      const text = buildImplementerConstraints(2195, l);
+      expect(text).toContain('.wf-verify-<runId>.json');
+      expect(text).not.toMatch(/>\s*\.\.\//);
+      expect(text).not.toContain('ローカルファイルを作る場合');
+      expect(text).not.toContain('If you keep a local file');
+    }
+    expect(buildImplementerConstraints(2195, 'ja')).toContain('標準出力');
+    expect(buildImplementerConstraints(2195, 'en')).toContain('stdout');
+  });
+
+  test('POST re-send prohibition is kept', () => {
+    expect(buildImplementerConstraints(2195, 'ja')).toContain('POSTで繰り返し送る行為');
+    expect(buildImplementerConstraints(2195, 'en')).toContain('Repeatedly POSTing');
+  });
+});
