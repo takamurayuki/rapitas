@@ -4,6 +4,9 @@
  * From the production entries of a completion (PATCH /tasks/:id status=done,
  * and completeWithRecord) to the milestone confirmation notice, on a
  * throwaway SQLite database. Only the AI-calling modules are replaced.
+ *
+ * The PATCH path is the real one: task-mutation-routes.ts → writeTaskStatusUpdate
+ * → onTaskCompleted → the notice, stored by the real createNotification.
  */
 import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { installSqliteJuryHarness } from '../../../services/workflow/jury-review-run.sqlite.test-helpers';
@@ -26,14 +29,15 @@ mock.module('../../../services/memory/task-knowledge-extractor', () => ({
 
 const { Elysia } = await import('elysia');
 const { errorHandler } = await import('../../../middleware/error-handler');
-const { tasksRoutes } = await import('../../../routes/tasks/tasks');
+const { taskMutationRoutes } = await import('../../../routes/tasks/core/task-mutation-routes');
 const { completeWithRecord } =
   await import('../../../services/notes/deliverables/deliverable-completion');
 const { notifyReadyMilestones } = await import('../../../services/goals/milestone-confirm-notice');
 
 afterAll(dispose);
 
-const app = new Elysia().use(errorHandler).use(tasksRoutes);
+// The same prefix routes/tasks/tasks.ts mounts this module under.
+const app = new Elysia({ prefix: '/tasks' }).use(errorHandler).use(taskMutationRoutes);
 const TYPE = 'milestone_confirm_requested';
 
 async function seedMilestone() {
