@@ -102,6 +102,7 @@ mock.module('../../services/workflow/subtask-split-guard', () => ({
 }));
 
 const { batchRoutesV2 } = await import('./batch-v2');
+const { taskMutationRoutes } = await import('./core/task-mutation-routes');
 const app = new Elysia().use(batchRoutesV2);
 
 /** Send one `POST /tasks` element per entry and return the per-element results. */
@@ -211,5 +212,19 @@ describe('batch POST /tasks follows the POST /tasks rules', () => {
     expect(broken.status).toBe(500);
     expect(written).toEqual([]);
     expect(cleared).toEqual([]);
+  });
+});
+
+describe('POST /tasks through taskMutationRoutes', () => {
+  it('POST fills the goal from the milestone', async () => {
+    const res = await taskMutationRoutes.handle(
+      new Request('http://localhost/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'a', milestoneId: 11 }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(written[0]).toMatchObject({ milestoneId: 11, projectId: 1 });
   });
 });
