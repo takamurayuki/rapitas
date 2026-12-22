@@ -5,6 +5,7 @@ import { Elysia, t } from 'elysia';
 import { prisma } from '../../config/database';
 import { toJsonString, fromJsonString } from '../../utils/database/db-helpers';
 import { parseId } from '../../middleware/error-handler';
+import { inheritGoalLink } from '../../services/task/parent-goal-fields';
 
 /**
  * Returns the template row with templateData parsed into an object.
@@ -288,7 +289,6 @@ export const templatesRoutes = new Elysia({ prefix: '/templates' })
         },
       });
 
-      // Create subtasks (with description and estimatedHours)
       if (data?.subtasks && Array.isArray(data.subtasks)) {
         for (const st of data.subtasks) {
           await prisma.task.create({
@@ -297,6 +297,7 @@ export const templatesRoutes = new Elysia({ prefix: '/templates' })
               description: st.description,
               estimatedHours: st.estimatedHours,
               parentId: task.id,
+              ...inheritGoalLink(task),
               status: 'todo',
             },
           });
@@ -321,7 +322,6 @@ export const templatesRoutes = new Elysia({ prefix: '/templates' })
         }
       }
 
-      // Increment use count
       await prisma.taskTemplate.update({
         where: { id },
         data: { useCount: { increment: 1 } },

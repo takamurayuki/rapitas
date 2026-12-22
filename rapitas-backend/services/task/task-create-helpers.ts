@@ -29,6 +29,7 @@ import { UserBehaviorService } from '../../src/services/user-behavior-service';
 import { scopeTestCriteria } from '../intake/criteria-autofix';
 import { assignInitialWorkflowMode } from './task-create-workflow-mode';
 import { inheritWorkspace } from '../tenancy/parent-workspace';
+import { resolveChildGoalLink } from './parent-goal-fields';
 import { TASK_FULL_INCLUDE } from './task-mutations';
 import type { CreateTaskInput } from './task-mutations';
 
@@ -89,7 +90,7 @@ export async function createSubtask(
   const data = withScopedCriteria(title, input);
   const parentTask = await prisma.task.findUnique({
     where: { id: parentId },
-    select: { id: true, workspaceId: true },
+    select: { id: true, workspaceId: true, projectId: true, milestoneId: true },
   });
 
   if (!parentTask) {
@@ -132,8 +133,7 @@ export async function createSubtask(
           // owner. Inside a scoped request the extension overrides this with
           // the same value, since the parent was found inside that scope.
           ...inheritWorkspace(parentTask),
-          ...(data.projectId && { projectId: data.projectId }),
-          ...(data.milestoneId && { milestoneId: data.milestoneId }),
+          ...resolveChildGoalLink(data, parentTask),
           ...(data.themeId !== undefined && { themeId: data.themeId }),
           ...(data.isDeveloperMode !== undefined && { isDeveloperMode: data.isDeveloperMode }),
           ...(data.isAiTaskAnalysis !== undefined && { isAiTaskAnalysis: data.isAiTaskAnalysis }),
