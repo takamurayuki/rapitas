@@ -5,6 +5,7 @@
  * turns a red-CI concern into a task. Only the DB, gh (child_process) and the
  * backlog lists are replaced.
  */
+import { createHash } from 'node:crypto';
 import * as childProcess from 'node:child_process';
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
@@ -36,6 +37,7 @@ mock.module('node:child_process', () => ({
     if (!/gh(\.exe)?"?$/i.test(file)) {
       return (realExecFile as (...a: unknown[]) => unknown)(file, args, options, cb);
     }
+    ghCalls.push(args);
     const done = cb as (e: Error | null, out?: unknown) => void;
     if (ghFails) return void done(new Error('gh unavailable'));
     let stdout: string;
@@ -66,7 +68,7 @@ mock.module('../../../config/database', () => ({
   ensureDatabaseConnection: async () => {},
   prisma: {
     knowledgeEntry: {
-      findUnique: async () => ({ validationStatus: null, tags: '[]' }),
+      findUnique: async () => ({ validationStatus: null, tags: '[]', contentHash: filedHash }),
       updateMany: async (args: { where: { sourceId?: string }; data: { content?: string } }) => {
         if (args.where.sourceId !== 'open' || closedBeforeWrite) return { count: 0 };
         writtenContent = args.data.content ?? writtenContent;
@@ -81,6 +83,8 @@ mock.module('../../../config/database', () => ({
 const convertConcernToTask = mock(async () => 9001 as number | null);
 const markConcernResolved = mock(async () => true);
 let filedTitle = '';
+let filedHash = '';
+let ghCalls: string[][] = [];
 const events: Array<{ name: string; payload: Record<string, unknown> }> = [];
 // Spread the real exports: modules further down the graph import others of them.
 const realBacklog = await import('../../memory/concern-backlog-service');
@@ -91,8 +95,9 @@ mock.module('../../memory/concern-backlog-service', () => ({
   getConcern: async () => ({ ...concern }),
   convertConcernToTask,
   markConcernResolved,
-  submitConcern: async (input: { title: string }) => {
+  submitConcern: async (input: { title: string; dedupKey: string }) => {
     filedTitle = input.title;
+    filedHash = createHash('sha256').update(`concern-dedup:${input.dedupKey}`).digest('hex');
     return {};
   },
 }));
@@ -138,7 +143,7 @@ const { fileJobConcern, fileWorkflowConcern } =
 const THEME = { id: 1, name: 'rapitas' };
 
 describe('promoteBacklogForTheme and red-CI concerns', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     convertConcernToTask.mockClear();
     markConcernResolved.mockClear();
     events.length = 0;
@@ -148,12 +153,12 @@ describe('promoteBacklogForTheme and red-CI concerns', () => {
     ghFails = false;
     writtenContent = null;
     closedBeforeWrite = false;
+    await fileJobConcern(THEME, 'develop', 'Test and Lint', { name: JOB }, FILED_BODY);
+    concern.title = filedTitle;
+    ghCalls = [];
   });
 
   test('場面1: 増えた失敗と最新の run の id で起票する', async () => {
-    // The title comes from the filing side, so filing and re-reading must agree on it.
-    await fileJobConcern(THEME, 'develop', 'Test and Lint', { name: JOB }, FILED_BODY);
-    concern.title = filedTitle;
     failedTests = ['old test A', ...Array.from({ length: 11 }, (_, i) => `new test ${i}`)];
     expect(await promoteBacklogForTheme(1)).toBe(1);
     for (const name of failedTests) expect(writtenContent).toContain(name);
@@ -187,6 +192,14 @@ describe('promoteBacklogForTheme and red-CI concerns', () => {
     concern.title = filedTitle;
     expect(await promoteBacklogForTheme(1)).toBe(0);
     expect(markConcernResolved).toHaveBeenCalledWith(501, true);
+  });
+
+  test('workflow 名に「 / 」があっても起票した workflow の run を読む', async () => {
+    await fileJobConcern(THEME, 'develop', 'CI / Tests', { name: JOB }, FILED_BODY);
+    concern.title = filedTitle;
+    expect(await promoteBacklogForTheme(1)).toBe(1);
+    expect(ghCalls[0]).toContain('--workflow=CI / Tests');
+    expect(markConcernResolved).not.toHaveBeenCalled();
   });
 
   test('場面4: gh が失敗したら今までどおり起票する', async () => {

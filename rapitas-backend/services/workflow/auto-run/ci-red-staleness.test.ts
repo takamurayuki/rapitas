@@ -4,6 +4,7 @@
  * Boundaries of the re-read done before a red-CI concern becomes a task: what
  * closes it, what rewrites its body and what leaves it untouched.
  */
+import { createHash } from 'node:crypto';
 import { describe, expect, mock, test } from 'bun:test';
 import {
   extractAllFailedTestNames,
@@ -16,6 +17,23 @@ import { refreshOrRetireCiRedConcern, type CiRedDeps } from './ci-red-staleness'
 
 const JOB = 'Full Suite (Advisory)';
 const LINT = 'Test and Lint';
+
+/** The contentHash filing stores for a dedupKey, computed independently of the code under test. */
+const hashOf = (dedupKey: string) =>
+  createHash('sha256').update(`concern-dedup:${dedupKey}`).digest('hex');
+const jobHash = (workflow: string, job?: string) =>
+  hashOf(`ci-red:1:${workflow}${job === undefined ? '' : `:${job}`}`);
+let storedHash = '';
+
+/** Names whose ' / ' or suffix make the title alone ambiguous. */
+const AMBIGUOUS: Array<[string, string | undefined]> = [
+  ['CI / Tests', JOB],
+  ['Security / Dependencies', 'Scan / npm'],
+  ['Build / Linux / Tests', 'Advisory'],
+  ['security', OSV_JOB_NAME],
+  ['CI: nightly (advisory)', undefined],
+  ['CI / Tests (advisory)', undefined],
+];
 
 interface Setup {
   runs?: unknown;
@@ -52,6 +70,7 @@ function fakes(setup: Setup = {}) {
         jobs: setup.jobs ?? [{ name: JOB, conclusion: 'failure' }],
       });
     },
+    readDedupHash: async () => storedHash,
     getStatus: async () => setup.status ?? 'open',
     markResolved,
     writeBody: async (_id, content, location) => {
@@ -63,17 +82,18 @@ function fakes(setup: Setup = {}) {
   return { deps, writes, records, ghCalls, markResolved };
 }
 
-const jobConcern = (workflow = LINT, job: string | undefined = JOB) => ({
-  id: 7,
-  source: 'ci_watch',
-  title: buildCiRedTitle('rapitas', 'develop', workflow, job),
-  detail: 'filed body with old test',
-  location: null as string | null,
-});
-const workflowConcern = () => ({
-  ...jobConcern(),
-  title: buildCiRedTitle('rapitas', 'develop', LINT),
-});
+const concernFor = (workflow: string, job?: string) => {
+  storedHash = jobHash(workflow, job);
+  return {
+    id: 7,
+    source: 'ci_watch',
+    title: buildCiRedTitle('rapitas', 'develop', workflow, job),
+    detail: 'filed body with old test',
+    location: null as string | null,
+  };
+};
+const jobConcern = (workflow = LINT, job = JOB) => concernFor(workflow, job);
+const workflowConcern = () => concernFor(LINT);
 
 describe('refreshOrRetireCiRedConcern', () => {
   test('対象を特定できない懸念は gh を呼ばない', async () => {
@@ -87,6 +107,26 @@ describe('refreshOrRetireCiRedConcern', () => {
       const f = fakes();
       const deps = { ...f.deps, ...override };
       expect(await refreshOrRetireCiRedConcern(1, concern as never, deps)).toBe(false);
+      expect(f.ghCalls).toHaveLength(0);
+    }
+  });
+
+  test('区切りが紛らわしい名前でも起票した workflow とジョブを読む', async () => {
+    for (const [workflow, job] of AMBIGUOUS) {
+      if (job === undefined) continue;
+      // Only the filed job is red: reading any other split would find no such job.
+      const f = fakes({ jobs: [{ name: job, conclusion: 'success' }] });
+      expect(await refreshOrRetireCiRedConcern(1, concernFor(workflow, job), f.deps)).toBe(true);
+      expect(f.ghCalls[0]).toContain(`--workflow=${workflow}`);
+      expect(f.records[0]).toContain(`「${job}」`);
+    }
+  });
+
+  test('起票時の dedupKey と合わない題名は gh を呼ばず昇格する', async () => {
+    for (const hash of [jobHash('other', JOB), '', null]) {
+      const f = fakes();
+      const deps = { ...f.deps, readDedupHash: async () => hash };
+      expect(await refreshOrRetireCiRedConcern(1, jobConcern(), deps)).toBe(false);
       expect(f.ghCalls).toHaveLength(0);
     }
   });
@@ -248,18 +288,17 @@ describe('refreshOrRetireCiRedConcern', () => {
 
 describe('CI red title and log helpers', () => {
   test('題名は組み立てと解析で往復する', () => {
-    const job = buildCiRedTitle('a/b', 'release/1.0', OSV_WORKFLOW, OSV_JOB_NAME);
-    expect(parseCiRedTitle(job, 'a/b')).toEqual({
-      branch: 'release/1.0',
-      workflow: OSV_WORKFLOW,
-      jobName: OSV_JOB_NAME,
-    });
-    expect(parseCiRedTitle(buildCiRedTitle('a/b', 'develop', LINT), 'a/b')).toEqual({
-      branch: 'develop',
-      workflow: LINT,
-      jobName: null,
-    });
-    expect(parseCiRedTitle(job, 'other')).toBeNull();
+    const theme = { id: 1, name: 'a/b' };
+    for (const [workflow, job] of [...AMBIGUOUS, [LINT, undefined] as const]) {
+      const title = buildCiRedTitle(theme.name, 'release/1.0', workflow, job);
+      expect(parseCiRedTitle(title, theme, jobHash(workflow, job))).toEqual({
+        branch: 'release/1.0',
+        workflow,
+        jobName: job ?? null,
+      });
+    }
+    const title = buildCiRedTitle(theme.name, 'develop', LINT, JOB);
+    expect(parseCiRedTitle(title, { id: 1, name: 'other' }, jobHash(LINT, JOB))).toBeNull();
   });
 
   test('CRLF と BOM のログから全件を抽出する', () => {

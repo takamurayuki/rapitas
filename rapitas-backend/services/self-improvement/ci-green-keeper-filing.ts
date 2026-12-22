@@ -6,6 +6,7 @@
  */
 import { createLogger } from '../../config/logger';
 import { submitConcern } from '../memory/concern-backlog-service';
+import { dedupContentHash } from '../memory/concern-dedup-hash';
 import { jobDedupKey, type CiJob } from './ci-green-keeper-jobs';
 import type { CiRunView } from './ci-green-keeper';
 
@@ -39,18 +40,36 @@ export function buildCiRedTitle(
   return `${TITLE_PREFIX}${themeName}/${branch}: ${target}${TITLE_SUFFIX}`;
 }
 
+/** What a red-CI concern watches; jobName is null for a workflow concern. */
+export interface CiRedTarget {
+  branch: string;
+  workflow: string;
+  jobName: string | null;
+}
+
+/** Stable per theme+workflow: a red that persists across runs stays one concern. */
+function workflowDedupKey(themeId: number, workflow: string): string {
+  return `ci-red:${themeId}:${workflow}`;
+}
+
 /**
- * Branch, workflow and job named by a title from {@link buildCiRedTitle}.
+ * Branch, workflow and job of a concern titled by {@link buildCiRedTitle}.
+ *
+ * Workflow and job names may themselves contain ' / ', so the title alone is
+ * ambiguous: every reading of it is tried against the dedupKey the concern was
+ * filed under, and only that one is returned.
  *
  * @param title - Concern title / 題名
- * @param themeName - Theme the concern belongs to / テーマ名
- * @returns Parts (jobName null for a workflow concern), or null when not that form / 形式外はnull
+ * @param theme - Theme the concern belongs to / テーマ
+ * @param dedupHash - contentHash of the stored concern / 保存済み懸念のcontentHash
+ * @returns The filed target, or null when no reading matches / 一致が無ければnull
  */
 export function parseCiRedTitle(
   title: string,
-  themeName: string,
-): { branch: string; workflow: string; jobName: string | null } | null {
-  const prefix = `${TITLE_PREFIX}${themeName}/`;
+  theme: ThemeRef,
+  dedupHash: string | null,
+): CiRedTarget | null {
+  const prefix = `${TITLE_PREFIX}${theme.name}/`;
   if (!title.startsWith(prefix) || !title.endsWith(TITLE_SUFFIX)) return null;
   const rest = title.slice(prefix.length, -TITLE_SUFFIX.length);
   // A git branch name cannot contain ':', so the first ': ' ends it.
@@ -58,14 +77,18 @@ export function parseCiRedTitle(
   if (colon <= 0) return null;
   const branch = rest.slice(0, colon);
   const target = rest.slice(colon + 2);
-  if (!target.endsWith(ADVISORY_MARK)) {
-    return target ? { branch, workflow: target, jobName: null } : null;
+  const matches = (key: string) => dedupContentHash(key) === dedupHash;
+  if (matches(workflowDedupKey(theme.id, target))) {
+    return { branch, workflow: target, jobName: null };
   }
-  // The first ' / ' separates them: the OSV job name contains ' / ' itself.
+  if (!target.endsWith(ADVISORY_MARK)) return null;
   const job = target.slice(0, -ADVISORY_MARK.length);
-  const slash = job.indexOf(' / ');
-  if (slash <= 0) return null;
-  return { branch, workflow: job.slice(0, slash), jobName: job.slice(slash + 3) };
+  for (let at = job.indexOf(' / '); at >= 0; at = job.indexOf(' / ', at + 1)) {
+    const workflow = job.slice(0, at);
+    const jobName = job.slice(at + 3);
+    if (matches(jobDedupKey(theme.id, workflow, jobName))) return { branch, workflow, jobName };
+  }
+  return null;
 }
 
 /**
@@ -144,9 +167,7 @@ export async function fileWorkflowConcern(
       severity: 'high',
       themeId: theme.id,
       source: 'ci_watch',
-      // Stable per theme+workflow: a red that persists across runs updates
-      // the open concern instead of stacking new ones.
-      dedupKey: `ci-red:${theme.id}:${workflow}`,
+      dedupKey: workflowDedupKey(theme.id, workflow),
     });
     return true;
   } catch (err) {
