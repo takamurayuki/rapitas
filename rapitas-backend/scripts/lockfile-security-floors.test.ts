@@ -2,8 +2,8 @@
  * lockfile-security-floors
  *
  * Fails when one of the three npm lockfiles resolves semver, glob, terser,
- * minimatch or parse5 below the release that fixes its advisory (tasks 2033,
- * 2030 and 2188). It does not scan for new advisories; osv-scanner does that.
+ * minimatch, parse5 or es-toolkit below the release that fixes its advisory
+ * (tasks 2033, 2030, 2188 and 2229). It does not scan for new advisories; osv-scanner does that.
  */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -26,11 +26,13 @@ const FRONTEND_FLOORS: Floors = {
   minimatch: { '7': '11.0.8', '8': '11.0.8', '9': '11.0.8', '10': '11.0.8', '11': '11.0.8' },
   // GHSA-wp8c-jm64-5g84 covers >=7.0.0 <8.1.1; jsdom (tests only) pulls it in.
   parse5: { '7': '8.1.1', '8': '8.1.1' },
+  // GHSA-mc5p-3gj7-h877; shipped through mermaid and recharts.
+  'es-toolkit': { '1': '1.53.1' },
 };
 const SEMVER_FLOORS: Floors = { semver: { '7': '7.8.6' } };
 
 // terser is absent here: it is only an optional peer of vite, so zero entries is legitimate.
-const FRONTEND_REQUIRED = ['semver', 'glob', 'minimatch', 'parse5'];
+const FRONTEND_REQUIRED = ['semver', 'glob', 'minimatch', 'parse5', 'es-toolkit'];
 
 const ROOT = join(import.meta.dir, '..', '..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
@@ -43,7 +45,7 @@ const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
  */
 function fromPnpmLock(text: string): Resolved[] {
   const key =
-    /^ {2}['"]?(semver|glob|terser|minimatch|parse5)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?['"]?:/;
+    /^ {2}['"]?(semver|glob|terser|minimatch|parse5|es-toolkit)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?['"]?:/;
   return text.split(/\r?\n/).flatMap((line) => {
     const match = key.exec(line);
     return match ? [{ name: match[1], version: match[2] }] : [];
@@ -158,6 +160,8 @@ describe('lockfile security floors', () => {
     }
     expect(isBelow('7.8.6-beta', '7.8.6')).toBe(true);
     expect(isBelow('7.10.0', '7.8.6')).toBe(false);
+    const esToolkit = fromPnpmLock('  es-toolkit@1.53.1:\n  es-toolkit@1.53.0:');
+    expect(violations(esToolkit, FRONTEND_FLOORS, [])).toEqual(['es-toolkit@1.53.0 < 1.53.1']);
   });
 
   it('項目が無い terser は違反にしない', () => {
@@ -166,6 +170,7 @@ describe('lockfile security floors', () => {
       '  glob@14.0.6:',
       '  minimatch@11.0.8:',
       '  parse5@8.1.1:',
+      '  es-toolkit@1.53.1:',
       '      terser: ^5.16.0',
       '  terser@>=5.0.0 <5.51.3: ^5.51.3',
     ].join('\n');
@@ -178,6 +183,7 @@ describe('lockfile security floors', () => {
       'glob: no entry found',
       'minimatch: no entry found',
       'parse5: no entry found',
+      'es-toolkit: no entry found',
     ]);
     expect(violations(fromBunLock(''), SEMVER_FLOORS, ['semver'])).toHaveLength(1);
     expect(violations(fromPackageLock('{}'), SEMVER_FLOORS, ['semver'])).toHaveLength(1);
@@ -193,6 +199,7 @@ describe('lockfile security floors', () => {
       '  terser@5.46.2(acorn@8.16.0(x@1.0.0)):',
       "  'minimatch@10.2.5':",
       '  parse5@8.0.1(x@1.0.0):',
+      "  'es-toolkit@1.46.1(x@1.0.0)':",
     ].join('\r\n');
     expect(judgePnpm(lock)).toEqual([
       'semver@7.7.4 < 7.8.6',
@@ -200,6 +207,7 @@ describe('lockfile security floors', () => {
       'terser@5.46.2 < 5.51.3',
       'minimatch@10.2.5 < 11.0.8',
       'parse5@8.0.1 < 8.1.1',
+      'es-toolkit@1.46.1 < 1.53.1',
     ]);
     expect(fromBunLock('["@types/semver@7.5.0", ""]\r\n')).toEqual([]);
     expect(
