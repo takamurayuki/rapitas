@@ -80,6 +80,7 @@ mock.module('../../../config/database', () => ({
 
 const convertConcernToTask = mock(async () => 9001 as number | null);
 const markConcernResolved = mock(async () => true);
+let filedTitle = '';
 const events: Array<{ name: string; payload: Record<string, unknown> }> = [];
 // Spread the real exports: modules further down the graph import others of them.
 const realBacklog = await import('../../memory/concern-backlog-service');
@@ -90,6 +91,10 @@ mock.module('../../memory/concern-backlog-service', () => ({
   getConcern: async () => ({ ...concern }),
   convertConcernToTask,
   markConcernResolved,
+  submitConcern: async (input: { title: string }) => {
+    filedTitle = input.title;
+    return {};
+  },
 }));
 const realIdeas = await import('../../memory/idea-box-service');
 mock.module('../../memory/idea-box-service', () => ({
@@ -128,6 +133,9 @@ mock.module('../../observability', () => ({
 mock.module('../../decision-ledger', () => ({ recordFilingDecision: async () => {} }));
 
 const { promoteBacklogForTheme } = await import('./backlog-promoter-execute');
+const { fileJobConcern, fileWorkflowConcern } =
+  await import('../../self-improvement/ci-green-keeper-filing');
+const THEME = { id: 1, name: 'rapitas' };
 
 describe('promoteBacklogForTheme and red-CI concerns', () => {
   beforeEach(() => {
@@ -143,6 +151,9 @@ describe('promoteBacklogForTheme and red-CI concerns', () => {
   });
 
   test('場面1: 増えた失敗と最新の run の id で起票する', async () => {
+    // The title comes from the filing side, so filing and re-reading must agree on it.
+    await fileJobConcern(THEME, 'develop', 'Test and Lint', { name: JOB }, FILED_BODY);
+    concern.title = filedTitle;
     failedTests = ['old test A', ...Array.from({ length: 11 }, (_, i) => `new test ${i}`)];
     expect(await promoteBacklogForTheme(1)).toBe(1);
     for (const name of failedTests) expect(writtenContent).toContain(name);
@@ -169,6 +180,13 @@ describe('promoteBacklogForTheme and red-CI concerns', () => {
     expect(markConcernResolved).toHaveBeenCalledWith(501, true);
     const event = events.find((e) => e.name === 'backlog.concern_stale_resolved');
     expect(String(event?.payload.msg)).toContain('CI で解消: run 200');
+  });
+
+  test('起票した workflow 単位の懸念も緑なら起票しない', async () => {
+    await fileWorkflowConcern(THEME, 'develop', 'Test and Lint', '- ジョブ「Backend」');
+    concern.title = filedTitle;
+    expect(await promoteBacklogForTheme(1)).toBe(0);
+    expect(markConcernResolved).toHaveBeenCalledWith(501, true);
   });
 
   test('場面4: gh が失敗したら今までどおり起票する', async () => {
