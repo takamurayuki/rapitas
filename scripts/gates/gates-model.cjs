@@ -1,115 +1,17 @@
 /**
  * gates-model
  *
- * Pure logic behind scripts/gates/quality-gates.cjs: resolves the check-run
- * names a workflow job reports (matrix expansion included) and validates
- * .github/quality-gates.json against the workflows. NOT responsible for file
- * IO or the CLI — the caller passes parsed workflows in, so tests need no disk.
+ * Pure logic behind scripts/gates/quality-gates.cjs: validates
+ * .github/quality-gates.json against the workflows (check-run names are resolved
+ * by gates-matrix.cjs). NOT responsible for file IO or the CLI — the caller
+ * passes parsed workflows in, so tests need no disk.
  */
 'use strict';
 
+const { expandMatrix, reportedNames, childNames } = require('./gates-matrix.cjs');
+
 const MODES = new Set(['required', 'conditional', 'advisory']);
 const PR_EVENTS = ['pull_request', 'pull_request_target'];
-const MATRIX_REF = /\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}/g;
-
-/**
- * The union of the JSON array literals written inside an `include`
- * expression, e.g. `${{ fromJSON(cond && '[...]' || '[...]') }}`
- * (tauri-build.yml picks its PR and push lists this way). Returns null when
- * the expression holds no literal list, so a matrix computed at run time
- * (`fromJSON(needs.x.outputs.y)`) stays unexpandable.
- *
- * @param {string} expr - The include expression / include の式
- * @returns {Array<Record<string, unknown>> | null} Entries of every list / 全リストの要素
- */
-function literalIncludeUnion(expr) {
-  const lists = [...expr.matchAll(/'(\[[^']*\])'/g)];
-  if (lists.length === 0) return null;
-  const seen = new Set();
-  const union = [];
-  for (const [, text] of lists) {
-    let parsed;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return null;
-    }
-    if (!Array.isArray(parsed)) return null;
-    for (const entry of parsed) {
-      const key = JSON.stringify(entry);
-      if (!seen.has(key)) {
-        seen.add(key);
-        union.push(entry);
-      }
-    }
-  }
-  return union;
-}
-
-/**
- * Expand a strategy.matrix into its combinations, following GitHub's
- * include/exclude rules. An `include` chosen by an expression between literal
- * lists expands to their union (every name any run can report). Returns null
- * when the matrix is an expression that cannot be expanded statically.
- *
- * @param {unknown} matrix - strategy.matrix value / matrix 定義
- * @returns {Array<Record<string, unknown>> | null} Combinations / 組み合わせ
- */
-function expandMatrix(matrix) {
-  if (!matrix || typeof matrix !== 'object' || Array.isArray(matrix)) return null;
-  if (typeof matrix.include === 'string') {
-    const union = literalIncludeUnion(matrix.include);
-    if (!union) return null;
-    matrix = { ...matrix, include: union };
-  }
-  const baseKeys = Object.keys(matrix).filter((k) => k !== 'include' && k !== 'exclude');
-  if (baseKeys.some((k) => !Array.isArray(matrix[k]))) return null;
-  let combos = baseKeys.length === 0 ? [] : [{}];
-  for (const key of baseKeys) {
-    combos = combos.flatMap((c) => matrix[key].map((v) => ({ ...c, [key]: v })));
-  }
-  const excludes = Array.isArray(matrix.exclude) ? matrix.exclude : [];
-  combos = combos.filter(
-    (c) => !excludes.some((ex) => Object.keys(ex).every((k) => c[k] === ex[k])),
-  );
-  const originals = combos.length;
-  for (const inc of Array.isArray(matrix.include) ? matrix.include : []) {
-    let matched = false;
-    // An include extends every original combination it does not contradict;
-    // otherwise it becomes a combination of its own.
-    for (let i = 0; i < originals; i++) {
-      if (baseKeys.every((k) => !(k in inc) || inc[k] === combos[i][k])) {
-        Object.assign(combos[i], inc);
-        matched = true;
-      }
-    }
-    if (!matched) combos.push({ ...inc });
-  }
-  return combos;
-}
-
-/**
- * The check-run names one job reports on a PR.
- *
- * @param {string} jobKey - Key under `jobs:` / ジョブキー
- * @param {Record<string, unknown>} job - Parsed job / ジョブ定義
- * @returns {string[]} Distinct reported names / 報告されるチェック名
- */
-function reportedNames(jobKey, job) {
-  const base = typeof job.name === 'string' ? job.name : jobKey;
-  const matrix = job.strategy && job.strategy.matrix;
-  if (!matrix) return [base];
-  const combos = expandMatrix(matrix);
-  if (!combos || combos.length === 0) return [base];
-  const names = combos.map((combo) => {
-    if (/\$\{\{\s*matrix\./.test(base)) {
-      return base.replace(MATRIX_REF, (_, key) => (key in combo ? String(combo[key]) : ''));
-    }
-    // GitHub appends the combination's values when the name has no matrix expression.
-    return `${base} (${Object.values(combo).map(String).join(', ')})`;
-  });
-  return [...new Set(names)];
-}
 
 /** The workflow's pull_request trigger config: undefined = no PR trigger, {} = unfiltered. */
 function prTrigger(workflow) {
@@ -136,10 +38,21 @@ function isValidDate(text) {
   return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(`${text}T00:00:00Z`));
 }
 
+/** Problems in the optional `reusableWorkflowJobs` declaration. */
+function declarationErrors(declared) {
+  if (declared === undefined) return [];
+  if (!declared || typeof declared !== 'object' || Array.isArray(declared))
+    return ['reusableWorkflowJobs must be an object keyed by the "uses" ref'];
+  const isName = (n) => typeof n === 'string' && n.trim() !== '';
+  return Object.entries(declared)
+    .filter(([, names]) => !Array.isArray(names) || names.length === 0 || !names.every(isName))
+    .map(([uses]) => `reusableWorkflowJobs "${uses}" must be a non-empty array of job names`);
+}
+
 /** Schema problems in the gates file itself. */
 function validateSchema(gates) {
-  const errors = [];
   if (!gates || !Array.isArray(gates.checks)) return ['gates file has no "checks" array'];
+  const errors = declarationErrors(gates.reusableWorkflowJobs);
   const seen = new Set();
   gates.checks.forEach((c, i) => {
     const where = `checks[${i}]${c && c.name ? ` "${c.name}"` : ''}`;
@@ -192,9 +105,21 @@ function checkGates(gates, workflows, options) {
       continue;
     }
     const names = reportedNames(entry.job, job);
-    if (!names.includes(entry.name)) {
+    const uses = typeof job.uses === 'string' ? job.uses : null;
+    const children = uses ? childNames(uses, names, gates.reusableWorkflowJobs) : [];
+    if (uses && names.includes(entry.name)) {
+      // A called workflow only reports its children, so a blocking bare name stays pending forever.
+      if (entry.mode !== 'advisory') {
+        errors.push(
+          `${label}: the bare name of a reusable-workflow call is never reported — only its children can block`,
+        );
+        continue;
+      }
+    } else if (![...names, ...children].includes(entry.name)) {
+      const hint =
+        uses && children.length === 0 ? ` — declare "${uses}" in reusableWorkflowJobs` : '';
       errors.push(
-        `${label}: ${entry.workflow}#${entry.job} reports ${JSON.stringify(names)}, not this name`,
+        `${label}: ${entry.workflow}#${entry.job} reports ${JSON.stringify(children.length ? children : names)}, not this name${hint}`,
       );
       continue;
     }
@@ -247,9 +172,13 @@ function checkGates(gates, workflows, options) {
     if (!always.has(file) && prTrigger(wf) === undefined) continue;
     for (const [key, job] of Object.entries((wf && wf.jobs) || {})) {
       for (const name of reportedNames(key, job || {})) {
-        if (!classified.has(name)) {
+        // The bare caller entry classifies every child; without it each child needs its own.
+        if (classified.has(name)) continue;
+        const children = job.uses ? childNames(job.uses, [name], gates.reusableWorkflowJobs) : [];
+        for (const missing of children.length ? children : [name]) {
+          if (classified.has(missing)) continue;
           errors.push(
-            `unclassified job: "${name}" (${file}#${key}) — add it to .github/quality-gates.json as required, conditional or advisory`,
+            `unclassified job: "${missing}" (${file}#${key}) — add it to .github/quality-gates.json as required, conditional or advisory`,
           );
         }
       }
