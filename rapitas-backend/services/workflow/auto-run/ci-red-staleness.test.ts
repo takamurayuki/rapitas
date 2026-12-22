@@ -40,6 +40,7 @@ interface Setup {
   jobs?: Array<{ name: string; conclusion: string | null }>;
   log?: string | Error;
   view?: Error;
+  list?: Error;
   status?: string;
   resolved?: boolean;
 }
@@ -54,6 +55,7 @@ function fakes(setup: Setup = {}) {
     gh: async (_cwd, args) => {
       ghCalls.push(args);
       if (args[1] === 'list') {
+        if (setup.list) throw setup.list;
         return typeof setup.runs === 'string'
           ? setup.runs
           : JSON.stringify(
@@ -170,6 +172,56 @@ describe('refreshOrRetireCiRedConcern', () => {
     const deps = { ...f.deps, writeBody: async () => false };
     expect(await refreshOrRetireCiRedConcern(1, concern, deps)).toBe(true);
     expect(concern.detail).toBe('filed body with old test');
+  });
+
+  test('読み直せなくても待つ間に閉じられた懸念は起票しない', async () => {
+    const cases: Array<[string, Setup]> = [
+      ['dismissed', { jobs: [] }],
+      ['task_created', { jobs: [{ name: JOB, conclusion: 'cancelled' }] }],
+      ['dismissed', { jobs: [{ name: JOB, conclusion: 'skipped' }] }],
+      ['task_created', { view: new Error('view failed') }],
+      ['dismissed', { list: new Error('list timeout') }],
+    ];
+    for (const [status, setup] of cases) {
+      const f = fakes({ ...setup, status });
+      expect(await refreshOrRetireCiRedConcern(1, jobConcern(), f.deps)).toBe(true);
+      expect(f.writes).toHaveLength(0);
+      expect(f.markResolved).not.toHaveBeenCalled();
+    }
+  });
+
+  test('書き込みに失敗しても待つ間に閉じられた懸念は起票しない', async () => {
+    const fail = async () => {
+      throw new Error('db down');
+    };
+    const cases: Array<[Setup, Partial<CiRedDeps>]> = [
+      [{}, { writeBody: fail }],
+      [{ jobs: [{ name: JOB, conclusion: 'success' }] }, { markResolved: fail }],
+    ];
+    for (const [setup, override] of cases) {
+      const f = fakes(setup);
+      // Open when first checked, closed by the time the write has failed.
+      const statuses = ['open', 'dismissed'];
+      const deps = {
+        ...f.deps,
+        getStatus: async () => statuses.shift() ?? 'dismissed',
+        ...override,
+      };
+      expect(await refreshOrRetireCiRedConcern(1, jobConcern(), deps)).toBe(true);
+    }
+  });
+
+  test('状態を読めないときは昇格する', async () => {
+    for (const setup of [{}, { list: new Error('list timeout') }]) {
+      const f = fakes(setup);
+      const deps = {
+        ...f.deps,
+        getStatus: async (): Promise<string> => {
+          throw new Error('db down');
+        },
+      };
+      expect(await refreshOrRetireCiRedConcern(1, jobConcern(), deps)).toBe(false);
+    }
   });
 
   test('解消できない懸念は記録せず昇格もしない', async () => {

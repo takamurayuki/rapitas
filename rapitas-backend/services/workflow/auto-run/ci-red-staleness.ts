@@ -172,12 +172,41 @@ function withSection(
   );
 }
 
+/** Act on what the run shows; true when the concern must not be promoted. */
+async function applyReading(
+  d: CiRedDeps,
+  themeId: number,
+  concern: CiRedConcern,
+  target: Target,
+  reading: Exclude<Reading, { state: 'unreadable' }>,
+): Promise<boolean> {
+  // gh can take minutes; someone may have dismissed or converted it meanwhile.
+  if ((await d.getStatus(concern.id)) !== 'open') return true;
+
+  if (reading.state === 'green') {
+    // NOTE: false means it is no longer open, so there is nothing left to promote.
+    if ((await d.markResolved(concern.id)) === false) return true;
+    const msg = `CI で解消: run ${reading.runId} の「${target.jobName ?? target.workflow}」が成功`;
+    d.record(themeId, concern.id, msg);
+    log.info({ themeId, concernId: concern.id }, `[ci-red] ${msg}`);
+    return true;
+  }
+
+  const content = withSection(concern.detail, reading);
+  const location = concern.location ? undefined : reading.location;
+  if (!(await d.writeBody(concern.id, content, location))) return true;
+  concern.detail = content;
+  if (location) concern.location = location;
+  return false;
+}
+
 /**
  * Re-read the latest completed run of a red-CI concern before it is promoted.
  *
  * Fails OPEN: an unidentifiable concern, a failed read or a failed write returns
- * false and the caller promotes as before. A refreshed body is also written back
- * into `concern`, which the caller reads after promoting.
+ * false and the caller promotes as before — unless the concern stopped being
+ * open while gh was running. A refreshed body is also written back into
+ * `concern`, which the caller reads after promoting.
  *
  * @param themeId - Theme the concern belongs to. / 対象テーマID
  * @param concern - The concern about to be promoted. / 起票しようとしている懸念
@@ -191,6 +220,9 @@ export async function refreshOrRetireCiRedConcern(
 ): Promise<boolean> {
   if (concern.source !== 'ci_watch') return false;
   const d: CiRedDeps = { ...defaultDeps, ...deps };
+  const failOpen = (err: unknown) =>
+    log.warn({ err, concernId: concern.id }, '[ci-red] re-read failed — promoting');
+  let target: Target;
   try {
     const theme = await d.readTheme(themeId);
     if (!theme?.name || !theme.workingDirectory) return false;
@@ -198,28 +230,25 @@ export async function refreshOrRetireCiRedConcern(
     const dedupHash = await d.readDedupHash(concern.id);
     const parsed = parseCiRedTitle(concern.title, { id: themeId, name: theme.name }, dedupHash);
     if (!parsed) return false;
-    const reading = await readLatest(d, { cwd: theme.workingDirectory, ...parsed });
-    if (reading.state === 'unreadable') return false;
-    // gh can take minutes; someone may have dismissed or converted it meanwhile.
-    if ((await d.getStatus(concern.id)) !== 'open') return true;
-
-    if (reading.state === 'green') {
-      // NOTE: false means it is no longer open, so there is nothing left to promote.
-      if ((await d.markResolved(concern.id)) === false) return true;
-      const msg = `CI で解消: run ${reading.runId} の「${parsed.jobName ?? parsed.workflow}」が成功`;
-      d.record(themeId, concern.id, msg);
-      log.info({ themeId, concernId: concern.id }, `[ci-red] ${msg}`);
-      return true;
-    }
-
-    const content = withSection(concern.detail, reading);
-    const location = concern.location ? undefined : reading.location;
-    if (!(await d.writeBody(concern.id, content, location))) return true;
-    concern.detail = content;
-    if (location) concern.location = location;
-    return false;
+    target = { cwd: theme.workingDirectory, ...parsed };
   } catch (err) {
-    log.warn({ err, concernId: concern.id }, '[ci-red] re-read failed — promoting');
+    failOpen(err);
     return false;
   }
+
+  try {
+    const reading = await readLatest(d, target);
+    if (reading.state !== 'unreadable') {
+      if (await applyReading(d, themeId, concern, target, reading)) return true;
+    }
+  } catch (err) {
+    failOpen(err);
+  }
+  // Every path that promotes has waited on gh, readable or not, so look again.
+  // An unreadable status promotes, like every other failed read.
+  const status = await d.getStatus(concern.id).catch((err) => {
+    failOpen(err);
+    return 'open';
+  });
+  return status !== 'open';
 }

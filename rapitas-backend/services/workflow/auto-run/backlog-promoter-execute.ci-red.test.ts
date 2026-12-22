@@ -30,6 +30,7 @@ let concern = freshConcern();
 let jobConclusion = 'failure';
 let failedTests: string[] = [];
 let ghFails = false;
+let dismissedDuringGh = false;
 const realExecFile = childProcess.execFile;
 mock.module('node:child_process', () => ({
   ...childProcess,
@@ -38,6 +39,7 @@ mock.module('node:child_process', () => ({
       return (realExecFile as (...a: unknown[]) => unknown)(file, args, options, cb);
     }
     ghCalls.push(args);
+    if (dismissedDuringGh) concern.status = 'dismissed';
     const done = cb as (e: Error | null, out?: unknown) => void;
     if (ghFails) return void done(new Error('gh unavailable'));
     let stdout: string;
@@ -151,6 +153,7 @@ describe('promoteBacklogForTheme and red-CI concerns', () => {
     jobConclusion = 'failure';
     failedTests = ['old test A'];
     ghFails = false;
+    dismissedDuringGh = false;
     writtenContent = null;
     closedBeforeWrite = false;
     await fileJobConcern(THEME, 'develop', 'Test and Lint', { name: JOB }, FILED_BODY);
@@ -200,6 +203,13 @@ describe('promoteBacklogForTheme and red-CI concerns', () => {
     expect(await promoteBacklogForTheme(1)).toBe(1);
     expect(ghCalls[0]).toContain('--workflow=CI / Tests');
     expect(markConcernResolved).not.toHaveBeenCalled();
+  });
+
+  test('gh が失敗しても待つ間に閉じられた懸念は起票しない', async () => {
+    ghFails = true;
+    dismissedDuringGh = true;
+    expect(await promoteBacklogForTheme(1)).toBe(0);
+    expect(convertConcernToTask).not.toHaveBeenCalled();
   });
 
   test('場面4: gh が失敗したら今までどおり起票する', async () => {
