@@ -116,4 +116,47 @@ describe('routeModelForRole', () => {
     expect(r.details.budgetSpendUnknown).toBe(true);
     expect(r.details.budgetUnknownReason).toContain('db down');
   });
+
+  test('scene1: routeModelForRole verifier modelId is not claude-sonnet-5-5', async () => {
+    const stubModel = () => ({
+      findMany: () => Promise.resolve([]),
+      findFirst: () => Promise.resolve(null),
+      findUnique: () => Promise.resolve(null),
+      count: () => Promise.resolve(0),
+      groupBy: () => Promise.resolve([]),
+    });
+    mock.module('../../config/database', () => ({
+      prisma: new Proxy({}, { get: () => stubModel() }),
+      ensureDatabaseConnection: () => Promise.resolve(),
+    }));
+    mock.module('./role-provider-resolver', () => ({
+      resolveRoleProviderPreferences: () => Promise.resolve({}),
+      inferProviderFromModelId: mock(() => null),
+    }));
+    // The router still answers with the deprecated id, as a pre-switch pin would.
+    mock.module('../ai/model-route-stability', () => ({
+      getStableSmartRoute: mock(() =>
+        Promise.resolve({ recommendedModel: 'claude-sonnet-5-5', recommendedTier: 'standard' }),
+      ),
+    }));
+    const { useScratchDir } = await import('../ai/model-discovery/new-model-discovery.fixtures');
+    const { writeModelOverrides } = await import('../ai/model-tier-table/model-overrides-store');
+    const { MODEL_TIER_TABLE } = await import('../ai/model-tier-table/tier-table');
+    const scratch = useScratchDir();
+    try {
+      const old = MODEL_TIER_TABLE.find((e) => e.modelId === 'claude-sonnet-5-5')!;
+      writeModelOverrides([
+        { ...old, status: 'deprecated', aliases: [], cliAlias: null },
+        { ...old, modelId: 'claude-sonnet-5-6', status: 'current' },
+      ]);
+      const r = await routeModelForRole({
+        taskId: 77,
+        role: 'verifier',
+        task: { title: 't', description: null, labels: '[]', themeId: null },
+      });
+      expect(r.modelId).toBe('claude-sonnet-5-6');
+    } finally {
+      scratch.cleanup();
+    }
+  });
 });
