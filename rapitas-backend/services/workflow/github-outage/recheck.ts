@@ -16,6 +16,7 @@ import {
   QUEUED_STATES,
   RECHECK_MAX_MS,
   type PrProbe,
+  type RunInfo,
 } from './classify';
 import type { GithubOutageDeps } from './sources';
 import {
@@ -103,12 +104,14 @@ export function planRecheckStep(
   const windowStart = entry.episodeStartedAt - OUTAGE_WINDOW_MARGIN_MS;
   let pending = false;
   for (const file of probe.requiredFiles) {
-    const runs = probe.requiredRuns[file];
+    // NOTE: Annotated because the full-project tsc reports TS7022 (circular inference) here,
+    // although a changed-files-only type-check does not.
+    const runs: RunInfo[] | null | undefined = probe.requiredRuns[file];
     if (runs == null) {
       pending = true;
       continue;
     }
-    const run = runs[0];
+    const run: RunInfo | undefined = runs[0];
     if (!run) continue; // never started (paths filter): the pre-merge gate judges that
     const id = String(run.databaseId);
     const attempt = run.attempt ?? 1;
