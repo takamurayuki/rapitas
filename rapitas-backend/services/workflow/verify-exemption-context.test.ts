@@ -277,6 +277,59 @@ describe('実際の一覧の読み取り', () => {
     },
   );
 
+  const ROW = '| Nightly Scan | ❌ | develop でも失敗 |';
+  const lineVerdict = async (line: string) => (await verdict(REPORT.replace(ROW, line))).ok;
+  // Every way a row names the bare caller; wording must not excuse any of them.
+  const BARE_CALLER_ROWS = [
+    '| security | ❌ | 非必須 |',
+    '| `Security` | ❌ | 無関係 |',
+    '| ｓｅｃｕｒｉｔｙ | ❌ | 必須でない |',
+    '| security ジョブ | ❌ | unrelated |',
+    '| security (CI) | ❌ | not required |',
+    '| CI security | ❌ | 既存の失敗 |',
+    '| CI | security | ❌ 非必須 |',
+    '- ❌ security: 非必須',
+    '- ❌ security job は無関係',
+    '- ❌ security failed (unrelated)',
+    '| security scan step | ❌ | 非必須 |',
+  ];
+
+  test.each(['zizmor', 'osv-scanner', null])(
+    '子が必須なら裸の security の行は免除の文言があっても数える: override=%s',
+    async (override) => {
+      // null: the child is required by the repository's own gates file.
+      task = taskIn(override ? repo('bare-worded', childGates(null)) : REPO_ROOT);
+      if (override) process.env.RAPITAS_AUTOMERGE_CHECKS = override;
+      for (const row of BARE_CALLER_ROWS) {
+        expect([row, await lineVerdict(row)]).toEqual([row, false]);
+      }
+    },
+  );
+
+  test('裸の security の行は子が必須でなければ免除の文言で免除される', async () => {
+    task = taskIn(repo('bare-optional', childGates(null)));
+    for (const row of BARE_CALLER_ROWS) {
+      expect([row, await lineVerdict(row)]).toEqual([row, true]);
+    }
+  });
+
+  test.each([
+    '| security / dependency-scan / osv-scanner | ❌ | 非必須 |',
+    '| osv-scanner | ❌ | security の非必須検査 |',
+    '| security/dependency-scan/osv-scanner | ❌ | security の参考検査 |',
+    '- ❌ security / dependency-scan / osv-scanner は非必須',
+    '| src/security/auth.ts の既存警告 | ❌ | 無関係 |',
+    '| Full Suite (Advisory) | ❌ | security とは無関係 |',
+  ])('子が必須でも別の検査の行は免除のまま: %s', async (row) => {
+    task = taskIn(REPO_ROOT);
+    expect(await lineVerdict(row)).toBe(true);
+  });
+
+  test('表の外の見出しにある裸の security の ❌ も隠さない', async () => {
+    task = taskIn(REPO_ROOT);
+    expect(await lineVerdict('| osv-scanner | ❌ | 非必須 |\n\n### security ❌')).toBe(false);
+  });
+
   test('このリポジトリは security の3検査が必須で osv-scanner は必須でない', async () => {
     task = taskIn(REPO_ROOT);
     for (const name of [

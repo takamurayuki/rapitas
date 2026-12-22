@@ -30,7 +30,10 @@ interface GateEntry {
 /** Check names split by whether they block, or null when the file cannot be read. */
 function readCheckNames(
   file: string,
-): Pick<VerifyExemptionContext, 'requiredNames' | 'nonRequiredNames'> | null {
+): Pick<
+  VerifyExemptionContext,
+  'requiredNames' | 'nonRequiredNames' | 'blockedCallerNames'
+> | null {
   // Validates the shape and yields the same blocking set the auto-merge uses.
   const blocking = loadQualityGateBlockingChecks(file);
   if (!blocking.ok) return null;
@@ -123,7 +126,8 @@ function readCheckNames(
   const nonRequiredNames = advisory.filter(
     (name) => !requiredKeys.has(key(name)) && !callerKeys.has(key(name)),
   );
-  return { requiredNames, nonRequiredNames };
+  // Leaving the caller off the advisory list is not enough: wording would still excuse its row.
+  return { requiredNames, nonRequiredNames, blockedCallerNames: [...callerKeys] };
 }
 
 /**

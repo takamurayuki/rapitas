@@ -51,15 +51,14 @@ export interface MeasuredVerification {
   exemption?: VerifyExemptionContext;
 }
 
-/**
- * What nonrequired-failure.ts reads. Declared here so that module and its
- * loader do not form an import cycle with this one.
- */
+/** What nonrequired-failure.ts reads; declared here to avoid an import cycle. */
 export interface VerifyExemptionContext {
   /** Blocking check names and job ids of the target repository. / 必須の検査名と job 名 */
   requiredNames: string[];
   /** Advisory check names of the target repository. / 必須でない検査名 */
   nonRequiredNames: string[];
+  /** Callers whose bare row counts as required (a child is). / 裸の行を数える呼び出し元 */
+  blockedCallerNames?: string[];
   /** The task's acceptance criteria. / 完了条件 */
   criteria: string[];
 }
@@ -90,9 +89,7 @@ export const FENCE = /^```json:verify-claim[ \t]*\r?\n([\s\S]*?)^```/gm;
 const OPEN_FENCE = /^```json:verify-claim[ \t]*\r?$/gm;
 
 type ParseResult =
-  | { kind: 'none' }
-  | { kind: 'malformed'; reason: string }
-  | { kind: 'ok'; claim: VerifyClaim };
+  { kind: 'none' } | { kind: 'malformed'; reason: string } | { kind: 'ok'; claim: VerifyClaim };
 
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
