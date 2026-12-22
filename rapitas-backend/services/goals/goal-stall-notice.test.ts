@@ -17,12 +17,33 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-12-22T09:00:00+09:00');
 const ago = (days: number, extraMs = 0) => new Date(NOW.getTime() - days * DAY - extraMs);
 
+type StallTask = StallGoal['tasks'][number];
+type StallMilestone = StallGoal['milestones'][number];
+
+function task(over: Partial<StallTask> = {}): StallTask {
+  return {
+    id: 1,
+    title: '教材を読む',
+    status: 'todo',
+    parentId: null,
+    milestoneId: null,
+    workflowStatus: null,
+    createdAt: ago(20),
+    updatedAt: ago(8),
+    ...over,
+  };
+}
+
+function milestone(over: Partial<StallMilestone> = {}): StallMilestone {
+  return { id: 100, status: 'open', updatedAt: ago(9), ...over };
+}
+
 function goal(over: Partial<StallGoal> = {}): StallGoal {
   return {
     id: 5,
     name: 'AWS の学習',
     updatedAt: ago(30),
-    tasks: [{ status: 'todo', parentId: null, updatedAt: ago(8) }],
+    tasks: [task()],
     milestones: [],
     reflections: [],
     ...over,
@@ -56,21 +77,17 @@ describe('notifyStalledGoals', () => {
 
   it('scene 1 boundary: exactly 7 days notifies, 7 days minus 1 ms does not', async () => {
     expect(GOAL_STALL_DAYS).toBe(7);
-    const at = setup([goal({ tasks: [{ status: 'todo', parentId: null, updatedAt: ago(7) }] })]);
+    const at = setup([goal({ tasks: [task({ updatedAt: ago(7) })] })]);
     await notifyStalledGoals(NOW, at);
     expect(at.created).toHaveLength(1);
-    const just = setup([
-      goal({ tasks: [{ status: 'todo', parentId: null, updatedAt: ago(7, -1) }] }),
-    ]);
+    const just = setup([goal({ tasks: [task({ updatedAt: ago(7, -1) })] })]);
     await notifyStalledGoals(NOW, just);
     expect(just.created).toHaveLength(0);
   });
 
   it('scene 2: a goal moved within 7 days is quiet (task, milestone or reflection)', async () => {
-    const byTask = setup([
-      goal({ tasks: [{ status: 'todo', parentId: null, updatedAt: ago(2) }] }),
-    ]);
-    const byMs = setup([goal({ milestones: [{ status: 'open', updatedAt: ago(1) }], tasks: [] })]);
+    const byTask = setup([goal({ tasks: [task({ updatedAt: ago(2) })] })]);
+    const byMs = setup([goal({ milestones: [milestone({ updatedAt: ago(1) })], tasks: [] })]);
     const byRef = setup([goal({ reflections: [{ createdAt: ago(3) }] })]);
     for (const s of [byTask, byMs, byRef]) {
       await notifyStalledGoals(NOW, s);
@@ -81,10 +98,7 @@ describe('notifyStalledGoals', () => {
   it('last activity includes done tasks (finishing a task is movement)', async () => {
     const s = setup([
       goal({
-        tasks: [
-          { status: 'todo', parentId: null, updatedAt: ago(20) },
-          { status: 'done', parentId: null, updatedAt: ago(1) },
-        ],
+        tasks: [task({ updatedAt: ago(20) }), task({ status: 'done', updatedAt: ago(1) })],
       }),
     ]);
     await notifyStalledGoals(NOW, s);
@@ -95,11 +109,11 @@ describe('notifyStalledGoals', () => {
     const s = setup([
       goal({
         tasks: [
-          { status: 'done', parentId: null, updatedAt: ago(30) },
-          { status: 'cancelled', parentId: null, updatedAt: ago(30) },
-          { status: 'todo', parentId: 1, updatedAt: ago(30) },
+          task({ status: 'done', updatedAt: ago(30) }),
+          task({ status: 'cancelled', updatedAt: ago(30) }),
+          task({ parentId: 1, updatedAt: ago(30) }),
         ],
-        milestones: [{ status: 'reached', updatedAt: ago(30) }],
+        milestones: [milestone({ status: 'reached', updatedAt: ago(30) })],
       }),
       goal({ id: 6, tasks: [], milestones: [] }),
     ]);
@@ -108,13 +122,15 @@ describe('notifyStalledGoals', () => {
   });
 
   it('scene 4: only paused milestones and no unfinished task is quiet', async () => {
-    const s = setup([goal({ tasks: [], milestones: [{ status: 'paused', updatedAt: ago(30) }] })]);
+    const s = setup([
+      goal({ tasks: [], milestones: [milestone({ status: 'paused', updatedAt: ago(30) })] }),
+    ]);
     await notifyStalledGoals(NOW, s);
     expect(s.created).toHaveLength(0);
   });
 
   it('an open milestone alone (no tasks) is enough to notify', async () => {
-    const s = setup([goal({ tasks: [], milestones: [{ status: 'open', updatedAt: ago(9) }] })]);
+    const s = setup([goal({ tasks: [], milestones: [milestone({ updatedAt: ago(9) })] })]);
     await notifyStalledGoals(NOW, s);
     expect(s.created).toHaveLength(1);
   });
@@ -134,7 +150,7 @@ describe('notifyStalledGoals', () => {
 
   it('scene 6: after movement and another 7 idle days a new notice is created', async () => {
     const s = setup(
-      [goal({ tasks: [{ status: 'todo', parentId: null, updatedAt: ago(8) }] })],
+      [goal({ tasks: [task()] })],
       [{ link: '/goals/detail?id=5', createdAt: ago(20) }],
     );
     await notifyStalledGoals(NOW, s);
@@ -190,10 +206,148 @@ describe('notifyStalledGoals', () => {
   it('boundary: a notice created at exactly the last movement time does not count as announced', async () => {
     const last = ago(8);
     const s = setup(
-      [goal({ tasks: [{ status: 'todo', parentId: null, updatedAt: last }] })],
+      [goal({ tasks: [task({ updatedAt: last })] })],
       [{ link: '/goals/detail?id=5', createdAt: last }],
     );
     await notifyStalledGoals(NOW, s);
     expect(s.created).toHaveLength(1);
+  });
+});
+
+const HEAD = '「AWS の学習」が8日間進んでいません。';
+const AWAITING = `${HEAD}質問に回答を:「教材を読む」（理由: 回答待ち）`;
+const OLDEST = `${HEAD}開くか分割を:「教材を読む」（理由: 最も古い未完了のタスク）`;
+const FINISHED = `${HEAD}達成の確認を（理由: マイルストーンのタスクは終わっている）`;
+const EMPTY = `${HEAD}ラピにタスク分割の依頼を（理由: タスクが無い）`;
+const NO_MILESTONE = `${HEAD}次のマイルストーン決定を（理由: 次のマイルストーンが決まっていない）`;
+
+async function bodyOf(over: Partial<StallGoal>): Promise<string> {
+  const s = setup([goal(over)]);
+  await notifyStalledGoals(NOW, s);
+  expect(s.created).toHaveLength(1);
+  return s.created[0].message;
+}
+
+const awaiting = (over: Partial<StallTask> = {}) =>
+  task({ workflowStatus: 'awaiting_question', ...over });
+
+describe('notifyStalledGoals message body', () => {
+  it('body: awaiting question', async () => {
+    expect(await bodyOf({ tasks: [awaiting()] })).toBe(AWAITING);
+  });
+
+  it('body: oldest unfinished task of open milestones', async () => {
+    const body = await bodyOf({
+      milestones: [milestone(), milestone({ id: 101 })],
+      tasks: [
+        task({ id: 1, title: '新しい', milestoneId: 100, createdAt: ago(10) }),
+        task({ id: 2, milestoneId: 101, createdAt: ago(25) }),
+        task({ id: 3, title: '完了済み', milestoneId: 100, status: 'done', createdAt: ago(29) }),
+      ],
+    });
+    expect(body).toBe(OLDEST);
+  });
+
+  it('body: open milestone without tasks', async () => {
+    expect(await bodyOf({ milestones: [milestone()], tasks: [task()] })).toBe(EMPTY);
+  });
+
+  it('body: no open milestone', async () => {
+    expect(await bodyOf({ tasks: [task()] })).toBe(NO_MILESTONE);
+    const closed = await bodyOf({
+      milestones: [milestone({ status: 'paused' }), milestone({ id: 101, status: 'reached' })],
+      tasks: [task({ milestoneId: 100 })],
+    });
+    expect(closed).toBe(NO_MILESTONE);
+  });
+
+  it('body: all milestone tasks finished', async () => {
+    const body = await bodyOf({
+      milestones: [milestone()],
+      tasks: [
+        task({ id: 1, milestoneId: 100, status: 'done' }),
+        task({ id: 2, milestoneId: 100, status: 'cancelled' }),
+      ],
+    });
+    expect(body).toBe(FINISHED);
+  });
+
+  it('body: finished and empty open milestones', async () => {
+    const body = await bodyOf({
+      milestones: [milestone(), milestone({ id: 101 })],
+      tasks: [task({ milestoneId: 100, status: 'done' })],
+    });
+    expect(body).toBe(FINISHED);
+  });
+
+  it('body: awaiting question outranks every other state', async () => {
+    const question = awaiting({ id: 9 });
+    const states: Array<Partial<StallGoal>> = [
+      { milestones: [milestone()], tasks: [task({ milestoneId: 100 }), question] },
+      { milestones: [milestone()], tasks: [question] },
+      { milestones: [], tasks: [question] },
+    ];
+    for (const state of states) expect(await bodyOf(state)).toBe(AWAITING);
+  });
+
+  it('body: awaiting subtask', async () => {
+    const body = await bodyOf({
+      tasks: [task({ title: '親' }), awaiting({ id: 2, parentId: 1 })],
+    });
+    expect(body).toBe(AWAITING);
+  });
+
+  it('body: finished task with stale awaiting status', async () => {
+    const body = await bodyOf({
+      tasks: [
+        task(),
+        awaiting({ id: 2, status: 'done' }),
+        awaiting({ id: 3, status: 'cancelled' }),
+      ],
+    });
+    expect(body).toBe(NO_MILESTONE);
+  });
+
+  it('body: ignores subtasks and foreign milestones', async () => {
+    const body = await bodyOf({
+      milestones: [milestone()],
+      tasks: [
+        task({ id: 1, title: 'サブ', milestoneId: 100, parentId: 3 }),
+        task({ id: 2, title: '別ゴール', milestoneId: 999 }),
+        task({ id: 3, title: '親' }),
+      ],
+    });
+    expect(body).toBe(EMPTY);
+  });
+
+  it('body: oldest tie broken by id', async () => {
+    const body = await bodyOf({
+      milestones: [milestone()],
+      tasks: [
+        task({ id: 5, title: '後の id', milestoneId: 100 }),
+        task({ id: 4, milestoneId: 100 }),
+      ],
+    });
+    expect(body).toBe(OLDEST);
+  });
+
+  it('body: name length boundary', async () => {
+    const exact = 'あ'.repeat(15);
+    const over = 'あ'.repeat(16);
+    for (const [name, shown] of [
+      [exact, exact],
+      [over, `${exact}…`],
+    ]) {
+      const body = await bodyOf({ name, tasks: [awaiting({ title: name })] });
+      expect(body).toBe(
+        `「${shown}」が8日間進んでいません。質問に回答を:「${shown}」（理由: 回答待ち）`,
+      );
+    }
+  });
+
+  it('body: surrogate pairs are not split', async () => {
+    const title = `${'あ'.repeat(14)}𠮷野家`;
+    const body = await bodyOf({ tasks: [awaiting({ title })] });
+    expect(body).toContain(`「${'あ'.repeat(14)}𠮷…」`);
   });
 });
