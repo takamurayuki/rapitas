@@ -65,6 +65,22 @@
       "unavailable": "I could not come up with candidates. Try narrowing by condition instead.",
       "error": "That did not work. Try again."
     },
+    "note": {
+      "heading": "Note draft (not saved yet)",
+      "drafting": "Drafting… (this can take a few minutes)",
+      "destination": "Save to: ",
+      "unfiled": "Unfiled",
+      "goalTheme": "The goal's theme",
+      "preview": "Full preview",
+      "notYet": "Nothing is saved until you press",
+      "save": "Save as note",
+      "saving": "Saving…",
+      "savedStrong": "Saved.",
+      "savedHint": "You can open it from the notes page.",
+      "draftFailed": "I could not draft the note. Nothing was saved.",
+      "diagramMissing": "I could not draw the diagram, so there is no draft. Nothing was saved.",
+      "saveFailed": "It was not saved. Press again."
+    },
     "mode": {
       "chat": "Talk",
       "watch": "Needs you",
@@ -77,7 +93,8 @@
       "ideaTidy": "Tidy ideas",
       "status": "Status",
       "reply": "Reply to a question",
-      "operate": "Operate on a task"
+      "operate": "Operate on a task",
+      "note": "Write a note"
     },
     "roadmap": {
       "title": "Plan it out",

@@ -16,6 +16,7 @@ import {
   ListPlus,
   Locate,
   MessageSquareReply,
+  NotebookPen,
   OctagonAlert,
   Pencil,
   Signpost,
@@ -51,4 +52,6 @@ export const MODE_ICONS: Record<PanelMode, LucideIcon> = {
   status: Telescope,
   reply: MessageSquareReply,
   operate: Joystick,
+  // Task 2255: writing a note up, the app's established note glyph.
+  note: NotebookPen,
 };

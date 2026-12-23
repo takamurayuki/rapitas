@@ -17,6 +17,7 @@ import { RULE_DESTINATIONS, type PromptDestination } from '../RapiPrompt';
 import type { RapiMessage } from './conversation-types';
 import { READ_AS_CHAT } from '@/components/ui/chat';
 import { parseNoteReferences } from '@/components/note-references';
+import { clipConversation, newClientId, recentTaskIdIn } from './conversation-request';
 
 const logger = createLogger('rapi-conversation');
 
@@ -40,31 +41,11 @@ interface Options {
    * conversation space. Lines marked `localOnly` are never passed. / 保存する行
    */
   onSave?: (lines: RapiMessage[]) => void;
+  /** The goal open on screen, if any: where a note would be filed. / 開いているゴール */
+  goalId?: number;
 }
 
-/**
- * The task last named in the thread, newest first, for a reply card whose
- * sentence names none ("推奨で答えて"). A number of three or more digits, the
- * shape every task id here has.
- *
- * @param lines - The thread so far / これまでの会話
- * @returns The task id, or undefined / タスク番号
- */
-export function recentTaskIdIn(lines: readonly RapiMessage[]): number | undefined {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const ids = [...(lines[i].text ?? '').normalize('NFKC').matchAll(/#?(\d{3,6})/g)];
-    if (ids.length > 0) return Number(ids[ids.length - 1][1]);
-  }
-  return undefined;
-}
-
-/** A key no other line of any client will have. */
-function newClientId(): string {
-  const c = globalThis.crypto;
-  return c && typeof c.randomUUID === 'function'
-    ? `web-${c.randomUUID()}`
-    : `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
+export { recentTaskIdIn };
 
 export interface RapiConversation {
   messages: RapiMessage[];
@@ -101,6 +82,7 @@ export function useRapiConversation({
   greeting,
   failedText,
   onSave,
+  goalId,
 }: Options): RapiConversation {
   const nextId = useRef(1);
   // The greeting is a line she says, not a caption above the thread
@@ -193,6 +175,11 @@ export function useRapiConversation({
           reason: routed.reason ?? '',
           handedOver: said,
           ...(recentTaskId !== undefined ? { recentTaskId } : {}),
+          // Fixed at send time: what is said or opened later must not change
+          // what the note is written from or where it goes.
+          ...(routed.intent === 'note'
+            ? { noteRequest: { conversation: clipConversation(history), goalId } }
+            : {}),
           inHistory: false,
           localOnly: true,
         });
@@ -235,7 +222,7 @@ export function useRapiConversation({
         setSending(false);
       }
     }
-  }, [add, failedText, hasOpenTask, sending, text, unsend]);
+  }, [add, failedText, goalId, hasOpenTask, sending, text, unsend]);
 
   // Hands the sentence back here rather than in the request's `catch`: a
   // request that ignores the abort would otherwise keep the box locked and

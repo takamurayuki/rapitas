@@ -72,7 +72,7 @@ export function RapiAvatarPanel({
   // `/tasks/42` for the page and `/?panel=42` for the slide panel.
   // On the desktop she is in a window of her own, so the address comes from
   // the main window through the environment (#1535).
-  const { pathname, panelParam } = useRapiLocation();
+  const { pathname, panelParam, goalId } = useRapiLocation();
   const hasTask = taskIdFromLocation(pathname, panelParam) !== null;
 
   const tsp = useTranslations('rapiAvatar.spaces');
@@ -85,6 +85,7 @@ export function RapiAvatarPanel({
     greeting: ta('greeting'),
     failedText: ta('prompt.failed'),
     onSave: spaces.save,
+    goalId,
   });
 
   // Back where the last visit left off. Once, on the first open: the panel

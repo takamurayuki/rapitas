@@ -46,13 +46,14 @@ export type PromptDestination =
   | 'ideaTidy'
   | 'status'
   | 'reply'
-  | 'operate';
+  | 'operate'
+  | 'note';
 
 /**
  * The rule-only destinations this client can draw. Sent as `acceptsIntents`
  * so the server returns them only to a client that has their cards.
  */
-export const RULE_DESTINATIONS = ['status', 'reply', 'operate'] as const;
+export const RULE_DESTINATIONS = ['status', 'reply', 'operate', 'note'] as const;
 
 export interface RapiPromptProps {
   text: string;
