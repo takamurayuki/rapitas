@@ -60,7 +60,7 @@ export function SchemaOverrideFields({ requirements, disabled }: SchemaOverrideF
       <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">
         {t('planApprovalModal.schemaGuard.title')}
       </h3>
-      <div className="flex gap-2 my-2 text-xs text-zinc-600 dark:text-zinc-400">
+      <div className="flex flex-wrap gap-2 my-2 text-xs text-zinc-600 dark:text-zinc-400">
         <span className={STEP_ON_CLASS}>{t('planApprovalModal.schemaGuard.stepCheck')}</span>
         <span className={STEP_ON_CLASS}>{t('planApprovalModal.schemaGuard.stepReason')}</span>
         <span className={reason.trim() ? STEP_ON_CLASS : STEP_OFF_CLASS}>

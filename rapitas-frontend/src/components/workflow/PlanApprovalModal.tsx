@@ -105,7 +105,7 @@ export default function PlanApprovalModal({
           aria-modal="true"
           aria-labelledby="plan-approval-modal-title"
           tabIndex={-1}
-          className="relative bg-white dark:bg-zinc-800 rounded-2xl shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden"
+          className="relative bg-white dark:bg-zinc-800 rounded-2xl shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-y-auto"
         >
           {/* Header */}
           <div className="flex items-center justify-between p-6 border-b border-zinc-200 dark:border-zinc-700">
@@ -155,78 +155,84 @@ export default function PlanApprovalModal({
             </div>
           </div>
 
-          {/* Content area */}
-          <div className="p-6 flex-1 min-h-0 overflow-y-auto max-h-[60vh]">
-            {planFile.exists && planFile.content ? (
-              <div className="prose dark:prose-invert max-w-none">
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  components={{
-                    input: ({ type, checked, ...props }) => {
-                      if (type === 'checkbox') {
-                        return (
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled
-                            className="mr-2"
-                            {...props}
-                          />
-                        );
-                      }
-                      return <input type={type} {...props} />;
-                    },
-                    code: ({ className: codeClassName, children, ...props }) => (
-                      <code
-                        className={`${codeClassName || ''} bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-sm`}
-                        {...props}
-                      >
-                        {children}
-                      </code>
-                    ),
-                  }}
+          {/* Everything between the header and the footer scrolls as one, so that on a short
+              screen the reason fields stay reachable. The plan text shrinks first; if even the
+              minimum does not fit, the dialog itself scrolls down to the footer. */}
+          <div className="flex flex-col flex-auto min-h-40 overflow-y-auto">
+            {/* Content area */}
+            <div className="p-6 flex-auto min-h-24 overflow-y-auto max-h-[60vh]">
+              {planFile.exists && planFile.content ? (
+                <div className="prose dark:prose-invert max-w-none">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      input: ({ type, checked, ...props }) => {
+                        if (type === 'checkbox') {
+                          return (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled
+                              className="mr-2"
+                              {...props}
+                            />
+                          );
+                        }
+                        return <input type={type} {...props} />;
+                      },
+                      code: ({ className: codeClassName, children, ...props }) => (
+                        <code
+                          className={`${codeClassName || ''} bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-sm`}
+                          {...props}
+                        >
+                          {children}
+                        </code>
+                      ),
+                    }}
+                  >
+                    {planFile.content}
+                  </ReactMarkdown>
+                </div>
+              ) : (
+                <div className="text-center text-zinc-500 dark:text-zinc-400 py-8">
+                  <FileText className="mx-auto h-12 w-12 mb-3 opacity-50" />
+                  <p>{t('planApprovalModal.loadFailed')}</p>
+                </div>
+              )}
+            </div>
+
+            <SchemaOverrideFields requirements={requirements} disabled={isApproving} />
+
+            {/* Rejection reason input */}
+            {showRejectReason && (
+              <div className="px-6 py-4 bg-orange-50 dark:bg-orange-900/20 border-t border-orange-200 dark:border-orange-800">
+                <label
+                  htmlFor="reject-reason"
+                  className="block text-sm font-medium text-orange-700 dark:text-orange-300 mb-2"
                 >
-                  {planFile.content}
-                </ReactMarkdown>
-              </div>
-            ) : (
-              <div className="text-center text-zinc-500 dark:text-zinc-400 py-8">
-                <FileText className="mx-auto h-12 w-12 mb-3 opacity-50" />
-                <p>{t('planApprovalModal.loadFailed')}</p>
+                  {t('planApprovalModal.rejectReasonLabel')}
+                </label>
+                <textarea
+                  id="reject-reason"
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder={t('planApprovalModal.rejectReasonPlaceholder')}
+                  className="w-full p-3 border border-orange-300 dark:border-orange-600 rounded-lg resize-none bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white placeholder-zinc-500 dark:placeholder-zinc-400"
+                  rows={3}
+                  disabled={isApproving}
+                />
               </div>
             )}
           </div>
 
-          <SchemaOverrideFields requirements={requirements} disabled={isApproving} />
-
-          {/* Rejection reason input */}
-          {showRejectReason && (
-            <div className="px-6 py-4 bg-orange-50 dark:bg-orange-900/20 border-t border-orange-200 dark:border-orange-800">
-              <label
-                htmlFor="reject-reason"
-                className="block text-sm font-medium text-orange-700 dark:text-orange-300 mb-2"
-              >
-                {t('planApprovalModal.rejectReasonLabel')}
-              </label>
-              <textarea
-                id="reject-reason"
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.target.value)}
-                placeholder={t('planApprovalModal.rejectReasonPlaceholder')}
-                className="w-full p-3 border border-orange-300 dark:border-orange-600 rounded-lg resize-none bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white placeholder-zinc-500 dark:placeholder-zinc-400"
-                rows={3}
-                disabled={isApproving}
-              />
-            </div>
-          )}
-
           {/* Footer */}
-          <div className="flex items-center justify-between p-6 border-t border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-700/50">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-6 border-t border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-700/50">
             <div className="text-sm text-zinc-600 dark:text-zinc-400">
               {t('planApprovalModal.confirmPrompt')}
             </div>
             <div className="flex space-x-3">
               <button
+                data-testid="plan-cancel"
                 onClick={handleClose}
                 disabled={isApproving}
                 className="px-4 py-2 text-sm font-medium text-zinc-700 dark:text-zinc-300 bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-600 rounded-lg hover:bg-zinc-50 dark:hover:bg-zinc-700 disabled:opacity-50 transition-colors"
@@ -234,6 +240,7 @@ export default function PlanApprovalModal({
                 {tc('cancel')}
               </button>
               <button
+                data-testid="plan-reject"
                 onClick={handleReject}
                 disabled={isApproving}
                 className="flex items-center px-4 py-2 text-sm font-medium text-orange-700 dark:text-orange-300 bg-orange-100 dark:bg-orange-900/30 border border-orange-300 dark:border-orange-600 rounded-lg hover:bg-orange-200 dark:hover:bg-orange-900/50 disabled:opacity-50 transition-colors"
@@ -249,6 +256,7 @@ export default function PlanApprovalModal({
               </button>
               {!showRejectReason && (
                 <button
+                  data-testid="plan-approve"
                   onClick={handleApprove}
                   disabled={isApproving || !requirements.canApprove}
                   className="flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg transition-colors"
