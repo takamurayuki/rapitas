@@ -45,6 +45,7 @@ const gateMockPrisma = {
         title: string;
         description: string | null;
         acceptanceCriteria: string | null;
+        constraints?: string | null;
       } | null>(null),
     ),
     updateMany: mock(() => Promise.resolve({ count: 1 })),
@@ -119,6 +120,31 @@ describe('critiquePhase — sendAIMessage integration (task 911)', () => {
     const call = sendAIMessageMock.mock.calls[0]?.[0] as { messages: { content: string }[] };
     expect(call.messages[0]?.content).toContain('一意な受入基準ABC999');
     expect(call.messages[0]?.content).toContain('# 受入基準');
+  });
+
+  it('DB の制約が点検役へ送る本文に届く', async () => {
+    gateMockPrisma.task.findUnique.mockImplementationOnce((async (args: {
+      select: { constraints?: boolean };
+    }) => ({
+      title: 'タイトル',
+      description: '説明文',
+      acceptanceCriteria: null,
+      // Mirrors Prisma: an unselected column does not come back.
+      constraints: args.select.constraints ? JSON.stringify(['一意な制約RTY777']) : undefined,
+    })) as never);
+
+    await applyPhaseCriticGate({
+      taskId: 2278,
+      phase: 'research',
+      content: 'research body',
+      currentStatus: 'research_done',
+    });
+
+    expect(sentCalls()).toHaveLength(3);
+    for (const call of sentCalls()) {
+      expect(call.messages[0]?.content).toContain('# 制約');
+      expect(call.messages[0]?.content).toContain('- 一意な制約RTY777');
+    }
   });
 
   it('reports inputTruncated:true when the artifact exceeds the limit', async () => {
