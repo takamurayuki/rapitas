@@ -140,6 +140,7 @@ export function GoalStudySettingsForm({
       <input
         type="number"
         min={min}
+        aria-label={t(`study.settings.${key}`)}
         value={kind[key]}
         onChange={(e) => setKind(kind.row, { [key]: e.target.value })}
         className={`${input} w-20`}
@@ -156,6 +157,7 @@ export function GoalStudySettingsForm({
               <label className="flex items-center gap-1">
                 {t('study.settings.kindName')}
                 <input
+                  aria-label={t('study.settings.kindName')}
                   value={kind.name}
                   onChange={(e) => setKind(kind.row, { name: e.target.value })}
                   className={input}
@@ -181,6 +183,7 @@ export function GoalStudySettingsForm({
               <label className="flex items-center gap-1">
                 {t('study.settings.fieldName')}
                 <input
+                  aria-label={t('study.settings.fieldName')}
                   value={field.name}
                   onChange={(e) => setField(field.row, e.target.value)}
                   className={input}
