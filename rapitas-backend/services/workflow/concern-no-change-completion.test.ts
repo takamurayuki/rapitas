@@ -341,3 +341,98 @@ describe('pool larger than one read page', () => {
     }
   });
 });
+
+const CITED_PATH = 'rapitas-backend/services/memory/concern-no-change.ts';
+const CITE = `cite:${'a'.repeat(64)}:420:${CITED_PATH}`;
+const OTHER_CITE = `cite:${'a'.repeat(64)}:420:${CITED_PATH.toUpperCase()}`;
+const LOC = `loc:${CITED_PATH}:34-43`;
+
+/** One reference and candidates of a fresh theme, judged by one of the two functions. */
+async function judge(
+  target: 'close' | 'retire',
+  referenceTags: string[],
+  candidates: { title: string; tags: string[] }[],
+) {
+  const { closeConcernsForNoChangeTask, retireNoChangeDuplicates } =
+    await import('../memory/concern-no-change');
+  const themeId = await seedTheme();
+  const taskId = await seedTask(themeId);
+  const reason = `no-change-task:${target === 'close' ? taskId : 4242}`;
+  if (target === 'close') {
+    await seedConcern(themeId, TITLE, `task_${taskId}`, referenceTags);
+  } else {
+    await seedConcern(themeId, TITLE, 'resolved', [...referenceTags, reason]);
+  }
+  const ids: number[] = [];
+  for (const c of candidates) ids.push(await seedConcern(themeId, c.title, 'open', c.tags));
+  if (target === 'close') await closeConcernsForNoChangeTask(db as never, taskId);
+  else await retireNoChangeDuplicates(db as never, themeId);
+  return { reason, rows: await Promise.all(ids.map(concern)) };
+}
+
+describe.each(['close', 'retire'] as const)('citation match (%s)', (target) => {
+  test('場面1: cite が一致すれば題名が違っても閉じる', async () => {
+    const tags = [CITE, LOC];
+    const { reason, rows } = await judge(target, tags, [{ title: OTHER, tags }]);
+    expect(rows[0].sourceId).toBe('resolved');
+    expect(rows[0].tags).toContain(reason);
+  });
+
+  test('場面2: cite が違っても題名が近ければ閉じる', async () => {
+    const { rows } = await judge(target, [CITE], [{ title: DUP, tags: [OTHER_CITE] }]);
+    expect(rows[0].sourceId).toBe('resolved');
+  });
+
+  // The near-title control proves the judgement ran: both functions swallow errors.
+  test('場面3: cite も題名も違えば閉じない', async () => {
+    const { rows } = await judge(
+      target,
+      [CITE, LOC],
+      [
+        { title: OTHER, tags: [OTHER_CITE, LOC] },
+        { title: DUP, tags: [] },
+      ],
+    );
+    expect(rows.map((r) => r.sourceId)).toEqual(['open', 'resolved']);
+  });
+
+  test('場面4: cite が片方か両方に無ければ閉じない', async () => {
+    for (const [reference, candidate] of [
+      [[CITE, LOC], [LOC]],
+      [[LOC], [CITE, LOC]],
+      [[LOC], [LOC]],
+    ]) {
+      const { rows } = await judge(target, reference, [
+        { title: OTHER, tags: candidate },
+        { title: DUP, tags: [] },
+      ]);
+      expect(rows.map((r) => r.sourceId)).toEqual(['open', 'resolved']);
+    }
+  });
+
+  test('場面5: 開き直した行と CI 赤は cite が一致しても閉じない', async () => {
+    const { rows } = await judge(
+      target,
+      [CITE],
+      [
+        { title: OTHER, tags: [CITE, 'no-change-task:999999'] },
+        { title: OTHER, tags: [CITE, 'source:ci_watch'] },
+        { title: DUP, tags: [] },
+      ],
+    );
+    expect(rows.map((r) => r.sourceId)).toEqual(['open', 'open', 'resolved']);
+  });
+});
+
+describe('citation match through the completion entrances', () => {
+  test('both completions close a citation match', async () => {
+    for (const complete of [viaReview, viaSettle]) {
+      const themeId = await seedTheme();
+      const taskId = await seedTask(themeId);
+      await seedConcern(themeId, TITLE, `task_${taskId}`, [CITE, LOC]);
+      const cited = await seedConcern(themeId, OTHER, 'open', [CITE, LOC]);
+      await complete(taskId);
+      expect((await concern(cited)).sourceId).toBe('resolved');
+    }
+  });
+});
