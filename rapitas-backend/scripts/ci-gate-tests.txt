@@ -716,6 +716,7 @@ src/services/behavior-scheduler.milestone-notice.test.ts
 services/assistant/research-official.test.ts
 services/assistant/roadmap-draft.exam.test.ts
 services/assistant/roadmap-draft.exam-cap.test.ts
+services/assistant/roadmap-draft.obtain.test.ts
 services/assistant/roadmap-artifacts.test.ts
 # task 2250: 人が進めるゴールのタスクの期限と次の一手の知らせ
 services/goals/goal-task-notice.test.ts
