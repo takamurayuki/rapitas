@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE_URL } from '@/utils/api';
+import type { WorkflowFile } from '@/types';
 import type { useWorkflowApproval } from './useWorkflowApproval';
 
 /** A hung request would otherwise keep approval disabled with no retry offered. */
@@ -21,6 +22,9 @@ interface FetchResult {
   schemaPaths: string[];
 }
 
+/** The parts of the plan file that tell one revision from another. */
+export type ApprovalPlan = Partial<Pick<WorkflowFile, 'content' | 'lastModified'>>;
+
 type ApprovePlan = ReturnType<typeof useWorkflowApproval>['approvePlan'];
 
 /**
@@ -32,18 +36,21 @@ type ApprovePlan = ReturnType<typeof useWorkflowApproval>['approvePlan'];
  *
  * @param taskId - Task owning the plan / 計画を持つタスク
  * @param enabled - Whether the approval UI is on screen / 承認の画面が出ているか
- * @param planVersion - Changes when the plan is revised / 計画の改訂で変わる値
+ * @param plan - Plan shown to the user / 画面に出している計画
  * @returns Targets, typed reason and the guarded submit / 対象・理由・承認の送信
  */
 export function usePlanApprovalRequirements(
   taskId: number,
   enabled: boolean,
-  planVersion?: string | null,
+  plan?: ApprovalPlan | null,
 ) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<FetchResult | null>(null);
   const [reason, setReason] = useState('');
-  const key = `${taskId}|${planVersion ?? ''}|${attempt}`;
+  // The timestamp can be absent or unchanged across a revision, so the text is
+  // part of the version too.
+  const planVersion = JSON.stringify([plan?.lastModified ?? null, plan?.content ?? null]);
+  const key = JSON.stringify([taskId, planVersion, attempt]);
   // Targets of the last successful read: the ones any typed reason was written for.
   const readTargets = useRef<string | null>(null);
 
@@ -82,8 +89,8 @@ export function usePlanApprovalRequirements(
       }
       // A response that arrives after cleanup must not touch the typed reason.
       if (settled) return;
-      // A reason approves specific files. The plan version does not catch every
-      // revision (it can be absent), so the files themselves are compared.
+      // A reason approves specific files. The server's plan can be ahead of the
+      // one on screen, so the files themselves are compared too.
       const targets = JSON.stringify([...schemaPaths].sort());
       if (readTargets.current !== null && readTargets.current !== targets) setReason('');
       readTargets.current = targets;

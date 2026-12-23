@@ -53,7 +53,7 @@ function Page() {
     <>
       <PlanApprovalBanner
         taskId={2282}
-        planVersion="v1"
+        plan={{ content: '# plan', lastModified: 'v1' }}
         onOpenApproval={() => setOpen(true)}
         onApproved={() => {}}
       />

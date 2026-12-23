@@ -340,3 +340,60 @@ describe('PlanApprovalModal — reason after the targets are read again', () => 
     expect(screen.getByLabelText(REASON)).toHaveValue('a.prisma 向けの理由');
   });
 });
+
+describe('PlanApprovalModal — plan revised without a new timestamp', () => {
+  const A = 'prisma/schema/a.prisma';
+  const B = 'prisma/schema/b.prisma';
+  const revised = (content: string, lastModified?: string | null) => (
+    <PlanApprovalModal
+      isOpen
+      onClose={() => {}}
+      taskId={2282}
+      planFile={{ exists: true, content, lastModified } as never}
+    />
+  );
+
+  it.each([
+    { change: 'a.prisma to b.prisma', at: null, before: [A], after: [B] },
+    { change: 'one target to two', at: null, before: [A], after: [A, B] },
+    { change: 'same target, other change', at: undefined, before: [A], after: [A] },
+    { change: 'ordinary to schema plan', at: null, before: [], after: [A] },
+    { change: 'schema to ordinary plan', at: null, before: [A], after: [] },
+    { change: 'same timestamp, other text', at: '2026-12-24', before: [A], after: [A] },
+  ])('reads again and drops the reason: $change', async ({ at, before, after }) => {
+    const fetchMock = stubFetch([targets(before), targets(after)]);
+    const view = render(revised('# v1', at));
+    if (before.length > 0) {
+      await screen.findByLabelText(REASON);
+      type('改訂前の理由');
+    } else {
+      await waitEnabled();
+    }
+
+    view.rerender(revised('# v2', at));
+    expect(approveButton()).toBeDisabled();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    if (after.length > 0) {
+      expect(await screen.findByLabelText(REASON)).toHaveValue('');
+      expect(approveButton()).toBeDisabled();
+      expect(posts(fetchMock)).toHaveLength(0);
+    } else {
+      await waitEnabled();
+      expect(screen.queryByLabelText(REASON)).toBeNull();
+      fireEvent.click(approveButton());
+      await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+      expect(sentBody(fetchMock)).toEqual({ approved: true });
+    }
+  });
+
+  it('keeps the reason when the same plan is handed over again', async () => {
+    const fetchMock = stubFetch([targets([A])]);
+    const view = render(revised('# v1', null));
+    await screen.findByLabelText(REASON);
+    type('理由');
+    view.rerender(revised('# v1', null));
+    expect(screen.getByLabelText(REASON)).toHaveValue('理由');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

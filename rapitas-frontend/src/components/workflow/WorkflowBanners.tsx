@@ -7,13 +7,16 @@ import type { WorkflowStatus, WorkflowRoleConfig } from '@/types';
 import { getStatusToNextRole } from './workflow-viewer-utils';
 import type { WorkflowMode } from './CompactWorkflowSelector';
 import { useWorkflowApproval } from '@/hooks/workflow/useWorkflowApproval';
-import { usePlanApprovalRequirements } from '@/hooks/workflow/usePlanApprovalRequirements';
+import {
+  usePlanApprovalRequirements,
+  type ApprovalPlan,
+} from '@/hooks/workflow/usePlanApprovalRequirements';
 
 interface PlanApprovalBannerProps {
   taskId: number;
   onApproved: (newStatus: string) => void;
   onOpenApproval: () => void;
-  planVersion?: string | null;
+  plan?: ApprovalPlan | null;
 }
 
 /**
@@ -26,17 +29,17 @@ interface PlanApprovalBannerProps {
  * @param taskId - Task whose plan waits / 承認待ちのタスク
  * @param onApproved - Receives the status after the approval / 承認後の状態を受け取る
  * @param onOpenApproval - Opens the approval dialog / 承認の画面を開く
- * @param planVersion - Changes when the plan is revised / 計画の改訂で変わる値
+ * @param plan - Plan waiting for approval / 承認待ちの計画
  */
 export function PlanApprovalBanner({
   taskId,
   onApproved,
   onOpenApproval,
-  planVersion,
+  plan,
 }: PlanApprovalBannerProps) {
   const t = useTranslations('workflow');
   const { approvePlan, isApproving, error } = useWorkflowApproval(taskId, onApproved);
-  const requirements = usePlanApprovalRequirements(taskId, true, planVersion);
+  const requirements = usePlanApprovalRequirements(taskId, true, plan);
   const { needsOverride } = requirements;
   return (
     <div className="flex items-center justify-between px-4 py-3 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800/50">

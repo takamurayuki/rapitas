@@ -42,7 +42,7 @@ export default function PlanApprovalModal({
     },
   );
 
-  const requirements = usePlanApprovalRequirements(taskId, isOpen, planFile.lastModified);
+  const requirements = usePlanApprovalRequirements(taskId, isOpen, planFile);
 
   const dialogRef = useRef<HTMLDivElement>(null);
 

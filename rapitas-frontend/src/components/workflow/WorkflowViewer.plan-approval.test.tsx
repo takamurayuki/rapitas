@@ -34,13 +34,13 @@ import { useWorkflowViewer } from './useWorkflowViewer';
 
 const PLAN = { exists: true, content: '# 計画', lastModified: null };
 
-function armHook(effectiveStatus: string) {
+function armHook(effectiveStatus: string, plan = PLAN) {
   vi.mocked(useWorkflowViewer).mockReturnValue({
     activeTab: 'plan',
     setActiveTab: vi.fn(),
     files: {
       research: { exists: true, content: '# 調査', lastModified: null },
-      plan: PLAN,
+      plan,
       question: { exists: false, content: null, lastModified: null },
       verify: { exists: false, content: null, lastModified: null },
     },
@@ -56,7 +56,7 @@ function armHook(effectiveStatus: string) {
     roles: [],
     autoComplexityAnalysis: false,
     isPolling: false,
-    activeFile: PLAN,
+    activeFile: plan,
     tabStatus: { research: true, question: false, plan: true, verify: false },
     handleAdvance: vi.fn(),
     handleAnalysisComplete: vi.fn(),
@@ -127,6 +127,20 @@ describe('WorkflowViewer — the banner button approves the plan itself', () => 
     fireEvent.click(await screen.findByRole('button', { name: 'openApprovalDialog' }));
     expect(h.onPlanApprovalRequest).toHaveBeenCalledTimes(1);
     expect(h.fetchMock.mock.calls.some(([u]) => u.endsWith('/approve-plan'))).toBe(false);
+  });
+});
+
+describe('WorkflowViewer — the plan is revised without a new timestamp', () => {
+  it('reads the targets again through the banner', async () => {
+    const fetchMock = stubApprovalFetch({ ok: true, body: { success: true } });
+    armHook('plan_created');
+    const view = render(<WorkflowViewer taskId={1889} onPlanApprovalRequest={vi.fn()} />);
+    await readyApproveButton();
+
+    armHook('plan_created', { ...PLAN, content: '# 改訂した計画' });
+    view.rerender(<WorkflowViewer taskId={1889} onPlanApprovalRequest={vi.fn()} />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 });
 
