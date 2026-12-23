@@ -712,3 +712,5 @@ services/workflow/auto-run/backlog-promoter-execute.ci-red.test.ts
 services/goals/milestone-confirm-notice.test.ts
 src/services/behavior-scheduler.milestone-notice.test.ts
 services/agents/preview/preview-ownership.test.ts
+services/assistant/note/note-proposal.test.ts
+routes/ai/assistant-note.routes.test.ts

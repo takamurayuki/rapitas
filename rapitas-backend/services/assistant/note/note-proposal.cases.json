@@ -1,0 +1,28 @@
+[
+  {
+    "name": "見出し・箇条書き・表・コード・図・出典",
+    "body": "## 仕組み\n\n- 段に分ける\n\n| 段 | 内容 |\n| --- | --- |\n| IF | 命令を読む |\n\n```ts\nconst url = \"https://in-code.example/x\";\n```",
+    "sources": [
+      {
+        "url": "https://a.example/p",
+        "title": "パイプライン"
+      }
+    ],
+    "diagrams": ["flowchart LR\n  IF --> ID"],
+    "expected": "## 出典\n\n- [パイプライン](https://a.example/p)\n\nページを取得できたことを確かめたもので、内容の裏づけまでは確かめていません。\n\n## 図\n\n```mermaid\nflowchart LR\n  IF --> ID\n```\n\n---\n\n## 仕組み\n\n- 段に分ける\n\n| 段 | 内容 |\n| --- | --- |\n| IF | 命令を読む |\n\n```ts\nconst url = \"https://in-code.example/x\";\n```"
+  },
+  {
+    "name": "出典も図もなし",
+    "body": "詳しくは [解説](https://made-up.example/x) を参照。",
+    "sources": [],
+    "diagrams": [],
+    "expected": "## 出典\n\n- 確かめられなかった（取得できるページがありませんでした）\n\n---\n\n詳しくは [解説](https://made-up.example/x) を参照。"
+  },
+  {
+    "name": "閉じていないフェンスの本文",
+    "body": "```ts\nconst a = 1;",
+    "sources": [],
+    "diagrams": [],
+    "expected": "## 出典\n\n- 確かめられなかった（取得できるページがありませんでした）\n\n---\n\n```ts\nconst a = 1;"
+  }
+]
