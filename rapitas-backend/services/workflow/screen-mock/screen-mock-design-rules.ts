@@ -11,14 +11,19 @@ import path from 'node:path';
 import { prisma } from '../../../config';
 import { gitCommonDir } from '../../agents/orchestrator/git-operations/core/git-common-dir';
 import { readProjectDoc } from '../../scheduling/requirements-document-reader';
+import { readUxChecklist } from './ux-checklist';
 
 // NOTE: From this file, not process.cwd(): the answer must not change with where the server started.
 const RAPITAS_ROOT = path.join(import.meta.dir, '../../../..');
 const DESIGN_DOC = path.join(RAPITAS_ROOT, 'docs/design/ui-design-language.md');
 const DESIGN_DOC_CHARS = 12_000;
+// NOTE: Rapitas's own document is longer than a project's budget; the whole of it must arrive.
+const RAPITAS_DESIGN_DOC_CHARS = 24_000;
 
 /** The rules to draw with; `designDoc: null` means the project has none. */
-export type MockDesignRules = { ok: true; designDoc: string | null } | { ok: false };
+export type MockDesignRules =
+  | { ok: true; designDoc: string | null; uxChecklist: string | null }
+  | { ok: false };
 
 /** One spelling per directory: Windows paths differ by case and short names only. */
 function canonical(dir: string): string {
@@ -68,13 +73,18 @@ export async function readMockDesignRules(taskId: number): Promise<MockDesignRul
   const dir = task.workingDirectory?.trim() || task.theme?.workingDirectory?.trim();
   // No working directory: the execution side then runs in rapitas itself.
   if (!dir || (await isRapitasRepository(dir))) {
+    const uxChecklist = await readUxChecklist();
     try {
       const doc = await readFile(DESIGN_DOC, 'utf-8');
-      return { ok: true, designDoc: doc.slice(0, DESIGN_DOC_CHARS) };
+      return { ok: true, designDoc: doc.slice(0, RAPITAS_DESIGN_DOC_CHARS), uxChecklist };
     } catch {
       return { ok: false };
     }
   }
   const visual = await readProjectDoc(dir, 'design/visual.md', task.theme?.defaultBranch);
-  return { ok: true, designDoc: visual?.trim() ? visual.slice(0, DESIGN_DOC_CHARS) : null };
+  return {
+    ok: true,
+    designDoc: visual?.trim() ? visual.slice(0, DESIGN_DOC_CHARS) : null,
+    uxChecklist: await readUxChecklist(),
+  };
 }

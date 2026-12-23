@@ -113,6 +113,7 @@ async function generate(
       currentScreenSection,
       researchExcerpt: researchMd.slice(0, RESEARCH_CHARS),
       designDoc: rules.designDoc,
+      uxChecklist: rules.uxChecklist,
       variant,
       previous: input.previous,
       rejections: input.rejections,
