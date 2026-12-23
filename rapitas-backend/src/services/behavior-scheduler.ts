@@ -12,6 +12,7 @@ import { runProjectHealthScan } from '../../services/analytics/project-health-mo
 import { generateWeeklyReview } from '../../services/ai/weekly-review-service';
 import { notifyStalledGoals } from '../../services/goals/goal-stall-notice';
 import { prisma } from '../../config/database';
+import { runGoalMinuteTicks } from './goal-notice-ticks';
 
 const log = createLogger('behavior-scheduler');
 
@@ -216,15 +217,8 @@ export class BehaviorScheduler {
         }
       }
 
-      // Goal tasks due today/tomorrow: every tick from 9:00, so tasks added later in
-      // the day are still announced; send records keep it to once per task and kind.
-      if (h >= 9) {
-        await import('../../services/goals/goal-task-notice')
-          .then(({ notifyDueGoalTasks }) => notifyDueGoalTasks(now))
-          .catch((err: Error) => {
-            log.error({ err }, '[BehaviorScheduler] Goal task due check failed');
-          });
-      }
+      // Due-date notices and the weekly goal review (see goal-notice-ticks).
+      await runGoalMinuteTicks(now);
 
       // Weekly 前進の振り返り nudge: checked every tick (not on one exact minute) so a
       // restart or a busy minute cannot skip it; at most one per week is guaranteed by

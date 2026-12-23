@@ -21,6 +21,9 @@ const DUE_KINDS = {
   today: { action: 'goal_task_due_today_notified', day: '今日' },
 } as const;
 
+/** Send-record actions of the due notices; cleared when a due date is rescheduled. */
+export const DUE_NOTICE_ACTIONS = [DUE_KINDS.eve.action, DUE_KINDS.today.action] as const;
+
 /** One task with what decides whether and how it is announced. */
 export interface NoticeTask {
   id: number;

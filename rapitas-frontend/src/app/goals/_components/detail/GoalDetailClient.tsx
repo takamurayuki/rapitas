@@ -19,6 +19,7 @@ import type { Milestone } from '../../_hooks/goals.types';
 import { AddMilestoneForm } from './AddMilestoneForm';
 import { ConfirmAchievementDialog } from './ConfirmAchievementDialog';
 import { GoalDeleteDialog } from './GoalDeleteDialog';
+import { GoalReschedulePanel } from './GoalReschedulePanel';
 import { MilestoneCard, type MilestoneActions } from './MilestoneCard';
 import { ReachRateBar } from '../ReachRateBar';
 import { UnassignedTasksPanel } from './UnassignedTasksPanel';
@@ -108,6 +109,8 @@ export default function GoalDetailClient({ goalId }: { goalId: number }) {
           <ReachRateBar progress={goal.progress} />
         </div>
       </header>
+
+      <GoalReschedulePanel goalId={goalId} />
 
       <section className="mb-6">
         <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-zinc-800 dark:text-zinc-100">
