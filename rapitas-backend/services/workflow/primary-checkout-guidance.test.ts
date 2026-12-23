@@ -270,3 +270,35 @@ describe('PRIMARY_CHECKOUT_GUIDANCE interpreter rule (task 2208)', () => {
     },
   );
 });
+
+// Task 2264: task 2260 wrote a second `cd ..` believing an earlier `cd` was still in effect.
+describe('PRIMARY_CHECKOUT_GUIDANCE no cd back (task 2264)', () => {
+  const NO_CD_BACK = {
+    ja: ['現在位置を直前の操作から推測せず', '`cd ..` で戻ろうとしないでください'],
+    en: ['do not infer your location from an earlier command', 'do not write `cd ..` to get back'],
+  } as const;
+
+  test.each(['ja', 'en'] as const)(
+    '%s tells agents not to infer the cwd or write cd ..',
+    (lang) => {
+      const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+      for (const phrase of NO_CD_BACK[lang]) expect(text).toContain(phrase);
+      // Codex and Gemini read this too, so the text must not promise a cwd reset.
+      expect(text).toMatch(/持ち越されるかは実行系で異なる|depends on the runtime/);
+    },
+  );
+
+  test('role prompts carry the no-cd-back rule', () => {
+    for (const lang of ['ja', 'en'] as const) {
+      const t = buildRoleTexts(1, { title: 't', description: null }, lang);
+      for (const text of [
+        t.researcher.items,
+        t.planner.instruction,
+        t.implementer.constraints,
+        t.verifier.instruction,
+      ]) {
+        for (const phrase of NO_CD_BACK[lang]) expect(text).toContain(phrase);
+      }
+    }
+  });
+});
