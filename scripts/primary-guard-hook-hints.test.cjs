@@ -2,12 +2,12 @@
 /**
  * primary-guard-hook-hints.test
  *
- * The extra deny-message sentence for sed/jq commands whose quoted `../` was read as a path.
+ * The extra deny-message text: the quoted `../` sentence and the init SQL generator exception.
  * Pure string logic; nothing is executed.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { quotedDotDotHint } = require('./primary-guard-hook-hints.cjs');
+const { quotedDotDotHint, initSqlHint } = require('./primary-guard-hook-hints.cjs');
 const { decision, classify } = require('./primary-guard-hook.cjs');
 
 const PRIMARY = 'C:\\Projects\\rapitas';
@@ -129,4 +129,60 @@ test('quotedDotDotHint stays fast on a long run of option-like words (no ReDoS)'
   quotedDotDotHint(`\tnode${' -- -'.repeat(5000)} x`, true);
   quotedDotDotHint(`py${' -a-'.repeat(5000)} x`, true);
   assert.ok(Date.now() - start < 1000);
+});
+
+// Task 2274: task 2225 was denied on `db:prepare:postgres-init` and then patched the generated
+// files with the edit tool, because no message named the allowed generator script.
+const DENIED_2225 =
+  'bun run scripts/generate-sqlite-prisma-schema.cjs && bun run scripts/generate-sqlite-init-sql.cjs && bun run db:prepare:postgres-init; echo "exit=$?"; git status --short';
+const GENERATORS = /generate-sqlite-init-sql\.cjs[\s\S]*generate-postgres-init-sql\.cjs/;
+const INIT_SQL_MARK = /Exception for init SQL only/;
+
+test('initSqlHint returns empty for empty or non-string command', () => {
+  for (const c of [undefined, null, 0, {}, '']) assert.equal(initSqlHint(c, 'prisma'), '');
+});
+
+test('hook denies db:prepare:postgres-init and names the generator', () => {
+  assert.equal(classify(DENIED_2225, ctx), 'prisma');
+  const reason = reasonOf(DENIED_2225);
+  assert.match(reason, /Command rejected: prisma generate/);
+  assert.match(reason, INIT_SQL_MARK);
+  assert.match(reason, GENERATORS);
+  assert.match(reason, /Bash: `\(cd rapitas-backend && node /);
+  assert.match(reason, /PowerShell: `Push-Location rapitas-backend -ErrorAction Stop/);
+  assert.match(reason, /if a script fails, record the error in verify\.md/);
+});
+
+test('hook denies db:prepare:sqlite and names the generator', () => {
+  const command = 'bun run db:prepare:sqlite';
+  assert.equal(classify(command, ctx), 'prisma');
+  assert.match(reasonOf(command), INIT_SQL_MARK);
+  assert.match(reasonOf(command), GENERATORS);
+});
+
+test('initSqlHint ignores other db scripts', () => {
+  for (const c of ['bun run db:prepare', 'bun run db:generate:sqlite', 'bun run db:push'])
+    assert.equal(initSqlHint(c, 'prisma'), '', c);
+});
+
+test('prisma generate denial carries no init SQL hint', () => {
+  const reason = reasonOf('bunx prisma generate');
+  assert.match(reason, /Command rejected: prisma generate/);
+  assert.doesNotMatch(reason, INIT_SQL_MARK);
+});
+
+test('initSqlHint skips other kinds', () => {
+  for (const kind of ['primary_mutation', 'package_install', undefined])
+    assert.equal(initSqlHint('bun run db:prepare:sqlite', kind), '');
+});
+
+test('advised generator commands are not denied', () => {
+  const hint = reasonOf(DENIED_2225).split(INIT_SQL_MARK)[1];
+  const advised = [...hint.matchAll(/(?:Bash: |PowerShell: |and )`([^`]+)`/g)].map((m) => m[1]);
+  assert.equal(advised.length, 3);
+  for (const command of advised) assert.equal(classify(command, ctx), null, command);
+});
+
+test('initSqlHint is case-insensitive', () => {
+  assert.match(initSqlHint('BUN RUN DB:PREPARE:SQLITE', 'prisma'), INIT_SQL_MARK);
 });

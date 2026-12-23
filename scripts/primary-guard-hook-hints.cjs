@@ -31,4 +31,36 @@ function quotedDotDotHint(command, viaRelative) {
   return QUOTING_TOOL.test(command) ? QUOTED_DOTDOT_HINT : '';
 }
 
-module.exports = { quotedDotDotHint };
+// Only the two script names that regenerate committed init SQL; `db:push` and friends get no exception.
+const INIT_SQL_SCRIPT = /\bdb:prepare:(?:sqlite|postgres-init)\b/i;
+
+// NOTE: must state that the direct run is not a retry — task 2225 read `Do not retry in another
+// shape.` as covering the generator too and patched the generated files with the edit tool.
+const INIT_SQL_HINT =
+  ' Exception for init SQL only: if you were regenerating src/generated/*-init-sql.ts and this repository has rapitas-backend/scripts/generate-sqlite-init-sql.cjs and generate-postgres-init-sql.cjs, running the generator script directly is the correct step, not a forbidden retry. Bash: `(cd rapitas-backend && node scripts/generate-sqlite-init-sql.cjs)` and `(cd rapitas-backend && node scripts/generate-postgres-init-sql.cjs)`. PowerShell: `Push-Location rapitas-backend -ErrorAction Stop; try { node scripts/generate-sqlite-init-sql.cjs; node scripts/generate-postgres-init-sql.cjs } finally { Pop-Location }`. These run no prisma generate or db push; both stay forbidden. Do not edit the generated files yourself; if a script fails, record the error in verify.md. No part of the rejected call ran, so run its other parts separately.';
+
+/**
+ * Extra text for a prisma denial of an init SQL regeneration script.
+ *
+ * @param command - The denied command / 拒否されたコマンド
+ * @param kind - Denial kind from the classifier / 分類器が返した拒否種別
+ * @returns Text to append to the deny reason, or '' / 追記する文面（無ければ空文字）
+ */
+function initSqlHint(command, kind) {
+  if (kind !== 'prisma' || typeof command !== 'string') return '';
+  return INIT_SQL_SCRIPT.test(command) ? INIT_SQL_HINT : '';
+}
+
+/**
+ * All command-dependent text appended to a deny reason.
+ *
+ * @param command - The denied command / 拒否されたコマンド
+ * @param kind - Denial kind from the classifier / 分類器が返した拒否種別
+ * @param viaRelative - True when only the resolved relative form was denied / 相対パス由来の拒否か
+ * @returns Text to append to the deny reason, or '' / 追記する文面（無ければ空文字）
+ */
+function commandHint(command, kind, viaRelative) {
+  return quotedDotDotHint(command, viaRelative) + initSqlHint(command, kind);
+}
+
+module.exports = { quotedDotDotHint, initSqlHint, commandHint };

@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { blankSafeSedScript } = require('./primary-guard-hook-sed.cjs');
-const { quotedDotDotHint } = require('./primary-guard-hook-hints.cjs');
+const { commandHint } = require('./primary-guard-hook-hints.cjs');
 
 const MAX_COMMAND_CHARS = 200;
 
@@ -677,7 +677,7 @@ function decision(input, ctx) {
       permissionDecisionReason:
         reasons[kind] +
         (viaRelative ? RELATIVE_PATH_HINT : '') +
-        quotedDotDotHint(command, viaRelative),
+        commandHint(command, kind, viaRelative),
     },
     _kind: kind,
   };
