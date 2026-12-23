@@ -716,3 +716,4 @@ src/services/behavior-scheduler.milestone-notice.test.ts
 services/goals/goal-task-notice.test.ts
 services/goals/goal-task-notice.completion.test.ts
 src/services/behavior-scheduler.goal-task-notice.test.ts
+services/agents/preview/preview-ownership.test.ts

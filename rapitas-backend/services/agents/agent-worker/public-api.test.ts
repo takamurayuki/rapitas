@@ -30,6 +30,21 @@ mock.module('../../../config/logger', () => ({
 const mockStopTaskAgents = mock(() => Promise.resolve({ stoppedCount: 1, executionIds: [42] }));
 mock.module('../stop-task-agents', () => ({ stopTaskAgents: mockStopTaskAgents }));
 
+// Task 2236: observe the live preview stop at the end of a manual execution.
+const beginPreviewGeneration = mock((_taskId: number) => 4);
+const beginPreviewGenerationForExecution = mock(
+  async (_executionId: number): Promise<{ taskId: number; generation: number } | null> => ({
+    taskId: 70,
+    generation: 2,
+  }),
+);
+const stopAgentPreview = mock(async (_taskId: number, _upTo: number) => {});
+mock.module('../preview/preview-ownership', () => ({
+  beginPreviewGeneration,
+  beginPreviewGenerationForExecution,
+  stopAgentPreview,
+}));
+
 const {
   executeTask,
   executeContinuation,
@@ -270,5 +285,44 @@ describe('getActiveExecutionIdsAsync', () => {
     expect(result).toEqual([]);
     expect(mockLoggerWarn).toHaveBeenCalledTimes(1);
     expect(mockLoggerDebug).not.toHaveBeenCalled();
+  });
+});
+
+describe('live preview stop at the end of a manual execution (task 2236)', () => {
+  const calls: Array<[string, (ipc: IpcSender) => Promise<unknown>, number[]]> = [
+    [
+      'executeTask',
+      (ipc) => executeTask(ipc, { id: 7, title: 't' }, { taskId: 7, sessionId: 1 }),
+      [7, 4],
+    ],
+    ['executeContinuation', (ipc) => executeContinuation(ipc, 9, 'y'), [70, 2]],
+    ['executeContinuationWithLock', (ipc) => executeContinuationWithLock(ipc, 9, 'y'), [70, 2]],
+    ['resumeInterruptedExecution', (ipc) => resumeInterruptedExecution(ipc, 9), [70, 2]],
+  ];
+
+  beforeEach(() => stopAgentPreview.mockClear());
+
+  it.each(calls)('手動実行の終了で停止する: %s', async (_name, invoke, expected) => {
+    let stopsWhileRunning = -1;
+    const succeed = mock(async () => {
+      stopsWhileRunning = stopAgentPreview.mock.calls.length;
+      return fakeResult;
+    }) as unknown as IpcSender;
+    await invoke(succeed);
+    expect(stopsWhileRunning).toBe(0);
+    expect(stopAgentPreview.mock.calls as unknown).toEqual([expected]);
+
+    stopAgentPreview.mockClear();
+    const fail = mock(() => Promise.reject(new Error('boom'))) as unknown as IpcSender;
+    await expect(invoke(fail)).rejects.toThrow('boom');
+    expect(stopAgentPreview.mock.calls as unknown).toEqual([expected]);
+  });
+
+  it('taskId を引けなくても実行は進む', async () => {
+    beginPreviewGenerationForExecution.mockResolvedValueOnce(null);
+    const ipc = mock(async () => fakeResult) as unknown as IpcSender;
+
+    expect(await executeContinuation(ipc, 9, 'y')).toBe(fakeResult);
+    expect(stopAgentPreview).not.toHaveBeenCalled();
   });
 });
