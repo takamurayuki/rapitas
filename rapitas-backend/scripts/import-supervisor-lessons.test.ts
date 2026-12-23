@@ -141,3 +141,82 @@ test('the bun run entry sends only validated lessons to the API', async () => {
     await server.stop(true);
   }
 });
+
+const countingSend = (seen: string[]) =>
+  (async (url) => {
+    seen.push(String(url));
+    return Response.json({});
+  }) as typeof fetch;
+
+test('ループバックの送信先には送る', async () => {
+  for (const base of [
+    'http://127.0.0.1:3001',
+    'http://localhost:3001',
+    'http://LOCALHOST:3001',
+    'http://[::1]:3001',
+  ]) {
+    const seen: string[] = [];
+    const result = await sendLessonRequest(['--revoke', 'lesson'], countingSend(seen), base, '');
+    expect(result.status).toBe(0);
+    expect(seen).toHaveLength(1);
+  }
+});
+
+test('外のホストには fetch を呼ばずに失敗する', async () => {
+  await withFile(JSON.stringify([okLesson]), async (path) => {
+    for (const base of [
+      'http://example.com',
+      'http://localhost.example.com',
+      'http://127.0.0.1.example.com',
+      'http://127.0.0.1@example.com',
+      'http://127.0.0.2:3001',
+      'http://0.0.0.0:3001',
+      'http://192.168.0.10:3001',
+    ]) {
+      const seen: string[] = [];
+      await expect(sendLessonRequest([path], countingSend(seen), base, 'tok')).rejects.toThrow(
+        /loopback/,
+      );
+      expect(seen).toHaveLength(0);
+    }
+  });
+});
+
+test('取消も外のホストには送らない', async () => {
+  const seen: string[] = [];
+  const sending = sendLessonRequest(
+    ['--revoke', 'lesson'],
+    countingSend(seen),
+    'http://example.com',
+    'tok',
+  );
+  await expect(sending).rejects.toThrow(/loopback/);
+  expect(seen).toHaveLength(0);
+});
+
+test('解釈できない送信先には送らない', async () => {
+  const seen: string[] = [];
+  await expect(
+    sendLessonRequest(['--revoke', 'lesson'], countingSend(seen), '', 'tok'),
+  ).rejects.toThrow();
+  expect(seen).toHaveLength(0);
+});
+
+test('CLI は外のホストを拒否して終了コード1になる', async () => {
+  // NOTE: `.invalid` never resolves, so the pre-fix code run by the red-state check reaches nobody.
+  const proc = Bun.spawn(
+    ['bun', join(import.meta.dir, 'import-supervisor-lessons.ts'), '--revoke', 'lesson'],
+    {
+      env: {
+        ...process.env,
+        RAPITAS_API_URL: 'http://lessons.invalid',
+        RAPITAS_API_TOKEN: '',
+      },
+      stdout: 'ignore',
+      stderr: 'pipe',
+    },
+  );
+  const stderr = await new Response(proc.stderr).text();
+  expect(await proc.exited).toBe(1);
+  expect(stderr).toContain('loopback');
+});
