@@ -99,7 +99,6 @@ describe('WorkflowQuestionContent result check wiring', () => {
     renderContent(resultQuestion());
     await ready();
     expect(screen.getByTestId('screen-mock-result-check')).toBeInTheDocument();
-    expect(screen.getByTitle('mockTitle')).toBeInTheDocument();
     expect(screen.getByAltText('imageAlt')).toHaveAttribute(
       'src',
       'http://api.test/workflow/tasks/1978/screen-result/result?round=1',
@@ -108,6 +107,19 @@ describe('WorkflowQuestionContent result check wiring', () => {
     expect(screen.getByLabelText('reasonLabel')).toBeInTheDocument();
     expect(screen.getByTestId('screen-result-body')).toHaveTextContent('本文の説明');
     expect(screen.queryByText(/htmlBase64/)).not.toBeInTheDocument();
+  });
+
+  it('opens on the finished screen and switches to the chosen mock', async () => {
+    renderContent(resultQuestion());
+    await ready();
+    const image = screen.getByAltText('imageAlt');
+    expect(image).toBeVisible();
+    expect(screen.queryByTitle('mockTitle')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'tabMock' }));
+    expect(screen.getByTitle('mockTitle')).toBeVisible();
+    expect(image).not.toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'tabResult' }));
+    expect(image).toBeVisible();
   });
 
   it('WorkflowQuestionContent posts ok selection from result check', async () => {

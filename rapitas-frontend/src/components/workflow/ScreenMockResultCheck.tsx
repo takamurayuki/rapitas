@@ -2,17 +2,18 @@
 /**
  * ScreenMockResultCheck
  *
- * Result check (#1978): shows the chosen mock beside the image of the finished screen and sends
- * 「このとおりでよい」 or 「直してほしい」+reason straight away, with no confirm dialog.
- * Without a chosen mock (#2056) there is no mock column and the image, if any, takes the width.
+ * Result check (#1978): shows the image of the finished screen or the chosen mock, one at a time
+ * at full width (#2248), and sends 「このとおりでよい」 or 「直してほしい」+reason straight away, with
+ * no confirm dialog. Without a chosen mock (#2056) there are no tabs, only the image.
  * Not responsible for reading the question (screen-mock-result-payload) or for posting the answer.
  * NOTE: The image is a plain <img> OUTSIDE the mock frame; the frame itself is never changed.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { API_BASE_URL } from '@/utils/api';
 import { ScreenMockFrame } from './ScreenMockFrame';
+import { ScreenMockResultTabs, type ResultTab } from './ScreenMockResultTabs';
 import type { ScreenResultBlockReason, ScreenResultView } from './screen-mock-result-payload';
 import type { StructuredSelection } from './workflow-question-utils';
 
@@ -50,6 +51,8 @@ function Check({
   const [reason, setReason] = useState('');
   const [fixing, setFixing] = useState(false);
   const [dark, setDark] = useState(false);
+  const [tab, setTab] = useState<ResultTab>('result');
+  const baseId = useId();
   const [status, setStatus] = useState<Record<string, ImageStatus>>({});
   const reasonRef = useRef<HTMLTextAreaElement>(null);
   // Blocks a second send before the parent flips `submitting`; a failed send clears it again.
@@ -62,7 +65,7 @@ function Check({
   const trimmed = reason.trim();
   const { imageUrl } = view;
   const lightStatus = imageUrl === null ? null : (status[imageUrl] ?? 'loading');
-  // Not "ok" while the image is loading or, beside a mock, when it failed: a person must not
+  // Not "ok" while the image is loading or, with a mock, when it failed: a person must not
   // approve what they never saw.
   // NOTE: Without a mock the person checks the real screen, so a failed image counts as no image.
   const noImageNeeded = lightStatus === null || (view.html === null && lightStatus === 'error');
@@ -79,68 +82,108 @@ function Check({
   const activeUrl = dark && view.darkImageUrl ? view.darkImageUrl : imageUrl;
   const activeStatus = activeUrl === null ? 'error' : (status[activeUrl] ?? 'loading');
 
+  const imageArticle = (
+    <article className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
+      <h3 className="mb-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+        {t('imageTitle')}
+      </h3>
+      {view.darkImageUrl && (
+        <div className="mb-1.5 flex gap-1" role="group" aria-label={t('imageTitle')}>
+          {[false, true].map((isDark) => (
+            <button
+              key={String(isDark)}
+              type="button"
+              aria-pressed={dark === isDark}
+              onClick={() => setDark(isDark)}
+              className={`${TAB} ${
+                dark === isDark
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200'
+                  : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200'
+              }`}
+            >
+              {t(isDark ? 'dark' : 'light')}
+            </button>
+          ))}
+        </div>
+      )}
+      {/* A tall screenshot keeps the full width and scrolls inside this box. */}
+      <div
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        hidden={activeStatus === 'error'}
+        data-testid="screen-result-image-scroll"
+        className="max-h-[70vh] overflow-y-auto rounded border border-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-zinc-700"
+      >
+        {/* The light image stays mounted while the dark tab is open so its load state is kept. */}
+        {imageUrl !== null && (
+          // eslint-disable-next-line @next/next/no-img-element -- backend-served screenshot, not a static asset
+          <img
+            src={src(imageUrl)}
+            alt={t('imageAlt')}
+            hidden={activeUrl !== imageUrl || lightStatus === 'error'}
+            onLoad={() => setImg(imageUrl, 'ok')}
+            onError={() => setImg(imageUrl, 'error')}
+            className="block h-auto w-full"
+          />
+        )}
+        {dark && view.darkImageUrl && status[view.darkImageUrl] !== 'error' && (
+          // eslint-disable-next-line @next/next/no-img-element -- backend-served screenshot
+          <img
+            src={src(view.darkImageUrl)}
+            alt={t('imageAltDark')}
+            onLoad={() => setImg(view.darkImageUrl as string, 'ok')}
+            onError={() => setImg(view.darkImageUrl as string, 'error')}
+            className="block h-auto w-full"
+          />
+        )}
+      </div>
+      {activeStatus === 'error' && (
+        <p role="alert" className={ALERT}>
+          {t('imageMissing')}
+        </p>
+      )}
+    </article>
+  );
+  const ids = {
+    result: { tab: `${baseId}-result-tab`, panel: `${baseId}-result-panel` },
+    mock: { tab: `${baseId}-mock-tab`, panel: `${baseId}-mock-panel` },
+  };
+
   return (
     <div className="flex flex-col gap-3" data-testid="screen-mock-result-check">
-      <section className={`grid gap-3 ${view.html === null ? '' : 'sm:grid-cols-2'}`}>
-        {view.html !== null && (
-          <article className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
-            <h3 className="mb-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-              {t('mockTitle')}
-            </h3>
-            <ScreenMockFrame title={t('mockTitle')} html={view.html} />
-          </article>
-        )}
-        <article className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
-          <h3 className="mb-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-            {t('imageTitle')}
-          </h3>
-          {view.darkImageUrl && (
-            <div className="mb-1.5 flex gap-1" role="group" aria-label={t('imageTitle')}>
-              {[false, true].map((isDark) => (
-                <button
-                  key={String(isDark)}
-                  type="button"
-                  aria-pressed={dark === isDark}
-                  onClick={() => setDark(isDark)}
-                  className={`${TAB} ${
-                    dark === isDark
-                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200'
-                      : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200'
-                  }`}
-                >
-                  {t(isDark ? 'dark' : 'light')}
-                </button>
-              ))}
+      <section className="flex flex-col gap-2">
+        {view.html === null ? (
+          imageArticle
+        ) : (
+          <>
+            <ScreenMockResultTabs tab={tab} onSelect={setTab} ids={ids} />
+            {/* Hidden, not removed: the image must keep loading while the mock is shown. */}
+            <div
+              role="tabpanel"
+              id={ids.result.panel}
+              aria-labelledby={ids.result.tab}
+              hidden={tab !== 'result'}
+            >
+              {imageArticle}
             </div>
-          )}
-          {/* The light image stays mounted while the dark tab is open so its load state is kept. */}
-          {imageUrl !== null && (
-            // eslint-disable-next-line @next/next/no-img-element -- backend-served screenshot, not a static asset
-            <img
-              src={src(imageUrl)}
-              alt={t('imageAlt')}
-              hidden={activeUrl !== imageUrl || lightStatus === 'error'}
-              onLoad={() => setImg(imageUrl, 'ok')}
-              onError={() => setImg(imageUrl, 'error')}
-              className="max-h-[70vh] w-full rounded border border-zinc-200 object-contain dark:border-zinc-700"
-            />
-          )}
-          {dark && view.darkImageUrl && status[view.darkImageUrl] !== 'error' && (
-            // eslint-disable-next-line @next/next/no-img-element -- backend-served screenshot
-            <img
-              src={src(view.darkImageUrl)}
-              alt={t('imageAltDark')}
-              onLoad={() => setImg(view.darkImageUrl as string, 'ok')}
-              onError={() => setImg(view.darkImageUrl as string, 'error')}
-              className="max-h-[70vh] w-full rounded border border-zinc-200 object-contain dark:border-zinc-700"
-            />
-          )}
-          {activeStatus === 'error' && (
-            <p role="alert" className={ALERT}>
-              {t('imageMissing')}
-            </p>
-          )}
-        </article>
+            <div
+              role="tabpanel"
+              id={ids.mock.panel}
+              aria-labelledby={ids.mock.tab}
+              hidden={tab !== 'mock'}
+            >
+              {/* Rendered only when shown: a hidden iframe may report a wrong height. */}
+              {tab === 'mock' && (
+                <article className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
+                  <h3 className="mb-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                    {t('mockTitle')}
+                  </h3>
+                  <ScreenMockFrame title={t('mockTitle')} html={view.html} />
+                </article>
+              )}
+            </div>
+          </>
+        )}
       </section>
 
       <div className="flex flex-col gap-2">
@@ -192,7 +235,7 @@ function Check({
         disabled={!canFix}
         // The answer is the reason alone: the backend stores the whole answer as the reason.
         onClick={() => send(trimmed, FIX_KEY)}
-        className="self-start rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className="self-end rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {t('send')}
       </button>

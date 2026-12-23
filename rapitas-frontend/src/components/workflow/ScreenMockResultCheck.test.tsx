@@ -1,8 +1,9 @@
 /**
  * ScreenMockResultCheck.test
  *
- * B1-B7 of the result-check screen (#1978): mock beside image, dark view, missing image,
- * modal-free single send, reason field, failed send, and a new round.
+ * B1-B7 of the result-check screen (#1978): switching between the finished image and the chosen
+ * mock (#2248), dark view, missing image, modal-free single send, reason field, failed send, and a
+ * new round.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -40,19 +41,86 @@ function setup(over: Partial<React.ComponentProps<typeof ScreenMockResultCheck>>
   return { onSubmit, props, ...utils };
 }
 const loadImage = () => fireEvent.load(screen.getByAltText('imageAlt'));
+const openTab = (name: 'tabResult' | 'tabMock') =>
+  fireEvent.click(screen.getByRole('tab', { name }));
 
 describe('ScreenMockResultCheck', () => {
   beforeEach(() => confirmMock.mockReset());
 
-  it('shows the chosen mock beside the result image from the backend (B1)', () => {
+  it('shows the result first and switches to the chosen mock, never both (B1)', () => {
     setup();
-    expect(screen.getByTestId('mock-frame')).toHaveTextContent('<p>選んだ案</p>');
-    expect(screen.getByAltText('imageAlt')).toHaveAttribute(
+    const image = screen.getByAltText('imageAlt');
+    expect(image).toBeVisible();
+    expect(image).toHaveAttribute(
       'src',
       'http://api.test/workflow/tasks/7/screen-result/result?round=1',
     );
+    expect(screen.queryByTestId('mock-frame')).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'tabResult' })).toHaveAttribute('aria-selected', 'true');
+
+    openTab('tabMock');
+    const frame = screen.getByTestId('mock-frame');
+    expect(frame).toBeVisible();
+    expect(frame).toHaveTextContent('<p>選んだ案</p>');
+    expect(image).not.toBeVisible();
     // The image is outside the mock frame, never inside it.
-    expect(screen.getByTestId('mock-frame')).not.toContainElement(screen.getByAltText('imageAlt'));
+    expect(frame).not.toContainElement(image);
+    expect(screen.getByRole('tab', { name: 'tabMock' })).toHaveAttribute('aria-selected', 'true');
+    // Neither side shares the row with the other.
+    expect(frame.closest('section')?.innerHTML).not.toContain('grid-cols');
+    expect(frame.closest('section')?.className).not.toContain('grid');
+
+    openTab('tabResult');
+    expect(image).toBeVisible();
+    expect(screen.queryByTestId('mock-frame')).not.toBeInTheDocument();
+  });
+
+  it('keeps the tabs and shows the failure when the image fails', () => {
+    setup();
+    fireEvent.error(screen.getByAltText('imageAlt'));
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('imageMissing');
+    expect(screen.getByTestId('screen-result-image-scroll')).not.toBeVisible();
+    expect(screen.getByRole('button', { name: 'ok' })).toBeDisabled();
+  });
+
+  it('keeps the dark choice, the reason and the load state across tabs', () => {
+    setup({ view: view(1, true) });
+    fireEvent.click(screen.getByText('dark'));
+    fireEvent.change(screen.getByLabelText('reasonLabel'), { target: { value: '余白' } });
+    openTab('tabMock');
+    // The image finishes loading while the mock is shown.
+    loadImage();
+    expect(screen.getByRole('button', { name: 'ok' })).toBeEnabled();
+    openTab('tabResult');
+    expect(screen.getByAltText('imageAltDark')).toBeVisible();
+    expect(screen.getByText('dark')).toHaveAttribute('aria-pressed', 'true');
+    expect((screen.getByLabelText('reasonLabel') as HTMLTextAreaElement).value).toBe('余白');
+    expect(screen.getByRole('button', { name: 'ok' })).toBeEnabled();
+  });
+
+  it('opens a new round on the result tab', () => {
+    const { props, rerender } = setup();
+    openTab('tabMock');
+    rerender(<ScreenMockResultCheck {...props} view={view(2)} />);
+    expect(screen.getByRole('tab', { name: 'tabResult' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByAltText('imageAlt')).toBeVisible();
+    expect(screen.queryByTestId('mock-frame')).not.toBeInTheDocument();
+  });
+
+  it('puts the image full width in a vertical scroll box and the send button on the right', () => {
+    setup({ view: view(1, true) });
+    fireEvent.click(screen.getByText('dark'));
+    const box = screen.getByTestId('screen-result-image-scroll');
+    expect(box).toHaveClass('max-h-[70vh]', 'overflow-y-auto');
+    for (const alt of ['imageAlt', 'imageAltDark']) {
+      const image = screen.getByAltText(alt);
+      expect(box).toContainElement(image);
+      expect(image).toHaveClass('w-full', 'h-auto');
+      expect(image).not.toHaveClass('object-contain');
+      expect(image).not.toHaveClass('max-h-[70vh]');
+    }
+    expect(screen.getByRole('button', { name: 'send' })).toHaveClass('self-end');
   });
 
   it('ScreenMockResultCheck hides dark toggle when absent', () => {
@@ -189,6 +257,13 @@ describe('ScreenMockResultCheck without a mock (#2056)', () => {
     expect(onSubmit).toHaveBeenCalledWith('ok', [
       { questionId: 'screen-result-r1', selectedKey: 'ok' },
     ]);
+  });
+
+  it('shows no tabs without a mock', () => {
+    setup({ view: noMock(view().imageUrl) });
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument();
+    expect(screen.getByAltText('imageAlt')).toBeVisible();
   });
 
   it('uses the full width for the image', () => {
