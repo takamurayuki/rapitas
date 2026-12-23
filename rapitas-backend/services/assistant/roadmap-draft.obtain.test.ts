@@ -359,6 +359,7 @@ describe('wiring from the draft route', () => {
     },
   );
 
+  // route -> draftRoadmap -> orderByArtifacts, with the materials of the real lookup.
   test('配線: ルートから入手の手順と出典が出る', async () => {
     futurePages();
     const draft = await post('応用情報に合格したい');
@@ -384,6 +385,7 @@ describe('wiring from the draft route', () => {
     expect(named(draft, '科目Bの過去問を解く').dueDate).toBe('2030-03-15');
   });
 
+  // route -> draftRoadmap -> withoutScheduleChecks, once both periods are read.
   test('配線: ルートから日程確認の前提が消える', async () => {
     reply = model({
       assumptions: ['申込期間と日程は公式サイトで確認する'],
