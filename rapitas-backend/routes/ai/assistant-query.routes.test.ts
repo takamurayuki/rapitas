@@ -271,3 +271,21 @@ describe('POST /assistant/route with acceptsIntents', () => {
     expect(json).toMatchObject({ routed: true, intent: 'watch' });
   });
 });
+
+describe('POST /assistant/route with a screen to open', () => {
+  test('open を申告した要求に開く先が返る', async () => {
+    modelReply = JSON.stringify({ intent: 'open', screen: 'notes', id: null, reason: 'r' });
+    const res = await assistantQueryRoutes.handle(
+      new Request('http://localhost/assistant/route', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'ノートを開いて', acceptsIntents: ['open'] }),
+      }),
+    );
+    expect(await res.json()).toMatchObject({
+      routed: true,
+      intent: 'open',
+      open: { screen: 'notes', path: '/notes' },
+    });
+  });
+});

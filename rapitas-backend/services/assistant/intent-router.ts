@@ -26,6 +26,14 @@ import { sendAIMessage } from '../../utils/ai-client';
 import { createLogger } from '../../config/logger';
 import { classifyByRule, classifyForNoteClient, isNoteRequest } from './status/status-intent';
 import { NOTE_ROUTE_PROMPT } from './note/note-route-prompt';
+import { SYSTEM_PROMPT } from './intent-router-prompt';
+import {
+  OPEN_ROUTE_PROMPT,
+  goalListForModel,
+  isOpenScreenKind,
+  resolveOpenScreen,
+  type OpenScreen,
+} from './open/open-screen';
 import { replaceUrls, stripUrls } from '../ai/page-reading/url-extraction';
 import { startIntentShadow } from './shadow/intent-shadow';
 
@@ -51,11 +59,12 @@ export const ROUTABLE_INTENTS = [
 
 /**
  * Destinations beyond the eight (task 1604): the status answer, the reply card,
- * the operation card and the note draft. Returned only to a client that says it can
- * draw them (`acceptsIntents`) — the mobile app does not send that and keeps the eight
- * destinations it knows. The first three come from the rules; `note` only from the model.
+ * the operation card, the note draft and opening a screen (task 2272). Returned only
+ * to a client that says it can draw them (`acceptsIntents`) — the mobile app does not
+ * send that and keeps the eight destinations it knows. The first three come from the
+ * rules; `note` and `open` only from the model.
  */
-export const RULE_INTENTS = ['status', 'reply', 'operate', 'note'] as const;
+export const RULE_INTENTS = ['status', 'reply', 'operate', 'note', 'open'] as const;
 
 export type RuleIntent = (typeof RULE_INTENTS)[number];
 
@@ -68,6 +77,8 @@ export interface RoutedIntent {
   intent: RoutableIntent;
   /** Why she took it that way, shown so a wrong turn is readable. */
   reason: string;
+  /** For `open`: the screen to show, or null when it cannot be opened. / 開く画面 */
+  open?: OpenScreen | null;
 }
 
 /** Said when the model routes but will not say why. */
@@ -75,61 +86,6 @@ const NO_REASON_GIVEN = 'その言い方から判断しました。';
 
 /** Keeps one chatty answer from filling the bubble. */
 const MAX_REASON = 120;
-
-/**
- * What the model is told.
- *
- * The first version listed the destinations with one example each and
- * measured 8/10, with both misses in the same place and the same direction:
- * a sentence describing work to be done went to `consult` whenever a task
- * happened to be open. Measured directly — "ラピに影を付ける" routes to
- * `create` with no task open and to `consult` with one. The context line was
- * swamping the sentence.
- *
- * The other miss was "…が崩れるのを直したい" landing on `watch` with no task
- * open: a stated problem read as a request to see problems.
- *
- * So the prompt discriminates rather than describes. `consult` now requires
- * the sentence to point AT the open task, not merely coexist with one; a
- * reported defect is something to fix and therefore `create`; and `watch` is
- * only for asking what needs attention, never for naming something that
- * does.
- */
-const SYSTEM_PROMPT = `あなたは rapitas というタスク管理アプリのアシスタント「ラピ」です。
-ユーザーの一文を読み、どの行き先に送るかだけを決めます。処理そのものは行き先が行います。
-
-行き先:
-- watch: 手当てが要るタスクが何かあるかを「尋ねている」とき。例「滞ってるものある?」「何か見るべきものは?」
-
-- create: これからやること・直したいこと・作りたいことを「述べている」とき。不具合の報告もここ（直す対象だから）。例「〜が崩れるのを直したい」「〜を追加する」
-- ask: 既存タスクの件数や一覧を「尋ねている」とき。例「ブロックは何件?」「〜のタスクを探して」
-- tidy: 不要な「タスク」を消す・片付ける・整理するとき。例「古いタスクを消して」「タスクを整理したい」
-- ideaTidy: アイデアボックスの「アイデア」をまとめる・片付ける・整理するとき。例「アイデアを整理して」「アイデアの重複をまとめて」
-- consult: 文が「いま開いているタスクそのもの」を指しているとき。例「このタスクを分析して」「これの工数は?」
-- roadmap: やりたいことが大きく、何から手を付けるか自体を一緒に考えたいとき。例「英語を続けられるようにしたい」「〜を実現したい」「段階的に進めたい」
-- change: 既にあるタスクの状態・優先度・テーマ・期限を「変えて」と頼んでいるとき。例「〜を完了にして」「〜の優先度を上げて」「〜の期限を金曜にして」
-
-間違えやすい境目（順に確認すること）:
-1. consult を選んでよいのは、文の中に「このタスク」「これ」「今開いているもの」のように開いているタスクを**指す言葉がある**ときだけ。タスクが開いていても、その言葉が無ければ consult ではない。「ラピに影を付ける」はタスクが開いていても create。
-2. 不具合や不満を述べた文は create。watch ではない。watch は「何かある?」と尋ねる文だけ。
-3. 「〜を探して」「何件」は ask。
-4. create と roadmap の境目:
-   - create = 具体的な1つの変更。「〜を直す」「〜を追加する」「〜を付ける」。やることが1件に収まる。
-   - roadmap = 習慣・能力・状態に到達したい。「〜を続けられるようにしたい」「〜できるようになりたい」「〜を実現したい」「〜を上達させたい」。到達までに複数の段取りが要る。
-   迷ったら「これは1件のタスクで終わるか?」と自問する。終わらないなら roadmap。
-5. change と create の境目: 既存のタスクを名指しして状態や期限を変える文は change。新しくやることを述べる文は create。消す・片付けるは tidy。
-6. tidy と ideaTidy の境目: 整理する対象が「アイデア」なら ideaTidy、「タスク」なら tidy。
-
-守ること:
-1. 出力は JSON オブジェクトのみ。前後に説明文を付けない。
-2. 行き先を1つだけ選ぶ。
-3. どの行き先にも当てはまらないなら intent に "unknown" を入れる。無理に選ばない。
-   リンク先を読む・要約する・翻訳する依頼も "unknown" にする（会話がページを読んで答える）。
-   タスクと関係のない一般的な質問（一般知識・言葉の意味・計算・日常の質問・雑談）はどの行き先にも当てはまらない。"unknown" にする（会話でそのまま答える）。
-4. reason には「なぜその行き先にしたか」を日本語で1文だけ書く。
-
-JSON の形:
-{ "intent": "watch" | "create" | "ask" | "tidy" | "consult" | "roadmap" | "change" | "ideaTidy" | "unknown", "reason": string }`;
 
 /**
  * A sentence that names ideas and asks to organise them. Decided by rule:
@@ -161,6 +117,7 @@ const RULE_REASON: Record<RuleIntent | 'change' | 'create', string> = {
   reply: '質問への回答の依頼と判断しました。',
   operate: 'タスクの操作の依頼と判断しました。',
   note: 'ノートにまとめる依頼と判断しました。',
+  open: '画面を開く依頼と判断しました。',
   change: '優先度の変更の依頼と判断しました。',
   create: '起票の依頼と判断しました。',
 };
@@ -169,6 +126,8 @@ const RULE_REASON: Record<RuleIntent | 'change' | 'create', string> = {
 interface RawRoute {
   intent?: unknown;
   reason?: unknown;
+  screen?: unknown;
+  id?: unknown;
 }
 
 /** Pull the first JSON object out of a reply that may be fenced or chatty. */
@@ -183,6 +142,36 @@ function extractJson(text: string): RawRoute | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * What the rules alone would answer. Only for a client that can draw the new cards,
+ * so a client that cannot (mobile) sees exactly the routing it had before.
+ *
+ * NOTE: the rules run before the idea tidy (plan step order 1-6): "アイデアを
+ * 整理するタスクを起票して" asks to file a task, not to tidy ideas.
+ */
+function routeByRule(
+  utterance: string,
+  words: string,
+  acceptsIntents: readonly string[] | undefined,
+  takesNote: boolean,
+): RoutedIntent | null {
+  if (acceptsIntents && acceptsIntents.length > 0) {
+    const rule = takesNote ? classifyForNoteClient(utterance) : classifyByRule(utterance);
+    if (
+      rule &&
+      (rule.intent === 'change' || rule.intent === 'create' || acceptsIntents.includes(rule.intent))
+    ) {
+      logger.info({ utterance, intent: rule.intent }, 'rule matched');
+      return { intent: rule.intent, reason: RULE_REASON[rule.intent] };
+    }
+  }
+  if (IDEA_TIDY_RE.test(words)) {
+    logger.info({ utterance }, 'idea tidy rule matched');
+    return { intent: 'ideaTidy', reason: IDEA_TIDY_REASON };
+  }
+  return null;
 }
 
 /**
@@ -207,27 +196,14 @@ export async function routeIntent(
     logger.info({ utterance }, 'routed to the decision inbox by rule');
     return { intent: 'watch', reason: DECISION_INBOX_REASON };
   }
-  // NOTE: the rules run before the idea tidy (plan step order 1-6): "アイデアを
-  // 整理するタスクを起票して" asks to file a task, not to tidy ideas.
-  // Only for a client that can draw the new cards, so a client that cannot
-  // (mobile) sees exactly the routing it had before.
   const takesNote = acceptsIntents?.includes('note') ?? false;
+  const takesOpen = acceptsIntents?.includes('open') ?? false;
   // NOTE: a sentence with a note word is never decided by rule; the model judges negation and quoting.
   const leftToModel = takesNote && isNoteRequest(utterance);
-  if (!leftToModel && acceptsIntents && acceptsIntents.length > 0) {
-    const rule = takesNote ? classifyForNoteClient(utterance) : classifyByRule(utterance);
-    if (
-      rule &&
-      (rule.intent === 'change' || rule.intent === 'create' || acceptsIntents.includes(rule.intent))
-    ) {
-      logger.info({ utterance, intent: rule.intent }, 'routed by rule');
-      return { intent: rule.intent, reason: RULE_REASON[rule.intent] };
-    }
-  }
-  if (!leftToModel && IDEA_TIDY_RE.test(words)) {
-    logger.info({ utterance }, 'routed to the idea tidy by rule');
-    return { intent: 'ideaTidy', reason: IDEA_TIDY_REASON };
-  }
+  const ruled = leftToModel ? null : routeByRule(utterance, words, acceptsIntents, takesNote);
+  // NOTE: a rule's words also appear in goal names ("CI のゴールを開いて"), so a client
+  // that can open screens asks the model first and keeps the rule's answer otherwise.
+  if (ruled && !takesOpen) return ruled;
 
   // Stated rather than left for the model to infer: `consult` is the one
   // destination that can fail to exist, and routing to a tab that is not in
@@ -236,9 +212,18 @@ export async function routeIntent(
     ? 'いまタスクが開かれています。consult を選べますが、文がそのタスクを指している場合だけです。'
     : 'いまタスクは開かれていません。consult は選べません。';
 
-  const userContent = `${context}\n\n入力:\n${replaceUrls(utterance, '(リンク)')}`;
-  const systemPrompt = takesNote ? `${SYSTEM_PROMPT}${NOTE_ROUTE_PROMPT}` : SYSTEM_PROMPT;
-  const allowed: readonly string[] = takesNote ? [...ROUTABLE_INTENTS, 'note'] : ROUTABLE_INTENTS;
+  const goals = takesOpen ? await goalListForModel() : '';
+  const userContent = `${context}${goals}\n\n入力:\n${replaceUrls(utterance, '(リンク)')}`;
+  const systemPrompt = [
+    SYSTEM_PROMPT,
+    takesNote ? NOTE_ROUTE_PROMPT : '',
+    takesOpen ? OPEN_ROUTE_PROMPT : '',
+  ].join('');
+  const allowed: readonly string[] = [
+    ...ROUTABLE_INTENTS,
+    ...(takesNote ? ['note'] : []),
+    ...(takesOpen ? ['open'] : []),
+  ];
   let raw: RawRoute | null = null;
   let primaryMs = 0;
   try {
@@ -253,23 +238,36 @@ export async function routeIntent(
     raw = extractJson(response.content);
   } catch (err) {
     logger.info({ err }, 'routing unavailable');
-    return null;
+    return ruled;
   }
   // Not awaited and records only: the local model's answer never decides (task 1628).
-  startIntentShadow({
-    systemPrompt,
-    userContent,
-    primaryRaw: raw,
-    primaryMs,
-    hasOpenTask,
-    allowed,
-    parse: extractJson,
-  });
+  // A turn a rule already covers is not one the model decides, so it is not compared.
+  if (!ruled) {
+    startIntentShadow({
+      systemPrompt,
+      userContent,
+      primaryRaw: raw,
+      primaryMs,
+      hasOpenTask,
+      allowed,
+      parse: extractJson,
+    });
+  }
+  const reason =
+    typeof raw?.reason === 'string' && raw.reason.trim()
+      ? raw.reason.trim().slice(0, MAX_REASON)
+      : NO_REASON_GIVEN;
+  if (takesOpen && raw?.intent === 'open' && isOpenScreenKind(raw.screen)) {
+    logger.info({ utterance, screen: raw.screen }, 'routed to open a screen');
+    return { intent: 'open', reason, open: await resolveOpenScreen(raw.screen, raw.id) };
+  }
+  if (ruled) return ruled;
   if (!raw) return null;
 
   const intent = raw.intent;
   if (typeof intent !== 'string') return null;
-  if (!allowed.includes(intent)) {
+  // `open` reaches here only with a screen outside the closed list.
+  if (!allowed.includes(intent) || intent === 'open') {
     // Covers "unknown" and anything invented. Both mean the same thing here:
     // leave the tabs to it.
     logger.info({ intent, utterance }, 'no destination');
@@ -279,11 +277,6 @@ export async function routeIntent(
     logger.info({ utterance }, 'routed to the open task with none open');
     return null;
   }
-
-  const reason =
-    typeof raw.reason === 'string' && raw.reason.trim()
-      ? raw.reason.trim().slice(0, MAX_REASON)
-      : NO_REASON_GIVEN;
 
   logger.info({ intent, utterance }, 'routed');
   return { intent: intent as RoutableIntent, reason };

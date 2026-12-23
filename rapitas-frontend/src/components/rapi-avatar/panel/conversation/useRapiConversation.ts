@@ -13,7 +13,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { API_BASE_URL } from '@/utils/api';
 import { createLogger } from '@/lib/logger';
-import { RULE_DESTINATIONS, type PromptDestination } from '../RapiPrompt';
+import { RULE_DESTINATIONS } from '../RapiPrompt';
 import type { RapiMessage } from './conversation-types';
 import { READ_AS_CHAT } from '@/components/ui/chat';
 import { parseNoteReferences } from '@/components/note-references';
@@ -70,7 +70,7 @@ export interface RapiConversation {
   prepend: (lines: Omit<RapiMessage, 'id'>[]) => void;
 }
 
-type RouteAnswer = { routed?: boolean; intent?: PromptDestination; reason?: string };
+type RouteAnswer = Pick<RapiMessage, 'intent' | 'reason' | 'open'> & { routed?: boolean };
 type ChatAnswer = { success?: boolean; content?: string; error?: string; references?: unknown };
 
 /**
@@ -180,6 +180,7 @@ export function useRapiConversation({
           ...(routed.intent === 'note'
             ? { noteRequest: { conversation: clipConversation(history), goalId } }
             : {}),
+          ...(routed.intent === 'open' ? { open: routed.open } : {}),
           inHistory: false,
           localOnly: true,
         });
