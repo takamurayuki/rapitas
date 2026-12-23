@@ -736,3 +736,6 @@ routes/workflow/handlers/resume/criteria-review-route.delegation.test.ts
 services/goals/goal-reschedule-plan.test.ts
 services/goals/goal-weekly-review.test.ts
 src/services/behavior-scheduler.goal-weekly-review.test.ts
+services/goals/goal-study-summary.test.ts
+routes/organization/goal-study-router.test.ts
+prisma/goal-study-schema.test.ts
