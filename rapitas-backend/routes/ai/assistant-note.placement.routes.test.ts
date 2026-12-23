@@ -320,6 +320,7 @@ describe('ゴールを開いていない依頼の保存先（タスク2271）', 
     expect(goalCalls).toHaveLength(0);
   });
 
+  // Enters at POST /assistant/note/draft: the route's pickNoteGoal applies isPursued.
   test('2271 到達済みと保留だけのゴールは候補に出ない', async () => {
     withGoals([goal(1, '済', 'achieved', 'on_hold'), goal(2, '節目なし'), goal(5, '途中', 'open')]);
     answer(1);
