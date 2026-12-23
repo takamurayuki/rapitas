@@ -187,6 +187,7 @@ describe('下書きの返事の欄', () => {
     ['部品が空', `${NOT_ASKED}\n@@MARKDOWN\n@@END`],
     ['部品が空白だけ', reply('  \r\n ')],
     ['@@END が部品より前', `${NOT_ASKED}\n@@END`],
+    ['最後の @@END の後ろにだけ部品がある', `${NOT_ASKED}\n@@END\n@@MARKDOWN\n本文`],
   ])('%s なら失敗', async (_, content) => {
     replies = [content];
     await expect(generateNoteProposal('まとめて')).rejects.toThrow('model answered');

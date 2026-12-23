@@ -70,7 +70,8 @@ export function parseReply(reply: string): DraftReply {
   if (typeof meta?.diagramRequested !== 'boolean') {
     throw new NoteDraftUnavailableError('model answered without diagramRequested');
   }
-  const blocks = first < 0 ? [] : readBlocks(lines.slice(first));
+  // The whole reply: an end marker before the first part ends the reply too.
+  const blocks = readBlocks(lines);
   if (!blocks.some((block) => block.type === 'markdown')) {
     throw new NoteDraftUnavailableError('model answered without a note body');
   }
