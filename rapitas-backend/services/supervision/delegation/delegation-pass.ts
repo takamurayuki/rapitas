@@ -247,8 +247,11 @@ export async function runDelegationPass(
         skip(verdict.ok ? 'no_shadow' : verdict.reason);
         continue;
       }
-      const activationId = states.get(verdict.category as DelegationKind)?.state.activationId;
-      if (!activationId) {
+      const activations = verdict.kinds.flatMap((category) => {
+        const activationId = states.get(category)?.state.activationId;
+        return activationId ? [{ category, activationId }] : [];
+      });
+      if (activations.length !== verdict.kinds.length) {
         skip('no_activation');
         continue;
       }
@@ -260,7 +263,7 @@ export async function runDelegationPass(
           file,
           taskUpdatedAt: task.updatedAt,
           category: verdict.category,
-          activationId,
+          activations,
           shadowActionId: shadow.id,
           selections: verdict.selections,
         },
