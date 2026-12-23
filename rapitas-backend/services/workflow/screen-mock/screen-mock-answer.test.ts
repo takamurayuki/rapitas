@@ -90,7 +90,10 @@ mock.module('../research-criteria-review', () => ({
 mock.module('../task-fit/file-split/research-file-fit-answer', () => ({
   applyPendingResearchFileFit: async () => false,
 }));
-mock.module('../transition-recorder', () => ({ recordTransition: async () => undefined }));
+mock.module('../transition-recorder', () => ({
+  recordTransition: async (i: { cause: string; toStatus: string; metadata: Row }) =>
+    void recorded.push({ cause: i.cause, toStatus: i.toStatus, metadata: i.metadata }),
+}));
 mock.module('../../communication/notification-service', () => ({
   notifyIntakeQuestionPending: async () => undefined,
 }));
@@ -272,6 +275,28 @@ describe('applyQuestionAnswerByKind — mocks after an earlier question', () => 
     expect(result.toStatus).toBe('awaiting_question');
     expect(resume).not.toHaveBeenCalled();
     expect(mockRows().pop()?.metadata).toMatchObject({ round: 1, state: 'ready' });
+  });
+
+  it('a delegated criteria answer that raises mocks keeps the mark', async () => {
+    pause = {
+      id: 12,
+      cause: 'criteria_review_question',
+      fromStatus: 'research_done',
+      metadata: JSON.stringify({ previousStatus: 'research_done', kind: 'execution_continuation' }),
+    };
+    research =
+      '調査\n```json task-fit\n{"plannedFiles":["rapitas-frontend/src/a.tsx"],"changesScreen":true}\n```';
+    await applyQuestionAnswerByKind({
+      taskId: 1913,
+      actor: 'system',
+      answer: '推奨で',
+      selections: [{ questionId: 'criteria-review', selectedKey: 'A' }],
+      extraMetadata: { rapiDelegation: { v: 1 } },
+    });
+    const at = recorded.findIndex((r) => r.cause === 'question_resolved');
+    expect(recorded.filter((r) => r.cause === 'question_resolved')).toHaveLength(1);
+    expect(recorded[at].metadata).toMatchObject({ rapiDelegation: { v: 1 } });
+    expect(at).toBeGreaterThan(recorded.map((r) => r.cause).lastIndexOf('screen_mock_question'));
   });
 
   it('criteria answer without changesScreen resumes as before', async () => {
