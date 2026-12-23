@@ -30,9 +30,20 @@ const VERIFIED_NOTE =
   'ページを取得できたことを確かめたもので、内容の裏づけまでは確かめていません。';
 const UNVERIFIED_LINE = '- 確かめられなかった（取得できるページがありませんでした）';
 
-/** Parentheses would end a Markdown link destination early. */
-function linkSafe(url: string): string {
-  return url.replace(/\(/g, '%28').replace(/\)/g, '%29');
+/** One level of matched parentheses, which CommonMark reads as part of the destination. */
+const RAW_SAFE_PARENS = /^[^()\\]*(?:\([^()\\]*\)[^()\\]*)*$/;
+
+/**
+ * The URL as written inside a Markdown link: the same address once rendered.
+ *
+ * @param url - A fetched URL / 取得した URL
+ * @returns The link destination / リンク先の表記
+ */
+function linkDestination(url: string): string {
+  // NOTE: never percent-encode here — `%28` can be a different address than `(`.
+  // Plain matched pairs stay raw so the note editor round-trips them unchanged.
+  if (!/[()]/.test(url) || RAW_SAFE_PARENS.test(url)) return url;
+  return url.replace(/[\\()]/g, '\\$&');
 }
 
 function hostnameOf(url: string): string {
@@ -70,7 +81,7 @@ export async function verifySources(
     [...titles.keys()].slice(0, MAX_SOURCES).map(async (requested) => {
       const page = await fetchImpl(requested).catch(() => null);
       if (!page || (page.status !== 'ok' && page.status !== 'partial')) return null;
-      const url = linkSafe(page.finalUrl ?? page.url);
+      const url = page.finalUrl ?? page.url;
       // The page's own title wins; the offered one only fills a gap.
       return { url, title: cleanTitle(page.title || titles.get(requested), url) };
     }),
@@ -91,7 +102,7 @@ export async function verifySources(
  */
 export function buildSourcesSection(sources: readonly NoteSourceLink[]): string {
   if (sources.length === 0) return `## 出典\n\n${UNVERIFIED_LINE}`;
-  const list = sources.map((s) => `- [${s.title}](${s.url})`).join('\n');
+  const list = sources.map((s) => `- [${s.title}](${linkDestination(s.url)})`).join('\n');
   return `## 出典\n\n${list}\n\n${VERIFIED_NOTE}`;
 }
 
