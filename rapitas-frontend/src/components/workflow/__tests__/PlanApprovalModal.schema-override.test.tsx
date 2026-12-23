@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import PlanApprovalModal from '../PlanApprovalModal';
+import TaskDetailModals from '@/app/tasks/[id]/components/TaskDetailModals';
 
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string) => key,
@@ -19,6 +20,15 @@ vi.mock('lucide-react', async (importOriginal) => {
 });
 
 vi.mock('@/utils/api', () => ({ API_BASE_URL: 'http://test:3001' }));
+
+// The page's other dialogs are unrelated to plan approval.
+vi.mock('@/feature/developer-mode/components/DeveloperModeConfig', () => ({
+  DeveloperModeConfigModal: () => null,
+}));
+vi.mock('@/feature/tasks/components/dialog/SaveAsTemplateDialog', () => ({ default: () => null }));
+vi.mock('@/components/ui/toast/ToastContainer', () => ({
+  useToast: () => ({ showToast: vi.fn() }),
+}));
 
 const FILES = [
   'rapitas-backend/prisma/schema/task.prisma',
@@ -243,5 +253,25 @@ describe('PlanApprovalModal — schema override', () => {
     expect(await screen.findByText(FILES[0])).toBeInTheDocument();
     expect(screen.getByText('スキーマ変更を含みます')).toBeInTheDocument();
     expect(posts(fetchMock)).toHaveLength(1);
+  });
+});
+
+describe('TaskDetailModals — plan approval entry', () => {
+  it('approves a schema-changing plan with the typed reason from the task page', async () => {
+    const fetchMock = stubFetch([targets(FILES)]);
+    const pageProps = {
+      taskId: 2282,
+      showPlanApprovalModal: true,
+      onClosePlanApprovalModal: () => {},
+      planFile: { exists: true, content: '# plan', lastModified: 'v1' },
+      onApprovalComplete: vi.fn(),
+    } as unknown as React.ComponentProps<typeof TaskDetailModals>;
+    render(<TaskDetailModals {...pageProps} />);
+    await screen.findByText(FILES[0]);
+    type('列を足すため');
+    fireEvent.click(approveButton());
+    await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+    expect(sentBody(fetchMock).overrideForbiddenChange).toBe(true);
+    expect(sentBody(fetchMock).overrideReason).toBe('列を足すため');
   });
 });
