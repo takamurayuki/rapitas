@@ -729,3 +729,7 @@ routes/ai/assistant-note.routes.test.ts
 
 # Task 2257: the delegation mark survives the screen-mock path
 routes/workflow/handlers/resume/criteria-review-route.delegation.test.ts
+# Task 2251: weekly goal review and reschedule draft
+services/goals/goal-reschedule-plan.test.ts
+services/goals/goal-weekly-review.test.ts
+src/services/behavior-scheduler.goal-weekly-review.test.ts

@@ -31,5 +31,6 @@ export type NotificationType =
   | 'goal_stalled'
   | 'goal_task_due'
   | 'goal_task_next'
+  | 'goal_weekly_review'
   | 'milestone_confirm_requested'
   | 'system';

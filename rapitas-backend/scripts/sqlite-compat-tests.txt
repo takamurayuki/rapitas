@@ -257,3 +257,5 @@ services/goals/goal-deletion.theme.test.ts
 services/workflow/task-fit/auto-split/split-goal-inherit.test.ts
 services/task/parent-goal-inherit.test.ts
 services/supervision/delegation/delegation-mixed.sqlite.test.ts
+# Task 2251: reschedule confirm through the real routes (real SQLite).
+services/goals/goal-reschedule-confirm.sqlite.test.ts
