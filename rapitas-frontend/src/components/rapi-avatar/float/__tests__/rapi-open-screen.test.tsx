@@ -156,6 +156,7 @@ describe('opening a screen', () => {
     { screen: 'goal', path: '/goals/detail?id=0' },
     { screen: 'task', path: '/tasks/1' },
     { screen: 'notes', path: '/notes/../settings' },
+    { screen: 'constructor', path: '/notes' },
   ])('見つからない結果では移動しない (%o)', async (open) => {
     for (const floating of [true, false]) {
       routeAnswer = opened(open);

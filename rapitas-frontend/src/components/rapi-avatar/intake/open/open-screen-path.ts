@@ -27,5 +27,8 @@ const SHAPES: Record<OpenTarget['screen'], RegExp> = {
  * @returns The target when its path is one of the listed shapes, else null / 通せる行き先
  */
 export function openableTarget(target: OpenTarget | null | undefined): OpenTarget | null {
-  return target && SHAPES[target.screen]?.test(target.path) ? target : null;
+  // hasOwn: a name such as "constructor" would otherwise find a prototype member.
+  return target && Object.hasOwn(SHAPES, target.screen) && SHAPES[target.screen].test(target.path)
+    ? target
+    : null;
 }
