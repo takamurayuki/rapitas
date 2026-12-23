@@ -216,6 +216,16 @@ export class BehaviorScheduler {
         }
       }
 
+      // Goal tasks due today/tomorrow: every tick from 9:00, so tasks added later in
+      // the day are still announced; send records keep it to once per task and kind.
+      if (h >= 9) {
+        await import('../../services/goals/goal-task-notice')
+          .then(({ notifyDueGoalTasks }) => notifyDueGoalTasks(now))
+          .catch((err: Error) => {
+            log.error({ err }, '[BehaviorScheduler] Goal task due check failed');
+          });
+      }
+
       // Weekly 前進の振り返り nudge: checked every tick (not on one exact minute) so a
       // restart or a busy minute cannot skip it; at most one per week is guaranteed by
       // the stored notification, see reflection-prompt.ts.
