@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WorkflowFile } from '@/types';
 import { useWorkflowApproval } from '@/hooks/workflow/useWorkflowApproval';
+import { usePlanApprovalRequirements } from '@/hooks/workflow/usePlanApprovalRequirements';
+import { SchemaOverrideFields } from './SchemaOverrideFields';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { X, CheckCircle, AlertTriangle, FileText, Loader2 } from 'lucide-react';
@@ -40,6 +42,8 @@ export default function PlanApprovalModal({
     },
   );
 
+  const requirements = usePlanApprovalRequirements(taskId, isOpen, planFile.lastModified);
+
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -62,7 +66,7 @@ export default function PlanApprovalModal({
 
   const handleApprove = async () => {
     clearError();
-    await approvePlan(true);
+    await requirements.submitApproval(approvePlan);
   };
 
   const handleReject = async () => {
@@ -101,7 +105,7 @@ export default function PlanApprovalModal({
           aria-modal="true"
           aria-labelledby="plan-approval-modal-title"
           tabIndex={-1}
-          className="relative bg-white dark:bg-zinc-800 rounded-2xl shadow-xl w-full max-w-4xl max-h-[90vh] overflow-hidden"
+          className="relative bg-white dark:bg-zinc-800 rounded-2xl shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden"
         >
           {/* Header */}
           <div className="flex items-center justify-between p-6 border-b border-zinc-200 dark:border-zinc-700">
@@ -152,7 +156,7 @@ export default function PlanApprovalModal({
           </div>
 
           {/* Content area */}
-          <div className="p-6 overflow-y-auto max-h-[60vh]">
+          <div className="p-6 flex-1 min-h-0 overflow-y-auto max-h-[60vh]">
             {planFile.exists && planFile.content ? (
               <div className="prose dark:prose-invert max-w-none">
                 <ReactMarkdown
@@ -192,6 +196,8 @@ export default function PlanApprovalModal({
               </div>
             )}
           </div>
+
+          <SchemaOverrideFields requirements={requirements} disabled={isApproving} />
 
           {/* Rejection reason input */}
           {showRejectReason && (
@@ -244,7 +250,7 @@ export default function PlanApprovalModal({
               {!showRejectReason && (
                 <button
                   onClick={handleApprove}
-                  disabled={isApproving}
+                  disabled={isApproving || !requirements.canApprove}
                   className="flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg transition-colors"
                 >
                   {isApproving ? (

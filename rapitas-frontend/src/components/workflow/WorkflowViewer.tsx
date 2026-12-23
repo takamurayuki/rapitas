@@ -174,6 +174,8 @@ export default function WorkflowViewer({
       {isPlanAwaitingApproval && (
         <PlanApprovalBanner
           taskId={taskId}
+          planVersion={files?.plan?.lastModified}
+          onOpenApproval={onPlanApprovalRequest}
           onApproved={(newStatus) => {
             onStatusChange?.(newStatus as WorkflowStatus);
             void refetch();

@@ -7,23 +7,37 @@ import type { WorkflowStatus, WorkflowRoleConfig } from '@/types';
 import { getStatusToNextRole } from './workflow-viewer-utils';
 import type { WorkflowMode } from './CompactWorkflowSelector';
 import { useWorkflowApproval } from '@/hooks/workflow/useWorkflowApproval';
+import { usePlanApprovalRequirements } from '@/hooks/workflow/usePlanApprovalRequirements';
 
 interface PlanApprovalBannerProps {
   taskId: number;
   onApproved: (newStatus: string) => void;
+  onOpenApproval: () => void;
+  planVersion?: string | null;
 }
 
 /**
  * Banner shown when a plan is awaiting user approval. Its button approves the
  * plan at once (user request, 2026-12-09); the dialog with the plan text and
- * the reject action stays behind the button under the plan itself.
+ * the reject action stays behind the button under the plan itself. A plan that
+ * needs a human reason is the exception: the button opens that dialog and sends
+ * nothing (task 2282).
  *
  * @param taskId - Task whose plan waits / 承認待ちのタスク
  * @param onApproved - Receives the status after the approval / 承認後の状態を受け取る
+ * @param onOpenApproval - Opens the approval dialog / 承認の画面を開く
+ * @param planVersion - Changes when the plan is revised / 計画の改訂で変わる値
  */
-export function PlanApprovalBanner({ taskId, onApproved }: PlanApprovalBannerProps) {
+export function PlanApprovalBanner({
+  taskId,
+  onApproved,
+  onOpenApproval,
+  planVersion,
+}: PlanApprovalBannerProps) {
   const t = useTranslations('workflow');
   const { approvePlan, isApproving, error } = useWorkflowApproval(taskId, onApproved);
+  const requirements = usePlanApprovalRequirements(taskId, true, planVersion);
+  const { needsOverride } = requirements;
   return (
     <div className="flex items-center justify-between px-4 py-3 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800/50">
       <div className="flex items-center gap-2.5">
@@ -34,7 +48,17 @@ export function PlanApprovalBanner({ taskId, onApproved }: PlanApprovalBannerPro
           <p className="text-sm font-medium text-amber-800 dark:text-amber-200">
             {t('planApprovalRequired')}
           </p>
-          <p className="text-xs text-amber-600 dark:text-amber-400">{t('reviewPlanToApprove')}</p>
+          <p className="text-xs text-amber-600 dark:text-amber-400">
+            {t(needsOverride ? 'schemaApprovalBanner' : 'reviewPlanToApprove')}
+          </p>
+          {requirements.status === 'error' && (
+            <p role="alert" className="mt-0.5 text-xs text-red-600 dark:text-red-400">
+              {t('planApprovalModal.schemaGuard.fetchFailed')}
+              <button type="button" onClick={requirements.reload} className="ml-2 underline">
+                {t('retry')}
+              </button>
+            </p>
+          )}
           {error && (
             <p role="alert" className="mt-0.5 text-xs text-red-600 dark:text-red-400">
               {error}
@@ -43,8 +67,12 @@ export function PlanApprovalBanner({ taskId, onApproved }: PlanApprovalBannerPro
         </div>
       </div>
       <button
-        onClick={() => void approvePlan(true)}
-        disabled={isApproving}
+        onClick={() =>
+          needsOverride ? onOpenApproval() : void requirements.submitApproval(approvePlan)
+        }
+        // canApprove is false while the targets are unread; with targets the
+        // button only opens the dialog, so it stays enabled.
+        disabled={isApproving || (!needsOverride && !requirements.canApprove)}
         className="flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap"
       >
         {isApproving ? (
@@ -52,7 +80,7 @@ export function PlanApprovalBanner({ taskId, onApproved }: PlanApprovalBannerPro
         ) : (
           <ShieldCheck className="h-3.5 w-3.5" />
         )}
-        {t('approvePlan')}
+        {t(needsOverride ? 'openApprovalDialog' : 'approvePlan')}
       </button>
     </div>
   );

@@ -1,0 +1,117 @@
+'use client';
+/**
+ * usePlanApprovalRequirements
+ *
+ * Reads which files of a plan need the human override, holds the reason the
+ * user types, and decides whether an approval may be sent. Not responsible for
+ * the approval request itself (useWorkflowApproval) or for rendering.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { API_BASE_URL } from '@/utils/api';
+import type { useWorkflowApproval } from './useWorkflowApproval';
+
+/** A hung request would otherwise keep approval disabled with no retry offered. */
+const FETCH_TIMEOUT_MS = 15_000;
+
+export type ApprovalRequirementsStatus = 'loading' | 'ready' | 'error';
+
+interface FetchResult {
+  key: string;
+  status: 'ready' | 'error';
+  schemaPaths: string[];
+}
+
+type ApprovePlan = ReturnType<typeof useWorkflowApproval>['approvePlan'];
+
+/**
+ * Override requirements of the plan currently waiting for approval.
+ *
+ * NOTE: A result counts only for the task, plan version and attempt it was
+ * fetched for. Anything else reads as loading, so an approval can never be sent
+ * on the strength of an older plan's answer.
+ *
+ * @param taskId - Task owning the plan / 計画を持つタスク
+ * @param enabled - Whether the approval UI is on screen / 承認の画面が出ているか
+ * @param planVersion - Changes when the plan is revised / 計画の改訂で変わる値
+ * @returns Targets, typed reason and the guarded submit / 対象・理由・承認の送信
+ */
+export function usePlanApprovalRequirements(
+  taskId: number,
+  enabled: boolean,
+  planVersion?: string | null,
+) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<FetchResult | null>(null);
+  const [reason, setReason] = useState('');
+  const key = `${taskId}|${planVersion ?? ''}|${attempt}`;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    let settled = false;
+    const settle = (status: FetchResult['status'], schemaPaths: string[] = []) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      setResult({ key, status, schemaPaths });
+    };
+    const timer = setTimeout(() => {
+      settle('error');
+      controller.abort();
+    }, FETCH_TIMEOUT_MS);
+
+    const load = async () => {
+      const res = await fetch(
+        `${API_BASE_URL}/workflow/tasks/${taskId}/plan-approval-requirements`,
+        { signal: controller.signal },
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const { schemaPaths } = (await res.json()) as { schemaPaths?: unknown };
+      if (!Array.isArray(schemaPaths) || !schemaPaths.every((p) => typeof p === 'string')) {
+        throw new Error('invalid plan approval requirements');
+      }
+      settle('ready', schemaPaths);
+    };
+    // The failure is shown as the error status with a retry button.
+    load().catch(() => settle('error'));
+
+    return () => {
+      settled = true;
+      clearTimeout(timer);
+      controller.abort();
+      setResult(null);
+    };
+  }, [enabled, taskId, key]);
+
+  // A reason written for one plan must not carry over to another. Retrying the
+  // fetch keeps it, which is why `attempt` is not a dependency.
+  useEffect(() => () => setReason(''), [enabled, taskId, planVersion]);
+
+  const current = enabled && result?.key === key ? result : null;
+  const status: ApprovalRequirementsStatus = current?.status ?? 'loading';
+  const schemaPaths = current?.schemaPaths ?? [];
+  const needsOverride = schemaPaths.length > 0;
+  const canApprove = status === 'ready' && (!needsOverride || reason.trim() !== '');
+
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+
+  const submitApproval = async (approvePlan: ApprovePlan) => {
+    if (!canApprove) return;
+    const outcome = needsOverride
+      ? await approvePlan(true, undefined, true, reason)
+      : await approvePlan(true);
+    // A refusal can mean the plan changed under the screen; read the targets again.
+    if (!outcome.success) reload();
+  };
+
+  return {
+    status,
+    schemaPaths,
+    needsOverride,
+    canApprove,
+    reason,
+    setReason,
+    reload,
+    submitApproval,
+  };
+}
