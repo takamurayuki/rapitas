@@ -332,7 +332,7 @@ describe('POST /assistant/note/draft の部品', () => {
   });
 });
 
-describe('POST /assistant/note/draft の出典と検索の記録', () => {
+describe('POST /assistant/note/draft の出典と検索の記録（recordAction が書く監査行）', () => {
   const A = 'https://a.example/';
   const B = 'https://b.example/';
   const recorded = () => JSON.parse(audited.at(-1)?.resultJson ?? 'null');
