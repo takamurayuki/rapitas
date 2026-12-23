@@ -170,14 +170,18 @@ describe('POST /assistant/route（HTTP の入口）', () => {
     return (await res.json()) as { routed: boolean; intent?: string };
   }
   const WEB = ['status', 'reply', 'operate', 'note'];
+  const NOTE_REPLY = '{"intent":"note","reason":"ノートの依頼"}';
 
   test('場面1: 図の解説の依頼はノートの下書きに振り分ける', async () => {
+    reply = NOTE_REPLY;
     expect(await route(REQUEST, WEB)).toMatchObject({ routed: true, intent: 'note' });
+    expect(sent).toHaveLength(1);
     expect(audited[0]).toMatchObject({ capabilityId: 'assistant.route', status: 'executed' });
     expect(db.notes.size).toBe(0);
   });
 
   test('場面1: note だけを受け取るクライアントにも note を返す', async () => {
+    reply = NOTE_REPLY;
     expect((await route(REQUEST, ['note'])).intent).toBe('note');
   });
 
@@ -204,6 +208,7 @@ describe('POST /assistant/route（HTTP の入口）', () => {
   test('否定の依頼は規則で note にせず、モデルの答えに従う', async () => {
     reply = '{"intent":"ask","reason":"探している"}';
     expect((await route('「ノートにまとめて」と書いた所を探して', WEB)).intent).toBe('ask');
+    expect((await route('ノートにまとめてほしい？', WEB)).intent).toBe('ask');
   });
 
   test('「まとめて」を停止の依頼と読まない（note を受け取るクライアントだけ）', async () => {
