@@ -31,6 +31,16 @@ mock.module('../../utils/ai-client', () =>
     },
   }),
 );
+// The real gather loads the embedding model, which outran the 5s test timeout on CI. The
+// route treats a failed gather as `unavailable`, and these tests are about the proposal.
+mock.module('../../services/assistant/evidence/gather-decision-evidence', () => ({
+  gatherDecisionEvidence: async () => {
+    throw new Error('evidence off');
+  },
+  KNOWLEDGE_RECALL_LIMIT: 15,
+  EVIDENCE_MAX_CHARS: { question: 6000, task_draft: 2000, status: 6000, coordination: 6000 },
+  WITHHELD_PREFIX: '食い違いの相手を読めないため使わなかった知識: ',
+}));
 mock.module('../../services/assistant/action-log', () => ({
   recordAction: async (row: Record<string, unknown>) => {
     audited.push(row);
