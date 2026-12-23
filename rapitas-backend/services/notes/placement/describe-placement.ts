@@ -9,7 +9,8 @@
  *
  * Precedence when a row somehow carries more than one column (the writes
  * never do): theme, then category, then folder. A column pointing at a row
- * that is not in the request's workspace (or no longer exists) is skipped.
+ * that is not in the request's workspace (or no longer exists) is skipped;
+ * themes follow the wider rule of themeScopeWhere (placement-scope).
  * Both directions — a note's placement and the list filter's `where` — are
  * generated from the one table PLACEMENT_PRECEDENCE.
  *
@@ -18,6 +19,7 @@
  */
 import type { PrismaInstance } from '../note-record';
 import { requestWorkspaceId } from '../note-scope';
+import { belongsTo, isThemeInScope, themeScopeWhere, type Owned } from './placement-scope';
 import type { NotePlacement, PlacementColumns, PlacementKind } from './placement-types';
 
 /** The in-scope rows a placement can name. */
@@ -155,21 +157,20 @@ export interface LookupNeeds {
 async function load<T>(
   delegate: { findMany: (args: unknown) => Promise<unknown> },
   ids: number[] | 'all',
-  ws: number | null,
+  scope: object,
+  inScope: (row: Owned) => boolean,
   select: Record<string, boolean>,
 ): Promise<T[]> {
   if (ids !== 'all' && ids.length === 0) return [];
-  const where = ids === 'all' ? { workspaceId: ws } : { id: { in: ids }, workspaceId: ws };
+  const where = ids === 'all' ? scope : { id: { in: ids }, ...scope };
   const rows = (await delegate.findMany({
     where,
     select: { ...select, sortOrder: true, workspaceId: true },
     orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-  })) as (T & {
-    workspaceId: number | null;
-  })[];
-  // Equality, again: the explicit condition already says so, but a client
-  // that ignored it must still not hand back another workspace's row.
-  return rows.filter((r) => (r.workspaceId ?? null) === ws);
+  })) as (T & Owned)[];
+  // Checked again per row: the explicit condition already says so, but a client
+  // that ignored it must still not hand back an out-of-scope row.
+  return rows.filter(inScope);
 }
 
 /**
@@ -186,11 +187,14 @@ export async function loadPlacementLookup(
 ): Promise<PlacementLookup> {
   const ws = requestWorkspaceId();
   const lookup = emptyLookup();
+  const own = { workspaceId: ws };
+  const isOwn = (row: Owned) => belongsTo(row, ws);
   const themes = await load<{ id: number; name: string; categoryId: number | null }>(
     db.theme as never,
     needs.themeIds,
-    ws,
-    { id: true, name: true, categoryId: true },
+    themeScopeWhere(ws),
+    (row) => isThemeInScope(row, ws),
+    { id: true, name: true, categoryId: true, projectId: true },
   );
   for (const t of themes) lookup.themes.set(t.id, t);
   const categoryIds =
@@ -202,19 +206,20 @@ export async function loadPlacementLookup(
             ...themes.map((t) => t.categoryId).filter((c): c is number => c !== null),
           ]),
         ];
-  for (const c of await load<{ id: number; name: string }>(db.category as never, categoryIds, ws, {
-    id: true,
-    name: true,
-  }))
+  for (const c of await load<{ id: number; name: string }>(
+    db.category as never,
+    categoryIds,
+    own,
+    isOwn,
+    { id: true, name: true },
+  ))
     lookup.categories.set(c.id, c);
   for (const f of await load<{ id: number; name: string }>(
     db.noteFolder as never,
     needs.folderIds,
-    ws,
-    {
-      id: true,
-      name: true,
-    },
+    own,
+    isOwn,
+    { id: true, name: true },
   ))
     lookup.folders.set(f.id, f);
   return lookup;

@@ -62,9 +62,21 @@ export function emptyDb(): FakeDb {
 
 type Where = Record<string, unknown>;
 
+/** The theme scope of a session-less read: the NULL partition, or any goal-linked theme. */
+function goalThemeScope(where: Where, row: { workspaceId: number | null }): boolean | null {
+  const or = where.OR as Array<{ workspaceId?: null; projectId?: { not: null } }> | undefined;
+  const shaped = or?.length === 2 && or[0].workspaceId === null && or[1].projectId?.not === null;
+  if (!shaped) return null;
+  return row.workspaceId === null || (row as { projectId?: number | null }).projectId != null;
+}
+
 /** Strict workspace equality: undefined in the condition is a missing scope and matches nothing. */
 function wsMatches(where: Where, row: { workspaceId: number | null }): boolean {
-  if (!('workspaceId' in where)) throw new Error('query without an explicit workspaceId');
+  if (!('workspaceId' in where)) {
+    const scoped = goalThemeScope(where, row);
+    if (scoped !== null) return scoped;
+    throw new Error('query without an explicit workspaceId');
+  }
   return (where.workspaceId ?? null) === row.workspaceId;
 }
 
