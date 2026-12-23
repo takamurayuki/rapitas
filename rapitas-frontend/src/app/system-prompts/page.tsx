@@ -18,6 +18,7 @@ import { PromptCard } from './components/PromptCard';
 import { AddPromptModal } from './components/AddPromptModal';
 import { PromptEvolutionSummary } from './components/PromptEvolutionSummary';
 import { PromptEvolutionProposals } from './components/PromptEvolutionProposals';
+import { ScreenDesignRuleProposals } from './components/ScreenDesignRuleProposals';
 import { useToast } from '@/components/ui/toast/ToastContainer';
 import { useConfirmDialog } from '@/components/ui/dialog/ConfirmDialogProvider';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -178,6 +179,7 @@ export default function SystemPromptsPage() {
           </button>
         </div>
 
+        <ScreenDesignRuleProposals />
         <PromptEvolutionProposals />
         <PromptEvolutionSummary />
 

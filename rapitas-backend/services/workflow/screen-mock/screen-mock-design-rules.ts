@@ -22,8 +22,7 @@ const RAPITAS_DESIGN_DOC_CHARS = 24_000;
 
 /** The rules to draw with; `designDoc: null` means the project has none. */
 export type MockDesignRules =
-  | { ok: true; designDoc: string | null; uxChecklist: string | null }
-  | { ok: false };
+  { ok: true; designDoc: string | null; uxChecklist: string | null } | { ok: false };
 
 /** One spelling per directory: Windows paths differ by case and short names only. */
 function canonical(dir: string): string {
@@ -52,6 +51,19 @@ export async function isRapitasRepository(
   if (own !== null && rapitas !== null) return canonical(own) === canonical(rapitas);
   const relative = path.relative(canonical(rapitasRoot), canonical(dir));
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+/**
+ * The repository a working directory belongs to, by the same decision the design
+ * rules use, so notes and rules never disagree about what "the same repository" is.
+ *
+ * @param dir - Working directory; empty means rapitas itself / 作業場所。無指定は rapitas
+ * @returns `rapitas`, the shared git dir, or the directory itself when git cannot tell / リポジトリのキー
+ */
+export async function mockRepositoryKey(dir: string | null | undefined): Promise<string> {
+  const trimmed = dir?.trim();
+  if (!trimmed || (await isRapitasRepository(trimmed))) return 'rapitas';
+  return canonical((await gitCommonDir(trimmed)) ?? trimmed);
 }
 
 /**
