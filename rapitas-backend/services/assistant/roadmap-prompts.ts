@@ -38,6 +38,7 @@ export const MAX_ROADMAP_QUESTIONS = 6;
 /** The output shape, written once and quoted by both prompts. */
 const SHAPE = `{
   "goal": string,
+  "examName": string | null,
   "themeChoice": { "kind": "existing", "id": number } | { "kind": "new", "name": string, "reason": string },
   "projectChoice": { "kind": "existing", "id": number } | { "kind": "new", "name": string, "reason": string } | { "kind": "none", "reason": string },
   "deadlineInDays": number | null,
@@ -45,7 +46,7 @@ const SHAPE = `{
   "comparisonAxes": string[],
   "questions": [{ "question": string, "options": string[], "recommended": string, "recommendedReason": string }],
   "milestones": [{ "name": string, "done": string[], "dueInDays": number | null }],
-  "steps": [{ "title": string, "action": string, "done": string[], "dueInDays": number | null, "milestone": number | null }]
+  "steps": [{ "title": string, "action": string, "done": string[], "dueInDays": number | null, "milestone": number | null, "uses": string[], "produces": string[], "exam": "application" | null }]
 }`;
 
 /** Rules both rounds follow, so the two prompts cannot drift apart. */
@@ -59,6 +60,14 @@ const COMMON = `テーマとプロジェクトについて:
 - action は着手した人が読んで、そのまま手を動かせる一文。背景や目的の説明は書かない。
 - done は完了条件の配列。「終わったかどうか」を他人が見て判断できる形にする（件数・枚数・レビュー済みなど）。3〜7個。「使いやすい」「きちんと」のような確かめられない言葉は使わず、数・操作・結果で書く。
 - steps は多くても ${MAX_ROADMAP_STEPS} 個。1つで終わるならそれでよい。
+
+成果物の順序:
+- uses はそのステップで使う、ステップの中で作る物（例: 間違いノート）の名前。produces はそのステップで作る物の名前。それぞれ多くても3個、40字まで。無ければ空配列。同じ物は同じ名前で書く。
+
+資格や試験のゴールのとき:
+- examName に試験名と回を書く（例:「応用情報技術者試験 令和8年度後期」）。資格や試験のゴールでなければ null。
+- 受験を申し込むステップの exam は "application"、それ以外は null。
+- 試験の日程と申込期間の日付は、題名、本文、完了条件、前提に書かない（公式のページで別に確かめる）。
 
 節目（milestones）について:
 - 節目は、ゴールと各ステップの間にある「ここまで来たら一区切り」という段階。ステップを順番どおりにまとめたもの。

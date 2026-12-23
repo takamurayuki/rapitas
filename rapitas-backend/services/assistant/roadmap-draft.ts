@@ -28,6 +28,9 @@
  * four choices, with a recommendation and a reason for it, because a choice
  * offered without one hands the decision back without helping make it.
  *
+ * A certification goal is additionally checked against the official schedule
+ * (`research-official.ts`): the model is not the source of those dates.
+ *
  * Not responsible for creating anything — see the commit half.
  */
 import { sendAIMessage } from '../../utils/ai-client';
@@ -55,9 +58,13 @@ import {
   composeDescription,
   type RawDraft,
 } from './roadmap-resolve';
+import { orderByArtifacts } from './roadmap-artifacts';
+import { applyExamRules } from './roadmap-exam-rules';
+import { researchOfficialExam, type ExamFacts } from './research-official';
 import { promoteNoneToGoal } from './roadmap-goal-rule';
 import { resolveRoadmapMilestones, stepMilestoneIndexes } from '../goals/roadmap-milestones';
 import type {
+  DraftStep,
   Placement,
   RoadmapDraft,
   RoadmapQuestion,
@@ -82,6 +89,25 @@ export type {
   RoadmapRound,
   RoadmapStep,
 };
+/** A step as the card and the commit see it. */
+function publicStep(step: DraftStep): RoadmapStep {
+  const out = { ...step };
+  delete out.uses;
+  delete out.produces;
+  delete out.examRole;
+  return out;
+}
+
+/** The lookup never stops a draft: a failure reads as "nothing confirmed". */
+async function lookUpExam(examName: string, round: RoadmapRound): Promise<ExamFacts> {
+  try {
+    return await (round.examLookup ?? researchOfficialExam)(examName);
+  } catch (err) {
+    logger.info({ err }, 'official lookup unavailable');
+    return {};
+  }
+}
+
 /**
  * Draft a plan for something the user wants to do.
  *
@@ -173,18 +199,38 @@ export async function draftRoadmap(
           ...(deadlineInDays !== undefined ? { deadlineInDays } : {}),
         });
   const indexes = stepMilestoneIndexes(raw.steps, milestones.length);
+  const dates = { today, ...(isDevelopment !== undefined ? { isDevelopment } : {}) };
+  let plan: { steps: DraftStep[]; milestones: typeof milestones; deadline?: string } = {
+    steps: orderByArtifacts(
+      steps.map((step, i) =>
+        indexes[i] !== undefined ? { ...step, milestoneIndex: indexes[i] } : step,
+      ),
+      dates,
+    ),
+    milestones,
+    ...(deadlineInDays !== undefined ? { deadline: dayAfter(today, deadlineInDays) } : {}),
+  };
+  const assumptions = resolveList(raw.assumptions, MAX_NOTE_ITEMS);
+  const examName = asText(raw.examName, MAX_TITLE);
+  if (examName && steps.length > 0) {
+    const { notes, ...checked } = applyExamRules(plan, await lookUpExam(examName, round), dates);
+    plan = checked;
+    // Added after resolveList, whose length cap would cut the source URLs.
+    assumptions.push(...notes);
+  }
+  if (plan.steps.length > MAX_ROADMAP_STEPS) {
+    assumptions.push(`手順は${MAX_ROADMAP_STEPS}件までのため、後ろの手順を省いた`);
+  }
   const draft: RoadmapDraft = {
     goal,
     themeChoice,
     projectChoice,
     questions,
-    steps: steps.map((step, i) =>
-      indexes[i] !== undefined ? { ...step, milestoneIndex: indexes[i] } : step,
-    ),
-    milestones,
-    assumptions: resolveList(raw.assumptions, MAX_NOTE_ITEMS),
+    steps: plan.steps.slice(0, MAX_ROADMAP_STEPS).map(publicStep),
+    milestones: plan.milestones,
+    assumptions,
     comparisonAxes: resolveList(raw.comparisonAxes, MAX_NOTE_ITEMS),
-    ...(deadlineInDays !== undefined ? { deadline: dayAfter(today, deadlineInDays) } : {}),
+    ...(plan.deadline ? { deadline: plan.deadline } : {}),
   };
 
   logger.info(

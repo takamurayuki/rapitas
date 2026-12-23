@@ -711,3 +711,8 @@ services/workflow/auto-run/backlog-promoter-execute.ci-red.test.ts
 # task 2220: マイルストーンの達成確認の依頼通知
 services/goals/milestone-confirm-notice.test.ts
 src/services/behavior-scheduler.milestone-notice.test.ts
+
+# task 2249: certification roadmaps follow the official schedule
+services/assistant/research-official.test.ts
+services/assistant/roadmap-draft.exam.test.ts
+services/assistant/roadmap-artifacts.test.ts
