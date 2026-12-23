@@ -7,12 +7,19 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ScreenDesignRuleProposals } from './ScreenDesignRuleProposals';
+import SystemPromptsPage from '../page';
 
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}:${Object.values(values).join(',')}` : key,
 }));
 vi.mock('@/utils/api', () => ({ API_BASE_URL: 'http://test:3001' }));
+vi.mock('@/components/ui/toast/ToastContainer', () => ({
+  useToast: () => ({ showToast: vi.fn() }),
+}));
+vi.mock('@/components/ui/dialog/ConfirmDialogProvider', () => ({
+  useConfirmDialog: () => vi.fn(async () => true),
+}));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -68,7 +75,7 @@ describe('ScreenDesignRuleProposals', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it('承認と却下が対応するAPIを呼ぶ', async () => {
+  it('calls the approve and reject APIs as a person', async () => {
     const fetchMock = stub([proposal(1), proposal(2)]);
     render(<ScreenDesignRuleProposals />);
     await waitFor(() => expect(screen.getByText('決まり-1')).toBeInTheDocument());
@@ -84,6 +91,27 @@ describe('ScreenDesignRuleProposals', () => {
     for (const [, init] of posts) {
       expect(init).toEqual({ method: 'POST', headers: { 'X-Rapitas-Source': 'ui' } });
     }
+  });
+
+  it('承認と却下が対応するAPIを呼ぶ', async () => {
+    // Through the page the notification links to; its other reads are refused here.
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => ({
+      ok: url.includes('/workflow/screen-design-rules') || init?.method === 'POST',
+      json: async () => ({ proposals: [proposal(1), proposal(2)] }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<SystemPromptsPage />);
+    await waitFor(() => expect(screen.getByText('決まり-1')).toBeInTheDocument());
+    fireEvent.click(screen.getAllByText('approve')[0]);
+    await waitFor(() => expect(screen.queryByText('決まり-1')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByText('reject'));
+    await waitFor(() => expect(screen.queryByText('決まり-2')).not.toBeInTheDocument());
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(
+      expect.arrayContaining([
+        'http://test:3001/workflow/screen-design-rules/1/approve',
+        'http://test:3001/workflow/screen-design-rules/2/reject',
+      ]),
+    );
   });
 
   it('keeps the card and says so when the answer is refused', async () => {
