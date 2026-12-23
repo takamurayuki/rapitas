@@ -35,6 +35,27 @@ export function comparable(text: string): string {
 }
 
 /**
+ * The form two spellings of one thing's name share: width, case and outer spaces.
+ *
+ * @param name - A thing a step uses, makes or obtains / 手順が扱う物の名前
+ * @returns The comparable form / 比較用の形
+ */
+export function nameKey(name: string): string {
+  return name.normalize('NFKC').trim().toLowerCase();
+}
+
+/**
+ * The form 「科目A」「科目A群」「科目Ａ試験」 share. The drafted steps and the page
+ * extraction are separate model calls, so their labels differ in such ways.
+ *
+ * @param subject - A subject label / 科目名
+ * @returns The comparable form / 比較用の形
+ */
+export function subjectKey(subject: string): string {
+  return comparable(subject).toLowerCase().replace(/試験$/, '').replace(/群$/, '');
+}
+
+/**
  * Whether the page really says the quoted passage.
  *
  * @param quote - What the model says the page says / モデルの抜き書き

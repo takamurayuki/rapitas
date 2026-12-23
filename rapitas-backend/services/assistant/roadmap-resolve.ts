@@ -42,6 +42,8 @@ export interface RawDraft {
   comparisonAxes?: unknown;
   /** The exam and round, only for a certification goal. */
   examName?: unknown;
+  /** Indexes of the assumptions that only say to check the schedule. */
+  scheduleAssumptions?: unknown;
 }
 
 /** Most things one step may name as used or made, and their length. */
@@ -155,6 +157,8 @@ export function resolveSteps(
         dueInDays?: unknown;
         uses?: unknown;
         produces?: unknown;
+        obtain?: unknown;
+        subject?: unknown;
         exam?: unknown;
       };
       const title = asText(step.title, MAX_TITLE);
@@ -197,6 +201,8 @@ export function resolveSteps(
           : undefined;
       const uses = artifactNames(step.uses);
       const produces = artifactNames(step.produces);
+      const obtain = artifactNames(step.obtain);
+      const subject = asText(step.subject, MAX_ARTIFACT_NAME);
 
       return {
         title,
@@ -209,6 +215,8 @@ export function resolveSteps(
         ...(dated ? { dueDate: dated } : {}),
         ...(uses.length > 0 ? { uses } : {}),
         ...(produces.length > 0 ? { produces } : {}),
+        ...(obtain.length > 0 ? { obtain } : {}),
+        ...(subject ? { subject } : {}),
         ...(step.exam === 'application' ? { examRole: 'application' as const } : {}),
       };
     })

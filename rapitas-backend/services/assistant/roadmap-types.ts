@@ -56,6 +56,10 @@ export interface DraftStep extends RoadmapStep {
   uses?: string[];
   /** Things this step makes. */
   produces?: string[];
+  /** Things this step needs that the user gets rather than makes. */
+  obtain?: string[];
+  /** The one exam subject this step is for, when it is for only one. */
+  subject?: string;
   /** Set on the step that applies for the exam. */
   examRole?: 'application';
 }
@@ -100,5 +104,5 @@ export interface RoadmapRound {
   /** Overridable so a date assertion means the same thing every day. */
   today?: Date;
   /** Overridable schedule lookup; the official pages by default. */
-  examLookup?: (examName: string) => Promise<ExamFacts>;
+  examLookup?: (examName: string, obtain: string[]) => Promise<ExamFacts>;
 }

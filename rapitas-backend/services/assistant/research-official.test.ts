@@ -225,3 +225,71 @@ describe('extraction', () => {
     }
   });
 });
+
+describe('subjects and materials', () => {
+  const PAST = '過去問題は本ページで公開しています。';
+  const run = (obtain: string[], pageText: string) =>
+    researchOfficialExam(
+      '応用情報技術者試験',
+      { resolver, fetchImpl: recording(() => html(pageText)).fetchImpl },
+      obtain,
+    );
+
+  test('科目ごとの実施期間を分けて持つ', async () => {
+    answer = JSON.stringify({
+      exam: [
+        { page: 1, quote: EXAM_A, subject: '科目A' },
+        { page: 1, quote: EXAM_B, subject: '科目B' },
+      ],
+    });
+
+    const facts = await lookup(`${EXAM_A} ${EXAM_B}`);
+
+    expect(facts.sittings?.map((s) => [s.subject, s.start, s.end])).toEqual([
+      ['科目A', '2027-02-06', '2027-02-19'],
+      ['科目B', '2027-03-03', '2027-03-15'],
+    ]);
+    expect(facts.exam).toMatchObject({ start: '2027-02-06', end: '2027-03-15' });
+  });
+
+  test('科目が1つなら分けない', async () => {
+    answer = JSON.stringify({
+      exam: [
+        { page: 1, quote: EXAM_A, subject: '科目A' },
+        { page: 1, quote: EXAM_B, subject: '科目Ａ群' },
+        { page: 1, quote: EXAM_B, subject: null },
+      ],
+    });
+
+    expect((await lookup(`${EXAM_A} ${EXAM_B}`)).sittings).toBeUndefined();
+  });
+
+  test('照合できた公開先だけを持ち、入手物の名前を渡す', async () => {
+    answer = JSON.stringify({
+      materials: [
+        { name: '過去問', page: 1, quote: PAST },
+        { name: '過去問', page: 1, quote: PAST },
+        { name: '依頼していない物', page: 1, quote: PAST },
+      ],
+    });
+
+    const facts = await run(['過去問'], PAST);
+
+    expect(facts.materials).toEqual([
+      { name: '過去問', quote: PAST, sourceUrl: OFFICIAL_PAGES[0] },
+    ]);
+    expect(modelCalls[0].content).toContain('入手物: 過去問');
+  });
+
+  test('本文に無い公開先は捨てる', async () => {
+    answer = JSON.stringify({ materials: [{ name: '過去問', page: 1, quote: PAST }] });
+
+    expect((await run(['過去問'], '別の本文')).materials).toBeUndefined();
+  });
+
+  test('入手物が無ければ行を足さない', async () => {
+    await run([], '本文');
+
+    expect(modelCalls[0].content).not.toContain('入手物:');
+  });
+});

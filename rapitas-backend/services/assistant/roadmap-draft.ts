@@ -58,8 +58,8 @@ import {
   composeDescription,
   type RawDraft,
 } from './roadmap-resolve';
-import { capSteps, orderByArtifacts } from './roadmap-artifacts';
-import { applyExamRules } from './roadmap-exam-rules';
+import { capSteps, obtainedNames, orderByArtifacts } from './roadmap-artifacts';
+import { applyExamRules, withoutScheduleChecks } from './roadmap-exam-rules';
 import { researchOfficialExam, type ExamFacts } from './research-official';
 import { promoteNoneToGoal } from './roadmap-goal-rule';
 import { resolveRoadmapMilestones, stepMilestoneIndexes } from '../goals/roadmap-milestones';
@@ -94,14 +94,23 @@ function publicStep(step: DraftStep): RoadmapStep {
   const out = { ...step };
   delete out.uses;
   delete out.produces;
+  delete out.obtain;
+  delete out.subject;
   delete out.examRole;
   return out;
 }
 
 /** The lookup never stops a draft: a failure reads as "nothing confirmed". */
-async function lookUpExam(examName: string, round: RoadmapRound): Promise<ExamFacts> {
+async function lookUpExam(
+  examName: string,
+  obtain: string[],
+  round: RoadmapRound,
+): Promise<ExamFacts> {
+  const lookup =
+    round.examLookup ??
+    ((name: string, things: string[]) => researchOfficialExam(name, {}, things));
   try {
-    return await (round.examLookup ?? researchOfficialExam)(examName);
+    return await lookup(examName, obtain);
   } catch (err) {
     logger.info({ err }, 'official lookup unavailable');
     return {};
@@ -133,7 +142,7 @@ export async function draftRoadmap(
     const response = await sendAIMessage({
       provider: 'ollama',
       systemPrompt: isFinal ? PLAN_PROMPT : INTERVIEW_PROMPT,
-      maxTokens: 2048,
+      maxTokens: 2560,
       messages: [
         {
           role: 'user',
@@ -207,17 +216,26 @@ export async function draftRoadmap(
     milestones,
     ...(deadlineInDays !== undefined ? { deadline: dayAfter(today, deadlineInDays) } : {}),
   };
-  const assumptions = resolveList(raw.assumptions, MAX_NOTE_ITEMS);
+  let assumed = raw.assumptions;
+  let examNotes: string[] = [];
+  let materials: ExamFacts['materials'];
   const examName = asText(raw.examName, MAX_TITLE);
   if (examName && steps.length > 0) {
-    const { notes, ...checked } = applyExamRules(plan, await lookUpExam(examName, round), dates);
+    const facts = await lookUpExam(examName, obtainedNames(steps), round);
+    const { notes, scheduleConfirmed, ...checked } = applyExamRules(plan, facts, dates);
     plan = checked;
-    // Added after resolveList, whose length cap would cut the source URLs.
-    assumptions.push(...notes);
+    examNotes = notes;
+    materials = facts.materials;
+    if (scheduleConfirmed) {
+      assumed = withoutScheduleChecks(assumed, raw.scheduleAssumptions);
+    }
   }
+  // Added after resolveList, whose length cap would cut the source URLs.
+  const assumptions = [...resolveList(assumed, MAX_NOTE_ITEMS), ...examNotes];
   // NOTE: Ordered after the exam rules, which drop and add steps: ordering first
   // left a use behind when the step that made the thing was dropped.
-  const capped = capSteps(orderByArtifacts(plan.steps, dates), MAX_ROADMAP_STEPS, dates);
+  const ordered = orderByArtifacts(plan.steps, dates, materials);
+  const capped = capSteps(ordered, MAX_ROADMAP_STEPS, dates);
   assumptions.push(...capped.notes);
   const draft: RoadmapDraft = {
     goal,

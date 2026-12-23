@@ -2,11 +2,12 @@
  * roadmap-exam-rules
  *
  * Fits a certification plan to what the official pages established: no date
- * after the last sitting, an application step inside its window, and no dates
+ * after the last sitting (of the step's subject, when the pages tell them apart), an application step inside its window, and no dates
  * at all where the limit is unknown or already past. Pure — the lookup is
  * `research-official.ts`.
  */
 import type { RoadmapMilestone } from '../goals/roadmap-milestones';
+import { nameKey, subjectKey } from './official-period';
 import type { ExamFacts } from './research-official';
 import { resolveSteps } from './roadmap-resolve';
 import type { DraftStep } from './roadmap-types';
@@ -23,14 +24,19 @@ export interface ExamPlan {
   deadline?: string;
   /** Lines to add to the draft's assumptions, never cut to the list limit. */
   notes: string[];
+  /** Both periods were confirmed and neither has passed. */
+  scheduleConfirmed: boolean;
 }
 
 /** The found values, each with its source. */
-function foundLines({ application, exam, finalRound, booking }: ExamFacts): string[] {
+function foundLines({ application, exam, sittings, finalRound, booking }: ExamFacts): string[] {
   return [
     application &&
       `申込期間 ${application.start}～${application.end}（出典: ${application.sourceUrl}）`,
     exam && `試験の実施期間 ${exam.start}～${exam.end}（出典: ${exam.sourceUrl}）`,
+    ...(sittings ?? []).map(
+      (s) => `${s.subject}の実施期間 ${s.start}～${s.end}（出典: ${s.sourceUrl}）`,
+    ),
     finalRound &&
       `現行の試験制度の最後の回: 「${finalRound.quote}」（出典: ${finalRound.sourceUrl}）`,
     booking && `予約の決まり: 「${booking.quote}」（出典: ${booking.sourceUrl}）`,
@@ -63,10 +69,25 @@ function periodGaps({ application, exam }: ExamFacts, ended: boolean): string[] 
  * What the replaced application steps used and made, so the step taking their
  * place keeps it: later steps may depend on it.
  */
-function artifactsOf(steps: DraftStep[]): Pick<DraftStep, 'uses' | 'produces'> {
+function artifactsOf(steps: DraftStep[]): Pick<DraftStep, 'uses' | 'produces' | 'obtain'> {
   const uses = steps.flatMap((s) => s.uses ?? []);
   const produces = steps.flatMap((s) => s.produces ?? []);
-  return { ...(uses.length > 0 ? { uses } : {}), ...(produces.length > 0 ? { produces } : {}) };
+  const obtain = steps.flatMap((s) => s.obtain ?? []);
+  return {
+    ...(uses.length > 0 ? { uses } : {}),
+    ...(produces.length > 0 ? { produces } : {}),
+    ...(obtain.length > 0 ? { obtain } : {}),
+  };
+}
+
+/**
+ * Keep "this is obtained" on the steps that use it, so it survives when the
+ * application step that said so is dropped.
+ */
+function keepObtained(step: DraftStep, obtained: string[]): DraftStep {
+  const keys = new Set(obtained.map(nameKey));
+  const marked = (step.uses ?? []).filter((name) => keys.has(nameKey(name)));
+  return marked.length > 0 ? { ...step, obtain: [...(step.obtain ?? []), ...marked] } : step;
 }
 
 /** A copy whose date is at most `last`; with no limit, no date. */
@@ -75,6 +96,19 @@ function within<T extends { dueDate?: string }>(item: T, last: string | undefine
   if (!last) delete out.dueDate;
   else if (out.dueDate && out.dueDate > last) out.dueDate = last;
   return out;
+}
+
+/**
+ * Drop the assumptions the model marked as "check the schedule". Judged by the
+ * numbers it answered, never by the wording of an assumption.
+ *
+ * @param assumptions - The model's assumptions, unchecked / モデルの前提
+ * @param indexes - The model's 0-based numbers, unchecked / 日程確認の前提の番号
+ * @returns The assumptions without those; unchanged when either is no list / 除いた前提
+ */
+export function withoutScheduleChecks(assumptions: unknown, indexes: unknown): unknown {
+  if (!Array.isArray(assumptions) || !Array.isArray(indexes)) return assumptions;
+  return assumptions.filter((_, i) => !indexes.includes(i));
 }
 
 /** The step the code adds: apply, or go and check the official schedule. */
@@ -126,7 +160,7 @@ function addedStep(
  * @returns The corrected plan with its notes / 直した下書きと前提
  */
 export function applyExamRules(
-  plan: Omit<ExamPlan, 'notes'>,
+  plan: Omit<ExamPlan, 'notes' | 'scheduleConfirmed'>,
   facts: ExamFacts,
   dates: { today: Date; isDevelopment?: boolean },
 ): ExamPlan {
@@ -139,15 +173,43 @@ export function applyExamRules(
 
   const drafted = plan.steps.filter((s) => s.examRole !== 'application');
   const replaced = artifactsOf(plan.steps.filter((s) => s.examRole === 'application'));
-  const steps = drafted.map((s) => within(s, last));
+  const sittings = new Map((facts.sittings ?? []).map((s) => [subjectKey(s.subject), s]));
+  const sittingOf = (step: DraftStep) =>
+    step.subject ? sittings.get(subjectKey(step.subject)) : undefined;
+  /** The latest date a step may carry; undefined means it gets none. */
+  const limitOf = (step: DraftStep): string | undefined => {
+    const own = sittingOf(step);
+    if (ended || !own) return last;
+    return own.end < today ? undefined : own.end;
+  };
+  const steps = drafted.map((s) => keepObtained(within(s, limitOf(s)), replaced.obtain ?? []));
   const milestones = plan.milestones.map((m) => within(m, last));
   let deadline = within({ dueDate: plan.deadline }, last).dueDate;
 
+  const over = drafted.filter((s) => {
+    const limit = limitOf(s);
+    return !!limit && !!s.dueDate && s.dueDate > limit;
+  });
   const clamped =
     !!last &&
-    [...drafted, ...plan.milestones, { dueDate: plan.deadline }].some(
-      (x) => x.dueDate && x.dueDate > last,
-    );
+    (over.some((s) => limitOf(s) === last) ||
+      [...plan.milestones, { dueDate: plan.deadline }].some((x) => x.dueDate && x.dueDate > last));
+  const subjectClamps = [
+    ...new Set(
+      over
+        .filter((s) => limitOf(s) !== last)
+        .map((s) => sittingOf(s)!)
+        .map((s) => `${s.subject}の実施期間の最終日（${s.end}）を超える期限は最終日に直した`),
+    ),
+  ];
+  const passed = ended
+    ? []
+    : [...sittings.values()]
+        .filter((s) => s.end < today)
+        .map(
+          (s) =>
+            `${s.subject}の実施期間（～${s.end}）は終了しているため、その科目の手順の期限は付けていない`,
+        );
   if (last && (!deadline || (applyOn && deadline < applyOn))) deadline = last;
 
   const lines = [...foundLines(facts), ...gapLines(facts, ended)];
@@ -170,8 +232,12 @@ export function applyExamRules(
     steps,
     milestones,
     ...(deadline ? { deadline } : {}),
-    notes: clamped
-      ? [...lines, `試験の実施期間の最終日（${last}）を超える期限は最終日に直した`]
-      : lines,
+    notes: [
+      ...lines,
+      ...passed,
+      ...(clamped ? [`試験の実施期間の最終日（${last}）を超える期限は最終日に直した`] : []),
+      ...subjectClamps,
+    ],
+    scheduleConfirmed: !ended && !!application && !!facts.exam,
   };
 }
