@@ -1,8 +1,6 @@
-// ============================================================================
 // core.prisma — auto-arranged by scripts/split-prisma-schema.cjs (ADR-0006)
 // Source of truth for the core sub-domain. Add new models in this file
 // rather than recreating a monolithic schema.prisma.
-// ============================================================================
 
 model Category {
   id          Int      @id @default(autoincrement())
@@ -79,6 +77,8 @@ model Project {
   tasks       Task[]
   milestones  Milestone[]
   reflections GoalReflection[]
+  studyConfig GoalStudyConfig?
+  studyResults GoalStudyResult[]
   themes      Theme[]
   @@index([workspaceId])
 }
@@ -243,6 +243,7 @@ model Task {
   autoRunExcluded       Boolean   @default(false)
   workflowLearningRecords WorkflowLearningRecord[]
   durationPrediction    TaskDurationPrediction?
+  studyResults          GoalStudyResult[]
 
   // Recurring task fields
   isRecurring           Boolean   @default(false) // Whether this is a recurring master task
@@ -294,7 +295,6 @@ model Task {
   @@index([dueDate])
   @@index([isRecurring, nextOccurrence])
   @@index([workspaceId])
-
   // Workflow markdown artifacts (research/plan/question/verify), DB-backed.
   workflowFiles        WorkflowFile[]
   // Superseded WorkflowFile versions (overwrite/archive history).
