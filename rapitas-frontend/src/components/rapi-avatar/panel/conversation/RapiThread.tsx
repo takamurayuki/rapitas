@@ -59,13 +59,19 @@ const NoteProposalCard = dynamic(
   { loading: () => null },
 );
 
+const OpenScreenCard = dynamic(
+  () => import('../../intake/open/OpenScreenCard').then((m) => m.OpenScreenCard),
+  { loading: () => null },
+);
+
 /**
  * What each mode's card draws.
  *
  * `watch`, `tidy` and `consult` are places rather than questions, so they
  * are not handed the sentence; the others act on it. The reply card is also
  * handed the task last named in the thread (task 1604). The note card is
- * handed its line, whose `clientId` keeps the draft across a remount.
+ * handed its line, whose `clientId` keeps the draft across a remount. The
+ * open card is handed its line too: it moves the window once per line.
  */
 const CARDS: Record<
   PromptDestination,
@@ -86,6 +92,8 @@ const CARDS: Record<
     line?.noteRequest ? (
       <NoteProposalCard clientId={line.clientId} handedOver={h} request={line.noteRequest} />
     ) : null,
+  open: (_h, _recent, line) =>
+    line ? <OpenScreenCard clientId={line.clientId} target={line.open} /> : null,
 };
 
 interface Props {
@@ -180,7 +188,7 @@ function RoutedLine({
             will sometimes be wrong, and the roadmap is the one a misroute
             most often misses ("英語を毎日続けられるようにしたい" read as one
             task). Any other turn is a rewording away. */}
-        {intent !== 'roadmap' && intent !== 'note' && message.handedOver && (
+        {!['roadmap', 'note', 'open'].includes(intent) && message.handedOver && (
           <button
             type="button"
             onClick={() => rethinkAsPlan(message.handedOver as string)}
@@ -190,8 +198,9 @@ function RoutedLine({
           </button>
         )}
       </div>
-      {/* A saved note leaves only its record, drawn with a dashed frame. */}
-      <div className="min-w-0 overflow-x-auto rounded-xl border border-zinc-200 bg-white [overflow-wrap:anywhere] has-[[data-note-saved]]:border-dashed has-[[data-note-saved]]:border-zinc-300 dark:border-zinc-700 dark:bg-zinc-900">
+      {/* A saved note leaves only its record, drawn with a dashed frame; so is a
+          screen that was not found. */}
+      <div className="min-w-0 overflow-x-auto rounded-xl border border-zinc-200 bg-white [overflow-wrap:anywhere] has-[[data-note-saved]]:border-dashed has-[[data-note-saved]]:border-zinc-300 has-[[data-open-missing]]:border-dashed has-[[data-open-missing]]:border-zinc-300 dark:border-zinc-700 dark:bg-zinc-900">
         {CARDS[intent](message.handedOver, message.recentTaskId, message)}
       </div>
     </div>

@@ -42,6 +42,8 @@ export async function createPrismaWeeklyReviewStore(db?: unknown): Promise<Weekl
           name: true,
           workspaceId: true,
           milestones: { select: { status: true, dueDate: true } },
+          studyConfig: { select: { kindsJson: true } },
+          studyResults: { select: { id: true, kindId: true, score: true, solvedOn: true } },
           tasks: {
             where: { parentId: null },
             select: {

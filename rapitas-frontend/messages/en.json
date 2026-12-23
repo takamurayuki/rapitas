@@ -7420,7 +7420,16 @@
       "status": "Status",
       "reply": "Reply to a question",
       "operate": "Operate on a task",
-      "note": "Write a note"
+      "note": "Write a note",
+      "open": "Open a screen"
+    },
+    "open": {
+      "opened": "Opened",
+      "movedToItem": "Moved the main window to the details of {name}",
+      "movedToNotes": "Moved the main window to your notes",
+      "movedToGoals": "Moved the main window to the goal list",
+      "missing": "Not found",
+      "missingHint": "I could not open a screen for that number"
     },
     "roadmap": {
       "title": "Plan it out",

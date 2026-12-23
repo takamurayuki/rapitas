@@ -22,6 +22,8 @@ let modelReply: string | Error = JSON.stringify({
 /** What the stand-in database reports. */
 let taskCount = 7;
 let taskRows: unknown[] = [{ id: 1, title: 'ブロック中のタスク', status: 'blocked' }];
+/** The instructions the model was given, one per call. */
+let sentPrompts: (string | undefined)[] = [];
 /** Audit rows written. */
 let audited: Record<string, unknown>[] = [];
 
@@ -29,7 +31,8 @@ let audited: Record<string, unknown>[] = [];
 // process-wide, and a one-export stub broke every other importer (#1286).
 mock.module('../../utils/ai-client', () =>
   aiClientStub({
-    sendAIMessage: async () => {
+    sendAIMessage: async (options: { systemPrompt?: string }) => {
+      sentPrompts.push(options.systemPrompt);
       if (modelReply instanceof Error) throw modelReply;
       return { content: modelReply, tokensUsed: 0 };
     },
@@ -103,6 +106,7 @@ mock.module('../../services/supervision/decision-inbox-service', () => ({
 }));
 
 const { assistantQueryRoutes } = await import('./assistant-query.routes');
+const { SYSTEM_PROMPT } = await import('../../services/assistant/intent-router-prompt');
 
 const ask = async (text: string) => {
   const res = await assistantQueryRoutes.handle(
@@ -119,6 +123,7 @@ beforeEach(() => {
   // Bun loads .env: a developer's opt-in must not make this file call a real local model.
   delete process.env.RAPITAS_AUX_SHADOW_LOCAL;
   audited = [];
+  sentPrompts = [];
   taskCount = 7;
   taskRows = [{ id: 1, title: 'ブロック中のタスク', status: 'blocked' }];
   modelReply = JSON.stringify({
@@ -269,5 +274,33 @@ describe('POST /assistant/route with acceptsIntents', () => {
     modelReply = JSON.stringify({ intent: 'watch', reason: 'model' });
     const json = await route({ text: 'いま何が動いている？' });
     expect(json).toMatchObject({ routed: true, intent: 'watch' });
+    // The instructions reach the model whole, with nothing added for another client.
+    expect(sentPrompts).toEqual([SYSTEM_PROMPT]);
+    expect(sentPrompts[0]).toStartWith(
+      'あなたは rapitas というタスク管理アプリのアシスタント「ラピ」です。',
+    );
+    expect(sentPrompts[0]).toContain('"ideaTidy" | "unknown", "reason": string }');
+  });
+});
+
+describe('POST /assistant/route with a screen to open', () => {
+  test('open を申告した要求に開く先が返る', async () => {
+    modelReply = JSON.stringify({ intent: 'open', screen: 'notes', id: null, reason: 'r' });
+    const res = await assistantQueryRoutes.handle(
+      new Request('http://localhost/assistant/route', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'ノートを開いて', acceptsIntents: ['open'] }),
+      }),
+    );
+    expect(await res.json()).toMatchObject({
+      routed: true,
+      intent: 'open',
+      open: { screen: 'notes', path: '/notes' },
+    });
+    // The shared instructions stay, and the destination is offered after them.
+    expect(sentPrompts).toHaveLength(1);
+    expect(sentPrompts[0]).toStartWith(SYSTEM_PROMPT);
+    expect(sentPrompts[0]).toContain('"intent": "open"');
   });
 });

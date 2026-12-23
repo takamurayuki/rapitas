@@ -7420,7 +7420,16 @@
       "status": "状況の確認",
       "reply": "質問への回答",
       "operate": "タスクの操作",
-      "note": "ノートにまとめる"
+      "note": "ノートにまとめる",
+      "open": "画面を開く"
+    },
+    "open": {
+      "opened": "開きました",
+      "movedToItem": "本体の画面を{name}の詳しい画面へ移しました",
+      "movedToNotes": "本体の画面をノートの画面へ移しました",
+      "movedToGoals": "本体の画面をゴールの一覧へ移しました",
+      "missing": "見つかりません",
+      "missingHint": "その番号の画面は開けませんでした"
     },
     "roadmap": {
       "title": "計画を立てる",
