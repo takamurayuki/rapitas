@@ -12,8 +12,28 @@ import type { ExamFacts } from './research-official';
 import { resolveSteps } from './roadmap-resolve';
 import type { DraftStep } from './roadmap-types';
 
-/** Where to look when nothing was confirmed. */
+/** Where to look when nothing was confirmed about an IPA exam. */
 const OFFICIAL_TOP = 'https://www.ipa.go.jp/shiken/';
+/**
+ * IPA's exams, as they read after {@link isIpaExam} normalizes a name.
+ * NOTE: Job-title names keep 「試験」 — other bodies' certifications use the same titles.
+ */
+const IPA_EXAM_NAMES = [
+  '情報処理技術者試験',
+  '情報処理安全確保支援士',
+  'itパスポート',
+  '情報セキュリティマネジメント試験',
+  '基本情報技術者',
+  '応用情報技術者',
+  'itストラテジスト試験',
+  'システムアーキテクト試験',
+  'プロジェクトマネージャ試験',
+  'ネットワークスペシャリスト試験',
+  'データベーススペシャリスト試験',
+  'エンベデッドシステムスペシャリスト試験',
+  'itサービスマネージャ試験',
+  'システム監査技術者',
+];
 /** Japan has no summer time, so a fixed offset gives its calendar day. */
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
@@ -111,12 +131,29 @@ export function withoutScheduleChecks(assumptions: unknown, indexes: unknown): u
   return assumptions.filter((_, i) => !indexes.includes(i));
 }
 
+/**
+ * Whether IPA runs the exam, so that its page is the place to look.
+ *
+ * @param examName - The exam and its round, as the model named it / 試験名と回
+ * @returns True when a word of the name starts with an IPA exam's name / IPAの試験ならtrue
+ */
+function isIpaExam(examName: string): boolean {
+  // Matching word starts, not substrings: 「Salesforce認定システムアーキテクト」 is not IPA's.
+  const words = nameKey(examName)
+    .replace(/マネージャー/g, 'マネージャ')
+    .split(/[\s()\[\]【】「」『』、,:/]+/);
+  return words.some((word) => IPA_EXAM_NAMES.some((name) => word.startsWith(name)));
+}
+
 /** The step the code adds: apply, or go and check the official schedule. */
 function addedStep(
   kind: 'apply' | 'check' | 'next',
   lines: string[],
   dates: { today: Date; isDevelopment?: boolean },
+  examName: string,
 ): DraftStep {
+  // Another body's exam gets no URL: none is known, and IPA's page says nothing about it.
+  const page = isIpaExam(examName) ? `公式ページ（${OFFICIAL_TOP}）` : '試験の実施団体の公式ページ';
   const text = {
     apply: {
       title: '受験を申し込み、試験の日時と会場を予約する',
@@ -129,7 +166,7 @@ function addedStep(
     },
     check: {
       title: '公式の試験日程を確認する',
-      action: `公式ページ（${OFFICIAL_TOP}）で申込期間、試験の実施期間、制度の変更を確認する。`,
+      action: `${page}で申込期間、試験の実施期間、制度の変更を確認する。`,
       done: [
         '申込期間を書き留めた',
         '試験の実施期間を書き留めた',
@@ -139,7 +176,7 @@ function addedStep(
     },
     next: {
       title: '次の回の試験日程を公式ページで確認する',
-      action: `公式ページ（${OFFICIAL_TOP}）で次の回があるかと、ある場合はその日程を確認する。`,
+      action: `${page}で次の回があるかと、ある場合はその日程を確認する。`,
       done: [
         '次の回の有無を書き留めた',
         '次の回の申込期間か、無い場合は無いことを書き留めた',
@@ -157,12 +194,14 @@ function addedStep(
  * @param plan - The drafted steps, milestones and deadline / 下書き
  * @param facts - What the official pages established / 公式ページで確かめた値
  * @param dates - Now and the theme kind / 現在時刻とテーマ種別
+ * @param examName - The exam and its round, to choose where to check / 確認先を選ぶ試験名
  * @returns The corrected plan with its notes / 直した下書きと前提
  */
 export function applyExamRules(
   plan: Omit<ExamPlan, 'notes' | 'scheduleConfirmed'>,
   facts: ExamFacts,
   dates: { today: Date; isDevelopment?: boolean },
+  examName: string,
 ): ExamPlan {
   const today = new Date(dates.today.getTime() + JST_OFFSET_MS).toISOString().slice(0, 10);
   const { application, exam } = facts;
@@ -214,12 +253,12 @@ export function applyExamRules(
 
   const lines = [...foundLines(facts), ...gapLines(facts, ended)];
   if (ended || !application) {
-    steps.unshift(addedStep(ended ? 'next' : 'check', lines, dates));
+    steps.unshift(addedStep(ended ? 'next' : 'check', lines, dates, examName));
   } else {
     // With no application step to take their place, the things are made by added steps.
     const made = replaced.produces ? [`この手順で作る物: ${replaced.produces.join('、')}`] : [];
     steps.unshift({
-      ...addedStep('apply', [...lines, ...made], dates),
+      ...addedStep('apply', [...lines, ...made], dates, examName),
       ...replaced,
       // Marks the step the step limit must never drop.
       examRole: 'application',
