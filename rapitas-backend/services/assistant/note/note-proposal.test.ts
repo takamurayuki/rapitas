@@ -302,7 +302,50 @@ describe('出典の確認', () => {
       page,
     );
     expect(got.map((s) => s.title)).toEqual(['b題/bx 続き', '欄の題', 'c.example']);
-    expect(got[0].url).toBe('https://a.example/%28x%29');
+    expect(got[0].url).toBe('https://a.example/(x)');
+  });
+
+  test('括弧を含む URL は取得した値のまま出典にする', async () => {
+    pages['https://a.example/moved'] = { finalUrl: 'https://a.example/a(b)' };
+    const got = await verifySources(
+      [{ url: 'https://a.example/moved' }, { url: 'https://a.example/c)d(e' }],
+      page,
+    );
+    expect(got.map((s) => s.url)).toEqual(['https://a.example/a(b)', 'https://a.example/c)d(e']);
+  });
+
+  test('括弧と %28 の URL は別の出典になる', async () => {
+    const urls = ['https://a.example/a(b)', 'https://a.example/a%28b%29'];
+    const got = await verifySources(
+      urls.map((url) => ({ url })),
+      page,
+    );
+    expect(got.map((s) => s.url)).toEqual(urls);
+  });
+
+  test('下書きの出典は括弧を書き換えない', async () => {
+    const url = 'https://a.example/a(b)';
+    replies = [reply('本文', { urls: [url] })];
+    const draft = await generateNoteProposal('まとめて');
+    expect(draft.sources[0].url).toBe(url);
+    expect(draft.content).toContain('](https://a.example/a(b))');
+  });
+
+  test.each([
+    // No parentheses, or one level of matched pairs: written as is.
+    [String.raw`https://a.example/plain`, String.raw`https://a.example/plain`],
+    [String.raw`https://a.example/a?q=\x`, String.raw`https://a.example/a?q=\x`],
+    [String.raw`https://a.example/a_(b)`, String.raw`https://a.example/a_(b)`],
+    [String.raw`https://a.example/(a)(b)`, String.raw`https://a.example/(a)(b)`],
+    // Anything else with parentheses would end or garble the destination.
+    [String.raw`https://a.example/a)b`, String.raw`https://a.example/a\)b`],
+    [String.raw`https://a.example/a(b`, String.raw`https://a.example/a\(b`],
+    [String.raw`https://a.example/a)(b`, String.raw`https://a.example/a\)\(b`],
+    [String.raw`https://a.example/a((b))`, String.raw`https://a.example/a\(\(b\)\)`],
+    [String.raw`https://a.example/a?q=\(x)`, String.raw`https://a.example/a?q=\\\(x\)`],
+  ])('出典のリンク先は必要なときだけエスケープする: %s', (url, destination) => {
+    const content = assembleNoteContent([], [{ title: '題', url }]);
+    expect(content.split('\n')).toContain(`- [題](${destination})`);
   });
 
   test('重複、http 以外、取得の例外は載せない', async () => {
