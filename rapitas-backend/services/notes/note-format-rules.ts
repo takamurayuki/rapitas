@@ -14,6 +14,9 @@
 // NOTE: the phone opens only http / https / mailto links and shows Mermaid as
 // code ("図は PC で表示されます"); the desktop draws Mermaid. Raw HTML is shown
 // as text on the phone, so it is ruled out rather than left to each renderer.
+const DIAGRAM_RULE =
+  '- 図は ```mermaid のコードブロックで書く（PC では図として描かれ、スマホではコードのまま表示される）';
+
 const SHARED_RULES = [
   '- 強調は **太字** を使う',
   '- 箇条書きは「- 」、番号付きの手順は「1. 」で書く',
@@ -21,17 +24,27 @@ const SHARED_RULES = [
   '- コードは ``` で囲む。言語名を付けてよい（例: ```ts）',
   '- リンクは [文言](https://...) の形で、http または https の URL にする',
   '- 引用は行頭に「> 」を付ける',
-  '- 図は ```mermaid のコードブロックで書く（PC では図として描かれ、スマホではコードのまま表示される）',
+  DIAGRAM_RULE,
   '- 生の HTML（<br>・<div>・<span> など）は使わない。改行は空行か箇条書きで表す',
   '- 特定の画面でしか効かない書き方（脚注、数式、色や文字サイズの指定、絵文字のショートコード）は使わない',
 ];
 
-/** Rules for a note body written as a whole. / ノート本文全体を書くときの書式 */
-export const NOTE_MARKDOWN_FORMAT_RULES = [
+const BODY_RULES = [
   'ノートの書式（PC とスマホの両方で同じように表示される Markdown の範囲で書く）:',
   '- 見出しは ## と ### を使う（# は使わない。ノートのタイトルは別に付く）',
   ...SHARED_RULES,
-].join('\n');
+];
+
+/** Rules for a note body written as a whole. / ノート本文全体を書くときの書式 */
+export const NOTE_MARKDOWN_FORMAT_RULES = BODY_RULES.join('\n');
+
+/**
+ * The same rules for a note whose diagrams arrive as separate parts: telling the
+ * model to fence them in the text too would show each diagram twice.
+ */
+export const NOTE_PARTS_FORMAT_RULES = BODY_RULES.filter((rule) => rule !== DIAGRAM_RULE).join(
+  '\n',
+);
 
 /**
  * Rules for a chat reply, which can be saved as a note as-is. The saved note

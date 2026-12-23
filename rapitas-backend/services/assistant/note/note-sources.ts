@@ -2,9 +2,9 @@
  * NoteSources
  *
  * Which URLs a note may cite (only a page the server could fetch), and how the
- * note is put together from the reply's fields.
+ * note is put together from the reply's parts.
  * Not responsible for whether a page supports what the note says, and never
- * reads or edits the body: a URL the model wrote there stays as written.
+ * reads or edits a markdown part: a URL the model wrote there stays as written.
  */
 import { fetchPage, type PageResult } from '../../ai/page-reading/page-fetcher';
 
@@ -16,6 +16,9 @@ export interface NoteSourceLink {
   title: string;
   url: string;
 }
+
+/** One part of a note, in the order the model wrote it. */
+export type NoteBlock = { type: 'markdown'; text: string } | { type: 'mermaid'; code: string };
 
 /** A citation as the model offered it, not yet checked. */
 export interface OfferedSource {
@@ -93,23 +96,22 @@ export function buildSourcesSection(sources: readonly NoteSourceLink[]): string 
 }
 
 /**
- * The saved note: the citation section, the diagrams, then the model's text as
- * written.
+ * The saved note: the citation section, then the model's parts in its order, so
+ * each diagram stays next to the text that explains it.
  *
- * NOTE: the body is never read or edited. Everything the server adds goes in
- * front of it, so a fence the body leaves open cannot swallow any of it.
+ * NOTE: markdown parts are never read or edited. A fence one of them leaves open
+ * runs into the next diagram; the prompt asks the model to close its own.
  *
- * @param body - The model's body / モデルが書いた本文
+ * @param blocks - The reply's parts / 返事の部品
  * @param sources - The verified pages / 確認できたページ
- * @param diagrams - Mermaid code, one entry per diagram / 図ごとの mermaid コード
  * @returns The note content / ノートの内容
  */
 export function assembleNoteContent(
-  body: string,
+  blocks: readonly NoteBlock[],
   sources: readonly NoteSourceLink[],
-  diagrams: readonly string[] = [],
 ): string {
-  const fences = diagrams.map((code) => `\`\`\`mermaid\n${code}\n\`\`\``);
-  const figures = fences.length > 0 ? [`## 図\n\n${fences.join('\n\n')}`] : [];
-  return `${[buildSourcesSection(sources), ...figures, '---'].join('\n\n')}\n\n${body}`;
+  const parts = blocks.map((block) =>
+    block.type === 'markdown' ? block.text : `\`\`\`mermaid\n${block.code}\n\`\`\``,
+  );
+  return [buildSourcesSection(sources), '---', ...parts].join('\n\n');
 }
