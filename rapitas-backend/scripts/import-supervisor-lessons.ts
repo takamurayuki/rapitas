@@ -4,7 +4,7 @@
  *
  * CLI for the supervisor's operating lessons (task 1606, operator decision
  * D1-2): imports a JSON file of lessons into KnowledgeEntry, or revokes one.
- * バックエンドの教訓 API を使う。接続先は RAPITAS_API_URL で指定できる。
+ * バックエンドの教訓 API を使う。接続先は RAPITAS_API_URL で指定できる（ループバックのみ）。
  *
  * Usage:
  *   bun scripts/import-supervisor-lessons.ts <lessons.json>
@@ -83,7 +83,19 @@ export function readLessonsFile(path: string): unknown[] {
   throw new Error('expected an array or { "lessons": [...] }');
 }
 
-/** UTF-8 の教訓を取込または取消の API に送信する。 */
+// `URL.hostname` keeps the brackets on IPv6 literals, hence `[::1]`.
+const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/**
+ * UTF-8 の教訓を取込または取消の API に送信する。
+ *
+ * @param args - CLI arguments / CLI の引数
+ * @param request - fetch implementation / 送信に使う fetch
+ * @param base - API base URL, loopback only / 接続先（ループバックのみ）
+ * @param token - API token / API トークン
+ * @returns Exit status and response body / 終了コードと応答
+ * @throws {Error} When the lessons are invalid or the host is not loopback / 不正な教訓・外部の送信先
+ */
 export async function sendLessonRequest(
   args: string[],
   request: typeof fetch = fetch,
@@ -102,7 +114,12 @@ export async function sendLessonRequest(
     if (!file) return { status: 2 };
     body = JSON.stringify({ lessons: validateLessons(readLessonsFile(file)) });
   }
-  const response = await request(new URL(path, base), {
+  const url = new URL(path, base);
+  // The lessons and the API token must not leave this machine, whatever RAPITAS_API_URL says.
+  // Only the hostname goes into the message: a full URL may carry credentials.
+  if (!LOOPBACK_HOSTNAMES.has(url.hostname))
+    throw new Error(`refusing to send to a non-loopback host: ${url.hostname}`);
+  const response = await request(url, {
     method: 'POST',
     headers: {
       'X-Rapitas-Source': 'supervisor',
