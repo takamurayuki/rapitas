@@ -712,6 +712,11 @@ services/workflow/auto-run/backlog-promoter-execute.ci-red.test.ts
 services/goals/milestone-confirm-notice.test.ts
 src/services/behavior-scheduler.milestone-notice.test.ts
 
+# task 2249: certification roadmaps follow the official schedule
+services/assistant/research-official.test.ts
+services/assistant/roadmap-draft.exam.test.ts
+services/assistant/roadmap-draft.exam-cap.test.ts
+services/assistant/roadmap-artifacts.test.ts
 # task 2250: 人が進めるゴールのタスクの期限と次の一手の知らせ
 services/goals/goal-task-notice.test.ts
 services/goals/goal-task-notice.completion.test.ts

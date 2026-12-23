@@ -16,7 +16,7 @@
  * Not responsible for asking — see `roadmap-draft.ts`.
  */
 import { MAX_ROADMAP_STEPS, MAX_ROADMAP_QUESTIONS, type NamedRef } from './roadmap-prompts';
-import type { Placement, RoadmapQuestion, RoadmapStep } from './roadmap-types';
+import type { DraftStep, Placement, RoadmapQuestion } from './roadmap-types';
 import {
   composeDescription,
   criteriaFromDescription,
@@ -40,7 +40,13 @@ export interface RawDraft {
   deadlineInDays?: unknown;
   assumptions?: unknown;
   comparisonAxes?: unknown;
+  /** The exam and round, only for a certification goal. */
+  examName?: unknown;
 }
+
+/** Most things one step may name as used or made, and their length. */
+const MAX_ARTIFACTS = 3;
+const MAX_ARTIFACT_NAME = 40;
 
 /** Ten years out. Past this a day count is a misread, not a plan. */
 const MAX_DAYS_OUT = 3650;
@@ -137,16 +143,19 @@ export function resolvePlacement(
 export function resolveSteps(
   raw: unknown,
   dates: { today: Date; deadlineInDays?: number; isDevelopment?: boolean },
-): RoadmapStep[] {
+): DraftStep[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .map((s): RoadmapStep | null => {
+    .map((s): DraftStep | null => {
       const step = (s ?? {}) as {
         title?: unknown;
         description?: unknown;
         action?: unknown;
         done?: unknown;
         dueInDays?: unknown;
+        uses?: unknown;
+        produces?: unknown;
+        exam?: unknown;
       };
       const title = asText(step.title, MAX_TITLE);
       if (!title) return null;
@@ -186,6 +195,8 @@ export function resolveSteps(
             // not a plan: the step's date is what is wrong, not the deadline.
             dayAfter(dates.today, Math.min(due, dates.deadlineInDays))
           : undefined;
+      const uses = artifactNames(step.uses);
+      const produces = artifactNames(step.produces);
 
       return {
         title,
@@ -196,10 +207,22 @@ export function resolveSteps(
         criteriaItems: proposed.items,
         criteriaQuality: proposed.quality,
         ...(dated ? { dueDate: dated } : {}),
+        ...(uses.length > 0 ? { uses } : {}),
+        ...(produces.length > 0 ? { produces } : {}),
+        ...(step.exam === 'application' ? { examRole: 'application' as const } : {}),
       };
     })
-    .filter((s): s is RoadmapStep => s !== null)
+    .filter((s): s is DraftStep => s !== null)
     .slice(0, MAX_ROADMAP_STEPS);
+}
+
+/** The named things a step uses or makes. */
+function artifactNames(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((name) => asText(name, MAX_ARTIFACT_NAME))
+    .filter((name): name is string => !!name)
+    .slice(0, MAX_ARTIFACTS);
 }
 
 /**
