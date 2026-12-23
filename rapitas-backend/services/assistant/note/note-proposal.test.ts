@@ -229,7 +229,7 @@ describe('下書きの返事の欄', () => {
     replies = [fenced.replace(/\n/g, '\r\n')];
     const draft = await generateNoteProposal('まとめて');
     expect(draft.title).toBe('題');
-    const code = DIAGRAM.replace('\n', '\r\n');
+    const code = DIAGRAM.replace(/\n/g, '\r\n');
     expect(
       draft.content.endsWith(`---\n\n## 見出し\r\n本文\n\n\`\`\`mermaid\n${code}\n\`\`\``),
     ).toBe(true);
