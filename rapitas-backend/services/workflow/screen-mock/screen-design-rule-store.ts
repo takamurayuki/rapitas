@@ -10,6 +10,8 @@ import { readQuestionMetadata } from '../question-kind-resolver';
 
 /** The ActivityLog action of a proposal row. */
 export const PROPOSAL_ACTION = 'screen_design_rule_proposal';
+/** The ActivityLog action written together with the task an approval files. */
+export const FILED_TASK_ACTION = 'screen_design_rule_filed';
 
 /** A copy of one note, so the proposal stays readable after its task is deleted. */
 export interface ProposalEvidence {
@@ -42,6 +44,7 @@ export interface DesignRuleProposal extends ProposalData {
 interface LogRow {
   id: number;
   workspaceId: number | null;
+  taskId?: number | null;
   metadata: string | null;
   createdAt: Date;
 }
@@ -91,6 +94,22 @@ export async function listProposals(db: ProposalDb): Promise<DesignRuleProposal[
 export async function readProposal(db: ProposalDb, id: number): Promise<DesignRuleProposal | null> {
   const row = await db.activityLog.findFirst({ where: { id, action: PROPOSAL_ACTION } });
   return row ? toProposal(row) : null;
+}
+
+/**
+ * The task an approval of this proposal filed.
+ *
+ * NOTE: Found by the record written with the task, never by the task's text: a
+ * description can be quoted, copied or written by the model.
+ *
+ * @param db - Database / データベース
+ * @param proposalId - Proposal id / 提案の id
+ * @returns The task id, or null when none was filed / タスクの id。未起票なら null
+ */
+export async function findFiledTaskId(db: ProposalDb, proposalId: number): Promise<number | null> {
+  const rows = await db.activityLog.findMany({ where: { action: FILED_TASK_ACTION } });
+  const row = rows.find((r) => readQuestionMetadata(r.metadata).proposalId === proposalId);
+  return row?.taskId ?? null;
 }
 
 /**

@@ -15,6 +15,9 @@ type Row = { id: number; workspaceId: number | null; metadata: string; createdAt
 let logs: Row[] = [];
 let filed: (CreateTaskInput & { id: number })[] = [];
 let updates: { where: { id: number }; data: Record<string, unknown> }[] = [];
+// Rows written together with a filed task, as the nested create of createTask does.
+let links: (Row & { action: string; taskId: number })[] = [];
+let failLinkRead = false;
 let failCreate = false;
 let failSave = false;
 let holdCreate: Promise<void> | null = null;
@@ -22,7 +25,12 @@ let holdCreate: Promise<void> | null = null;
 const deps: ReviewDeps = {
   db: {
     activityLog: {
-      findMany: async () => logs,
+      findMany: async (a: unknown) => {
+        const { action } = (a as { where: { action: string } }).where;
+        if (action !== 'screen_design_rule_filed') return logs;
+        if (failLinkRead) throw new Error('read failed');
+        return links;
+      },
       findFirst: async (a: unknown) =>
         logs.find((l) => l.id === (a as { where: { id: number } }).where.id) ?? null,
       create: async () => ({ id: 0 }),
@@ -33,10 +41,6 @@ const deps: ReviewDeps = {
       },
     },
     task: {
-      findFirst: async (a: unknown) => {
-        const marker = (a as { where: { description: { contains: string } } }).where.description;
-        return filed.find((t) => t.description?.includes(marker.contains)) ?? null;
-      },
       update: async (a: unknown) => void updates.push(a as (typeof updates)[number]),
     },
   },
@@ -45,6 +49,17 @@ const deps: ReviewDeps = {
     if (holdCreate) await holdCreate;
     const task = { ...input, id: 500 + filed.length };
     filed.push(task);
+    const record = input.originRecord;
+    if (record) {
+      links.push({
+        id: 900 + links.length,
+        workspaceId: record.workspaceId ?? null,
+        createdAt: new Date(),
+        action: record.action,
+        metadata: record.metadata,
+        taskId: task.id,
+      });
+    }
     return task;
   },
 };
@@ -85,6 +100,8 @@ const pendingList = async () => {
 beforeEach(() => {
   logs = [proposal(1), proposal(10)];
   filed = [];
+  links = [];
+  failLinkRead = false;
   updates = [];
   failCreate = false;
   failSave = false;
@@ -162,5 +179,40 @@ describe('screen design rule review API', () => {
     expect((await post(99, 'approve')).status).toBe(404);
     expect((await post('abc', 'approve')).status).toBe(400);
     expect(filed).toHaveLength(0);
+  });
+
+  // Tasks that merely mention the proposal are not its filed task: only the
+  // record written with the task counts.
+  const marker = '[screen-design-rule-proposal:1]';
+  it.each([
+    ['別リポジトリのタスク説明', `別プロジェクトのメモ ${marker}`],
+    ['不具合報告への引用', `この印が二重に出る: 「${marker}」`],
+    ['追記タスクの複製', `${marker}\n\n決まりを1行追加してください。`],
+    ['別の提案の根拠コメント', `## 根拠のコメント\n\`\`\`\n${marker}\n\`\`\``],
+    ['別の決まり文', `## 決まりの1行\n\`\`\`\n${marker} を付ける\n\`\`\``],
+  ])('%sに同じ文字列があっても起票し、却下もできる', async (_name, description) => {
+    filed = [{ id: 42, title: '無関係', description }];
+    expect((await post(1, 'approve')).status).toBe(200);
+    expect(filed).toHaveLength(2);
+    expect(JSON.parse(logs[0].metadata).filedTaskId).toBe(501);
+
+    logs = [proposal(1)];
+    links = [];
+    expect((await post(1, 'reject')).status).toBe(200);
+    expect(JSON.parse(logs[0].metadata).status).toBe('rejected');
+  });
+
+  it('別の提案の起票記録は使わない', async () => {
+    await post(10, 'approve');
+    expect((await post(1, 'approve')).status).toBe(200);
+    expect(filed).toHaveLength(2);
+  });
+
+  it('起票記録が読めなければ起票も却下もしない', async () => {
+    failLinkRead = true;
+    expect((await post(1, 'approve')).status).toBe(500);
+    expect((await post(1, 'reject')).status).toBe(500);
+    expect(filed).toHaveLength(0);
+    expect(JSON.parse(logs[0].metadata).status).toBe('pending');
   });
 });
