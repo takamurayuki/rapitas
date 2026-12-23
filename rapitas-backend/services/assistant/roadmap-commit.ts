@@ -16,6 +16,9 @@
  * it belongs to — so "make a theme" and "make a project" are two decisions
  * the plan answers separately.
  *
+ * The one link made between them: a theme with no default goal (#2225) takes
+ * the goal the plan files under, so later tasks in the theme reach it too.
+ *
  * Each task is created together with its TaskCompanion row (one insert), so
  * when the loop stops partway every task it did make is still accompanied.
  *
@@ -28,6 +31,7 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { createTask } from '../task/task-mutations';
+import { writeWithGoal } from '../task/task-theme-goal';
 import { normalizeCriteria } from './criteria-text';
 import { promoteNoneToGoal } from './roadmap-goal-rule';
 
@@ -149,6 +153,25 @@ async function createMilestones(
 }
 
 /**
+ * Make the plan's goal the theme's default, only while the theme has none.
+ * A failed write is logged and swallowed.
+ *
+ * @param themeId - The theme the tasks go into / タスクを入れるテーマ
+ * @param projectId - The goal the plan files under / 計画のゴール
+ */
+async function adoptThemeGoal(themeId: number, projectId: number): Promise<void> {
+  try {
+    // NOTE: The condition lives in the write, so a default set meanwhile is never overwritten.
+    await writeWithGoal(prisma, projectId, (db) =>
+      db.theme.updateMany({ where: { id: themeId, projectId: null }, data: { projectId } }),
+    );
+  } catch (err) {
+    // The roadmap is worth more than the default; it can be set on the theme screen.
+    logger.warn({ err, themeId, projectId }, 'theme default goal not set');
+  }
+}
+
+/**
  * Create the theme, project, milestones and tasks an approved plan describes.
  *
  * @param plan - Exactly what the user confirmed / ユーザーが承認した計画
@@ -173,6 +196,8 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
   // Before any task, so a task is never filed under a milestone that does not exist yet.
   const milestoneIds =
     projectId !== null ? await createMilestones(projectId, plan.milestones ?? []) : [];
+  // Before any task too, so a roadmap that stops partway still leaves the default.
+  if (themeId !== null && projectId !== null) await adoptThemeGoal(themeId, projectId);
 
   const taskIds: number[] = [];
   let failedAfter: number | null = null;

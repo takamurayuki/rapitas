@@ -24,7 +24,8 @@
  */
 import { sendAIMessage } from '../../utils/ai-client';
 import { createLogger } from '../../config/logger';
-import { classifyByRule } from './status/status-intent';
+import { classifyByRule, classifyForNoteClient, isNoteRequest } from './status/status-intent';
+import { NOTE_ROUTE_PROMPT } from './note/note-route-prompt';
 import { replaceUrls, stripUrls } from '../ai/page-reading/url-extraction';
 import { startIntentShadow } from './shadow/intent-shadow';
 
@@ -50,11 +51,11 @@ export const ROUTABLE_INTENTS = [
 
 /**
  * Destinations only the rules reach (task 1604): the status answer, the reply
- * card and the operation card. Never offered to the model, and returned only
- * to a client that says it can draw them (`acceptsIntents`) — the mobile app
- * does not send that and keeps the eight destinations it knows.
+ * card, the operation card and the note draft. Returned only to a client that says it can
+ * draw them (`acceptsIntents`) — the mobile app does not send that and keeps the eight
+ * destinations it knows. Of these, only `note` is also offered to the model.
  */
-export const RULE_INTENTS = ['status', 'reply', 'operate'] as const;
+export const RULE_INTENTS = ['status', 'reply', 'operate', 'note'] as const;
 
 export type RuleIntent = (typeof RULE_INTENTS)[number];
 
@@ -159,6 +160,7 @@ const RULE_REASON: Record<RuleIntent | 'change' | 'create', string> = {
   status: '状況の問い合わせと判断しました。',
   reply: '質問への回答の依頼と判断しました。',
   operate: 'タスクの操作の依頼と判断しました。',
+  note: 'ノートにまとめる依頼と判断しました。',
   change: '優先度の変更の依頼と判断しました。',
   create: '起票の依頼と判断しました。',
 };
@@ -210,7 +212,13 @@ export async function routeIntent(
   // Only for a client that can draw the new cards, so a client that cannot
   // (mobile) sees exactly the routing it had before.
   if (acceptsIntents && acceptsIntents.length > 0) {
-    const rule = classifyByRule(utterance);
+    // Before the other rules: "CI の仕組みをノートに…" must not become a status answer.
+    const takesNote = acceptsIntents.includes('note');
+    if (takesNote && isNoteRequest(utterance)) {
+      logger.info({ utterance, intent: 'note' }, 'routed by rule');
+      return { intent: 'note', reason: RULE_REASON.note };
+    }
+    const rule = takesNote ? classifyForNoteClient(utterance) : classifyByRule(utterance);
     if (
       rule &&
       (rule.intent === 'change' || rule.intent === 'create' || acceptsIntents.includes(rule.intent))
@@ -232,13 +240,16 @@ export async function routeIntent(
     : 'いまタスクは開かれていません。consult は選べません。';
 
   const userContent = `${context}\n\n入力:\n${replaceUrls(utterance, '(リンク)')}`;
+  const offersNote = acceptsIntents?.includes('note') ?? false;
+  const systemPrompt = offersNote ? `${SYSTEM_PROMPT}${NOTE_ROUTE_PROMPT}` : SYSTEM_PROMPT;
+  const allowed: readonly string[] = offersNote ? [...ROUTABLE_INTENTS, 'note'] : ROUTABLE_INTENTS;
   let raw: RawRoute | null = null;
   let primaryMs = 0;
   try {
     const startedAt = performance.now();
     const response = await sendAIMessage({
       provider: 'ollama',
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt,
       maxTokens: 256,
       messages: [{ role: 'user', content: userContent }],
     });
@@ -250,19 +261,19 @@ export async function routeIntent(
   }
   // Not awaited and records only: the local model's answer never decides (task 1628).
   startIntentShadow({
-    systemPrompt: SYSTEM_PROMPT,
+    systemPrompt,
     userContent,
     primaryRaw: raw,
     primaryMs,
     hasOpenTask,
-    allowed: ROUTABLE_INTENTS,
+    allowed,
     parse: extractJson,
   });
   if (!raw) return null;
 
   const intent = raw.intent;
   if (typeof intent !== 'string') return null;
-  if (!(ROUTABLE_INTENTS as readonly string[]).includes(intent)) {
+  if (!allowed.includes(intent)) {
     // Covers "unknown" and anything invented. Both mean the same thing here:
     // leave the tabs to it.
     logger.info({ intent, utterance }, 'no destination');

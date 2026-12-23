@@ -17,6 +17,7 @@
  */
 import { MAX_ROADMAP_STEPS, MAX_ROADMAP_QUESTIONS, type NamedRef } from './roadmap-prompts';
 import type { DraftStep, Placement, RoadmapQuestion } from './roadmap-types';
+import { matchRecommendation } from './roadmap-recommendation';
 import {
   composeDescription,
   criteriaFromDescription,
@@ -266,15 +267,16 @@ export function resolveQuestions(raw: unknown): RoadmapQuestion[] {
       // One option is not a choice, and none is a free-text box the house
       // rules rule out.
       if (!question || options.length < 2) return null;
+      const shown = options.slice(0, 4);
+      const proposed = asText(item.recommended, MAX_OPTION);
+      const recommended = proposed ? matchRecommendation(proposed, shown) : undefined;
+      // A reason with no recommendation would argue for a choice nobody can see.
+      const reason = recommended ? asText(item.recommendedReason, MAX_BODY) : undefined;
       return {
         question,
-        options: options.slice(0, 4),
-        ...(asText(item.recommended, MAX_OPTION)
-          ? { recommended: asText(item.recommended, MAX_OPTION) }
-          : {}),
-        ...(asText(item.recommendedReason, MAX_BODY)
-          ? { recommendedReason: asText(item.recommendedReason, MAX_BODY) }
-          : {}),
+        options: shown,
+        ...(recommended ? { recommended } : {}),
+        ...(reason ? { recommendedReason: reason } : {}),
       };
     })
     .filter((q): q is RoadmapQuestion => q !== null)
