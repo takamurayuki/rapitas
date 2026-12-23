@@ -13,7 +13,7 @@ import { isLocalLLMEnabled } from '../../local-llm/local-llm-manager';
 import { NoteDraftUnavailableError, resolveNoteDraftTitle } from '../../notes/note-draft';
 import { NOTE_PARTS_FORMAT_RULES } from '../../notes/note-format-rules';
 import { prepareNewMarkdownContent } from '../../notes/inline-html';
-import { scopeWhere } from '../../notes/note-scope';
+import { themeScopeWhere } from '../../notes/placement/placement-scope';
 import { parseReply, type DraftReply } from './note-reply';
 import { assembleNoteContent, verifySources, type NoteSourceLink } from './note-sources';
 
@@ -185,7 +185,7 @@ export async function resolveNotePlacement(goalId?: number): Promise<number | nu
   // NOTE: an undefined projectId would drop the condition and match any theme.
   if (goalId === undefined) return null;
   const themes = await prisma.theme.findMany({
-    where: { projectId: goalId, ...scopeWhere() },
+    where: { projectId: goalId, ...themeScopeWhere() },
     select: { id: true },
     take: 2,
   });

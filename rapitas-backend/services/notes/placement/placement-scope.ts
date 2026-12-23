@@ -7,6 +7,12 @@
  * request's workspace (NULL matches only NULL). A miss and a row in another
  * workspace are the same answer, so nothing leaks about other workspaces.
  *
+ * NOTE: One exception, for themes only: a session-less request also reaches a
+ * theme linked to a goal (`projectId`) in any workspace. Screen requests carry
+ * no workspace while goal themes do, so a note asked for on a goal's screen
+ * would otherwise never reach the goal's theme. A request with a session is
+ * not widened.
+ *
  * Also the background rule: a job reads a row without scope, takes the row's
  * own workspaceId as its membership, and does the rest inside that workspace.
  *
@@ -30,6 +36,35 @@ export interface Owned {
  */
 export function belongsTo(row: Owned | null | undefined, workspaceId: number | null): boolean {
   return !!row && (row.workspaceId ?? null) === workspaceId;
+}
+
+/**
+ * The `where` fragment for the themes the request can reach (see the header's
+ * exception). Every theme query of the placement path uses this one rule, so a
+ * theme that can be saved to is also the one displayed.
+ *
+ * @param ws - The request's workspace / リクエストのワークスペース
+ * @returns The condition / テーマの範囲条件
+ */
+export function themeScopeWhere(ws: number | null = requestWorkspaceId()) {
+  return ws === null
+    ? { OR: [{ workspaceId: null }, { projectId: { not: null } }] }
+    : { workspaceId: ws };
+}
+
+/**
+ * Whether a fetched theme is within reach of the request's workspace — the
+ * row-side form of themeScopeWhere.
+ *
+ * @param row - The theme with `projectId`, or null / 取得したテーマ
+ * @param ws - The request's workspace / リクエストのワークスペース
+ * @returns true when it is in scope / 範囲内なら true
+ */
+export function isThemeInScope(
+  row: (Owned & { projectId?: number | null }) | null | undefined,
+  ws: number | null,
+): boolean {
+  return belongsTo(row, ws) || (ws === null && row?.projectId != null);
 }
 
 /**
@@ -107,7 +142,7 @@ export type PlacementTargetModel = 'theme' | 'category' | 'noteFolder';
 
 /**
  * Whether a placement target (theme, category, folder) is in the request's
- * workspace.
+ * workspace; a theme follows isThemeInScope.
  *
  * @param db - Client or transaction / クライアント
  * @param model - Which table / 対象の表
@@ -123,9 +158,11 @@ export async function isTargetInScope(
   const delegate = db[model] as unknown as {
     findFirst: (args: unknown) => Promise<Owned | null>;
   };
+  // NOTE: only Theme has a `projectId` column; selecting it elsewhere fails in Prisma.
+  const isTheme = model === 'theme';
   const row = await delegate.findFirst({
-    where: { id, workspaceId: ws },
-    select: { id: true, workspaceId: true },
+    where: { id, ...(isTheme ? themeScopeWhere(ws) : { workspaceId: ws }) },
+    select: { id: true, workspaceId: true, ...(isTheme ? { projectId: true } : {}) },
   });
-  return belongsTo(row, ws);
+  return isTheme ? isThemeInScope(row, ws) : belongsTo(row, ws);
 }
