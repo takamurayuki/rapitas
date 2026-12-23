@@ -322,6 +322,13 @@ describe('ノートの依頼', () => {
     expect(sent).toHaveLength(1);
   });
 
+  // No fallback to the rules: a failed model call leaves the sentence to the conversation.
+  test('場面2: モデルが失敗したら規則に戻さず null', async () => {
+    reply = new Error('timeout');
+    expect(await routeIntent(DIAGRAM, false, WEB)).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
   test('状況の規則に一致する語があってもノートの依頼はノートにする', async () => {
     reply = says('note');
     expect((await routeIntent('CI の仕組みをノートにまとめて', false, WEB))?.intent as string).toBe(
