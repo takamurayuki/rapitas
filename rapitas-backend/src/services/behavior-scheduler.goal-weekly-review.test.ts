@@ -9,7 +9,7 @@ import { describe, it, expect, mock, afterEach, setSystemTime } from 'bun:test';
 const noop = async () => undefined;
 
 const records: Array<{ projectId: number; metadata: string }> = [];
-const notices: Array<{ type: string; link?: string }> = [];
+const notices: Array<{ type: string; link?: string; message: string }> = [];
 let taskWrites = 0;
 const write = async () => {
   taskWrites++;
@@ -34,9 +34,23 @@ const goal = {
   ],
 };
 
+// Returned only when selected, so a missing relation in the store's select fails here.
+const study = {
+  studyConfig: {
+    kindsJson: JSON.stringify([{ id: 'a', name: '科目A', passingScore: 60, maxScore: 100 }]),
+  },
+  studyResults: [{ id: 1, kindId: 'a', score: 62, solvedOn: '2026-12-10' }],
+};
+const findGoals = async ({ select }: { select: Record<string, unknown> }) => [
+  {
+    ...goal,
+    ...Object.fromEntries(Object.entries(study).filter(([key]) => key in select)),
+  },
+];
+
 mock.module('../../config/database', () => ({
   prisma: {
-    project: { findMany: async () => [goal] },
+    project: { findMany: findGoals },
     task: { findMany: async () => [], update: write, updateMany: write },
     activityLog: {
       findMany: async () => records,
@@ -49,7 +63,7 @@ mock.module('../../config/database', () => ({
   },
 }));
 mock.module('../../services/communication/notification-service', () => ({
-  createNotification: async (params: { type: string; link?: string }) => {
+  createNotification: async (params: { type: string; link?: string; message: string }) => {
     notices.push(params);
   },
   notifyTaskCompleted: noop,
@@ -115,6 +129,8 @@ describe('BehaviorScheduler goal weekly review wiring', () => {
     expect(notices.filter((n) => n.type === 'goal_weekly_review')).toEqual([
       expect.objectContaining({ link: '/goals/detail?id=3' }),
     ]);
+    const message = notices.find((n) => n.type === 'goal_weekly_review')?.message;
+    expect(message).toEndWith('\n科目A: 直近62点（合格ライン60点）');
     expect(records).toHaveLength(1);
     expect(JSON.parse(records[0].metadata).draft.changes).toHaveLength(1);
     expect(taskWrites).toBe(0);

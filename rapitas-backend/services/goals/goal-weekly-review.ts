@@ -2,7 +2,8 @@
  * goal-weekly-review
  *
  * Once a week, tells the person how each goal they run themselves is going and,
- * when tasks are overdue, saves a draft that re-spreads the due dates. Never
+ * when tasks are overdue, saves a draft that re-spreads the due dates. A goal
+ * with study kinds also gets one line per kind with the latest score. Never
  * changes a task: applying the draft is goal-reschedule-confirm's job.
  */
 import { createLogger } from '../../config/logger';
@@ -14,6 +15,8 @@ import {
   weekStartInstant,
   type ReschedulePlan,
 } from './goal-reschedule-plan';
+import { isRecord, isStudyInt, parseStoredList, type StudyKind } from './goal-study-config';
+import { summarizeStudy } from './goal-study-summary';
 
 const log = createLogger('services:goals:goal-weekly-review');
 
@@ -40,6 +43,8 @@ export interface ReviewGoal {
   workspaceId: number | null;
   tasks: ReviewTask[];
   milestones: Array<{ status: string; dueDate: Date | null }>;
+  studyConfig?: { kindsJson: string } | null;
+  studyResults?: Array<{ id: number; kindId: string; score: number; solvedOn: string }>;
 }
 
 /** What one weekly record holds; `draft` exists only when something is overdue. */
@@ -111,6 +116,38 @@ function reviewOf(goal: ReviewGoal, now: Date): ReviewMetadata | null {
   };
 }
 
+function isStudyKind(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.name === 'string' &&
+    isStudyInt(value.passingScore, 0)
+  );
+}
+
+/** One line per study kind, or none when the stored config cannot be read. */
+function studyLines(goal: ReviewGoal): string[] {
+  if (!goal.studyConfig) return [];
+  try {
+    const kinds = parseStoredList<StudyKind>(goal.studyConfig.kindsJson);
+    // A broken element would otherwise be announced as "undefined: ...".
+    if (!kinds.every(isStudyKind)) throw new Error('Stored study kind is malformed');
+    const results = (goal.studyResults ?? []).map((r) => ({ ...r, taskId: null, mistakes: [] }));
+    return summarizeStudy({ kinds, fields: [] }, results).map((kind) => {
+      const name = kind.name.replace(/\r\n|[\r\n\u2028\u2029]/g, ' ');
+      const latest = kind.recent[0];
+      const score = latest ? `直近${latest.score}点` : kind.statusText;
+      return `${name}: ${score}（合格ライン${kind.passingScore}点）`;
+    });
+  } catch (err) {
+    log.error(
+      { err, goalId: goal.id },
+      '[goal-weekly-review] Unreadable study data; lines omitted',
+    );
+    return [];
+  }
+}
+
 async function sendReview(
   goal: ReviewGoal,
   now: Date,
@@ -121,6 +158,8 @@ async function sendReview(
   if (!review) return;
   const link = `/goals/detail?id=${goal.id}`;
   const since = new Date();
+  // Built before recording: a throw after it would lose the week's notice.
+  const lines = studyLines(goal);
   // Recorded before sending: a crash in between loses one notice, never doubles it.
   const recordId = await store.record(goal.id, goal.workspaceId, review, now);
   const summary = `「${shorten(goal.name)}」期限を過ぎた未完了${review.overdueCount}件、今週の完了${review.completedCount}件。`;
@@ -128,7 +167,9 @@ async function sendReview(
     await notify({
       type: REVIEW_TYPE,
       title: '今週の振り返り',
-      message: review.draft ? `${summary}組み直しの案を確認できます` : summary,
+      message: [review.draft ? `${summary}組み直しの案を確認できます` : summary, ...lines].join(
+        '\n',
+      ),
       link,
       metadata: {
         goalId: goal.id,
