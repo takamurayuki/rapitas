@@ -140,7 +140,7 @@ export function withoutScheduleChecks(assumptions: unknown, indexes: unknown): u
 function isIpaExam(examName: string): boolean {
   // Matching word starts, not substrings: 「Salesforce認定システムアーキテクト」 is not IPA's.
   const words = nameKey(examName)
-    .replaceAll('マネージャー', 'マネージャ')
+    .replace(/マネージャー/g, 'マネージャ')
     .split(/[\s()\[\]【】「」『』、,:/]+/);
   return words.some((word) => IPA_EXAM_NAMES.some((name) => word.startsWith(name)));
 }
