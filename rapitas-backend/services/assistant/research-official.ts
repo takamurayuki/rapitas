@@ -20,11 +20,12 @@ const logger = createLogger('assistant-research-official');
 /** Hosts a lookup may reach, compared whole. */
 const OFFICIAL_HOSTS = new Set(['www.ipa.go.jp', 'ipa.go.jp']);
 
-/** Pages read for an exam: schedule, then the two notices about the new system. */
+/** Pages read for an exam: schedule, the two notices about the new system, how to apply. */
 export const OFFICIAL_PAGES = [
   'https://www.ipa.go.jp/shiken/2026/ap_koudo_sc_kikan.html',
   'https://www.ipa.go.jp/shiken/minaoshi/index.html',
   'https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20261222.html',
+  'https://www.ipa.go.jp/shiken/2026/r08kou_exam.html',
 ] as const;
 
 const EXTRACT_TIMEOUT_MS = 60_000;
@@ -41,6 +42,8 @@ export interface ExamFacts {
   /** Spans every sitting (科目A・B): the end is the latest one. */
   exam?: OfficialPeriod;
   finalRound?: { quote: string; sourceUrl: string };
+  /** A rule of the reservation made when applying, e.g. both subjects at once. */
+  booking?: { quote: string; sourceUrl: string };
 }
 
 const SYSTEM_PROMPT = `あなたは公式ページの本文から、指定された試験の記述をそのまま抜き出す係です。
@@ -49,13 +52,15 @@ const SYSTEM_PROMPT = `あなたは公式ページの本文から、指定され
 - application は申込受付期間。開始日と終了日の両方を含む部分を抜き出す。
 - exam は試験の実施期間。科目ごとに分かれていれば全て並べる。
 - finalRound は、指定された回が現行の試験制度で最後だと分かる記述（新制度への移行の告知）。
+- booking は申込みのときの予約の決まり（複数の科目を同時に予約する等）の記述。
 - 本文に無いもの、分からないものは null。page はページの番号。
 
 出力は JSON オブジェクトのみ:
 {
   "application": { "page": number, "quote": string } | null,
   "exam": [{ "page": number, "quote": string }],
-  "finalRound": { "page": number, "quote": string } | null
+  "finalRound": { "page": number, "quote": string } | null,
+  "booking": { "page": number, "quote": string } | null
 }`;
 
 /**
@@ -131,8 +136,10 @@ function believe(raw: Record<string, unknown>, pages: Page[]): ExamFacts {
   if (application && !(facts.exam && application.start > facts.exam.end)) {
     facts.application = application;
   }
-  const final = quoted(raw.finalRound, pages);
-  if (final) facts.finalRound = { ...final, quote: final.quote.slice(0, MAX_QUOTE) };
+  for (const field of ['finalRound', 'booking'] as const) {
+    const found = quoted(raw[field], pages);
+    if (found) facts[field] = { ...found, quote: found.quote.slice(0, MAX_QUOTE) };
+  }
   return facts;
 }
 

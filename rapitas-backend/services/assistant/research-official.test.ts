@@ -120,6 +120,14 @@ describe('extraction', () => {
     expect(facts.finalRound?.sourceUrl).toBe(OFFICIAL_PAGES[0]);
   });
 
+  test('予約の決まりは本文にある引用だけ残す', async () => {
+    const quote = '科目A群と科目B群を同時に予約していただきます。';
+    answer = JSON.stringify({ booking: { page: 1, quote } });
+
+    expect((await lookup(quote)).booking?.quote).toBe(quote);
+    expect((await lookup('別の本文')).booking).toBeUndefined();
+  });
+
   test('本文に無い値と年の無い値は捨てる', async () => {
     answer = JSON.stringify({
       application: { page: 1, quote: '2027年5月1日～2027年5月9日' },

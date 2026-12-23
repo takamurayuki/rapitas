@@ -193,6 +193,39 @@ describe('official schedule scenes', () => {
     },
   );
 
+  test.each<[string, Facts, Date]>([
+    ['両方の期間が判明', { application: APPLICATION, exam: EXAM }, TODAY],
+    ['期間が不明', {}, TODAY],
+    ['期間が終了', { exam: EXAM }, new Date('2027-04-01T03:00:00Z')],
+  ])('最後の回を確かめられなければ前提と手順に書く: %s', async (_case, facts, today) => {
+    const draft = await draftWith(facts, today);
+    const line = '最後の回か）は公式のページで確かめられなかった';
+
+    expect(notes(draft)).toContain(line);
+    expect(draft.steps[0].description).toContain(line);
+  });
+
+  test('申込手順に予約の決まりと出典を書き、全科目の予約を完了条件にする', async () => {
+    const quote = '科目A群と科目B群を同時に予約していただきます。';
+    const draft = await draftWith({
+      application: APPLICATION,
+      exam: EXAM,
+      booking: { quote, sourceUrl: SCHEDULE_URL },
+    });
+
+    expect(applying(draft)[0].description).toContain(quote);
+    expect(applying(draft)[0].acceptanceCriteria).toContain('全ての科目の試験日時と会場を予約した');
+    expect(notes(draft)).toContain(quote);
+  });
+
+  test('次の回が無くても満たせる完了条件にする', async () => {
+    const draft = await draftWith({ exam: EXAM }, new Date('2027-04-01T03:00:00Z'));
+    const criteria = checking(draft)[0].acceptanceCriteria;
+
+    expect(criteria).not.toContain('次の回の申込期間を書き留めた');
+    expect(criteria.some((c) => c.includes('無い場合'))).toBe(true);
+  });
+
   test('質問だけの回は調べない', async () => {
     reply = model({ steps: [], questions: [{ question: 'q', options: ['a', 'b'] }] });
     const draft = await draftWith({ exam: EXAM });

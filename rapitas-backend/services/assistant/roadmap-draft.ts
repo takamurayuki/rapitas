@@ -58,7 +58,7 @@ import {
   composeDescription,
   type RawDraft,
 } from './roadmap-resolve';
-import { orderByArtifacts } from './roadmap-artifacts';
+import { capSteps, orderByArtifacts } from './roadmap-artifacts';
 import { applyExamRules } from './roadmap-exam-rules';
 import { researchOfficialExam, type ExamFacts } from './research-official';
 import { promoteNoneToGoal } from './roadmap-goal-rule';
@@ -217,16 +217,14 @@ export async function draftRoadmap(
   }
   // NOTE: Ordered after the exam rules, which drop and add steps: ordering first
   // left a use behind when the step that made the thing was dropped.
-  plan.steps = orderByArtifacts(plan.steps, dates);
-  if (plan.steps.length > MAX_ROADMAP_STEPS) {
-    assumptions.push(`手順は${MAX_ROADMAP_STEPS}件までのため、後ろの手順を省いた`);
-  }
+  const capped = capSteps(orderByArtifacts(plan.steps, dates), MAX_ROADMAP_STEPS, dates);
+  assumptions.push(...capped.notes);
   const draft: RoadmapDraft = {
     goal,
     themeChoice,
     projectChoice,
     questions,
-    steps: plan.steps.slice(0, MAX_ROADMAP_STEPS).map(publicStep),
+    steps: capped.steps.map(publicStep),
     milestones: plan.milestones,
     assumptions,
     comparisonAxes: resolveList(raw.comparisonAxes, MAX_NOTE_ITEMS),
