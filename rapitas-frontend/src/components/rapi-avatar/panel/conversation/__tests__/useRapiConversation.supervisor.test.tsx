@@ -69,7 +69,7 @@ describe('sending', () => {
       await result.current.send();
     });
     const route = calls.find((c) => c.url.includes('/assistant/route'));
-    expect(route?.body.acceptsIntents).toEqual(['status', 'reply', 'operate']);
+    expect(route?.body.acceptsIntents).toEqual(['status', 'reply', 'operate', 'note']);
     expect(result.current.messages.some((m) => m.intent === 'status')).toBe(true);
   });
 

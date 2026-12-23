@@ -131,7 +131,11 @@ function MermaidBlockImpl({ source }: MermaidBlockProps) {
     <div className="my-4 overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900/60 p-3">
       {svg ? (
         <div
-          className="w-full [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto"
+          // NOTE: mermaid sizes each label box with `p { margin: 0 }` and a 1.5
+          // line height. Text styles around the diagram (markdown densities,
+          // prose) set `!important` rules on every `p`, which pushed labels below
+          // their box and cut them off, so these must out-rank them.
+          className="w-full [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto [&_foreignObject_p]:!m-0 [&_foreignObject_p]:!leading-[1.5]"
           // NOTE: mermaid SVG (securityLevel 'strict') re-sanitized with DOMPurify
           // in sanitizeMermaidSvg; the only way to mount its output.
           dangerouslySetInnerHTML={{ __html: svg }}
