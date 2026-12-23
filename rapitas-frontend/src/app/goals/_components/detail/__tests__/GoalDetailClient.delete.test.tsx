@@ -51,6 +51,7 @@ function serve(opts: { preview?: unknown; deleteError?: string; previewError?: b
       return { id: 7 };
     }
     if (url === '/goals/7') return goalDetail;
+    if (url === '/goals/7/reschedule') return { draft: null };
     if (url.startsWith('/tasks?projectId=')) return [];
     throw new Error(`unexpected ${url}`);
   });

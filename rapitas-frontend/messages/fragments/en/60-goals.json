@@ -84,6 +84,24 @@
       "fileLabel": "Milestone for \"{title}\"",
       "pick": "Choose a milestone"
     },
+    "reschedule": {
+      "title": "This week's review",
+      "draft": "Draft",
+      "overdue": "Overdue and unfinished",
+      "completed": "Completed this week",
+      "count": "{count}",
+      "lead": "Some tasks are overdue, so this draft re-spreads the remaining due dates. No due date changes until you confirm.",
+      "caption": "Tasks whose due date changes",
+      "colTask": "Task",
+      "colFrom": "Current due date",
+      "colTo": "New due date",
+      "endExisting": "The plan ends on {date}. Tasks that are not overdue never move later.",
+      "endNew": "There is no future due date, so tasks are placed one per day from today and the plan now ends on {date}. Tasks that are not overdue never move later.",
+      "validity": "This draft is valid for this week only. It cannot be confirmed, and nothing changes, if a new date has passed or a task changed after the draft was made.",
+      "confirm": "Confirm this draft",
+      "loadFailed": "The reschedule draft could not be loaded",
+      "confirmFailed": "Could not confirm. Reopen the page and check"
+    },
     "openInsights": "View product-purpose metrics",
     "insights": {
       "title": "Product-purpose metrics",
