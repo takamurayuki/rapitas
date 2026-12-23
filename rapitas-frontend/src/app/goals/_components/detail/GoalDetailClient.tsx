@@ -20,6 +20,7 @@ import { AddMilestoneForm } from './AddMilestoneForm';
 import { ConfirmAchievementDialog } from './ConfirmAchievementDialog';
 import { GoalDeleteDialog } from './GoalDeleteDialog';
 import { GoalReschedulePanel } from './GoalReschedulePanel';
+import { GoalStudyPanel } from './GoalStudyPanel';
 import { MilestoneCard, type MilestoneActions } from './MilestoneCard';
 import { ReachRateBar } from '../ReachRateBar';
 import { UnassignedTasksPanel } from './UnassignedTasksPanel';
@@ -134,6 +135,8 @@ export default function GoalDetailClient({ goalId }: { goalId: number }) {
         milestones={goal.milestones}
         onFile={(taskId, milestoneId) => void model.fileTask(taskId, milestoneId)}
       />
+
+      <GoalStudyPanel key={goalId} goalId={goalId} />
 
       <footer className="mt-10 flex items-center justify-between gap-4 border-t border-zinc-200 pt-5 dark:border-zinc-700">
         <div>
