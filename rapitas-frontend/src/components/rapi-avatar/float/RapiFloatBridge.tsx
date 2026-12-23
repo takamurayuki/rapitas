@@ -30,6 +30,7 @@ import {
   OPEN_NOTE_EVENT,
   RAPI_FLOAT_LABEL,
   VISIBILITY_EVENT,
+  goalIdFromLocation,
   type MainLocation,
 } from './rapi-float-protocol';
 import { onTauriEvent, sendToWindow } from './tauri-bus';
@@ -71,10 +72,12 @@ export function RapiFloatBridge() {
   const chromeBottomPx = useMeasuredChromeBottom(true, pathname);
   // Menus open here, under her window: her split pane cuts them out.
   const cutouts = useMeasuredCutouts(true);
+  const goalId = goalIdFromLocation(pathname, searchParams?.get('id') ?? null);
 
   const location: MainLocation = {
     pathname: pathname ?? '/',
     panelParam: searchParams?.get('panel') ?? null,
+    ...(goalId !== undefined ? { goalId } : {}),
     dark,
     shown: !isAppShellHidden(pathname) && presence !== 'hidden',
     inert: presence === 'inert',
