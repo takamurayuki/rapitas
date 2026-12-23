@@ -723,6 +723,8 @@ services/goals/goal-task-notice.test.ts
 services/goals/goal-task-notice.completion.test.ts
 src/services/behavior-scheduler.goal-task-notice.test.ts
 services/agents/preview/preview-ownership.test.ts
+services/assistant/note/note-proposal.test.ts
+routes/ai/assistant-note.routes.test.ts
 
 # Task 2257: the delegation mark survives the screen-mock path
 routes/workflow/handlers/resume/criteria-review-route.delegation.test.ts

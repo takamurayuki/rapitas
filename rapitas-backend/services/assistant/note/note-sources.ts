@@ -1,0 +1,115 @@
+/**
+ * NoteSources
+ *
+ * Which URLs a note may cite (only a page the server could fetch), and how the
+ * note is put together from the reply's fields.
+ * Not responsible for whether a page supports what the note says, and never
+ * reads or edits the body: a URL the model wrote there stays as written.
+ */
+import { fetchPage, type PageResult } from '../../ai/page-reading/page-fetcher';
+
+/** Pages checked per note; later URLs are dropped unchecked. */
+export const MAX_SOURCES = 5;
+
+/** A page the note cites. */
+export interface NoteSourceLink {
+  title: string;
+  url: string;
+}
+
+/** A citation as the model offered it, not yet checked. */
+export interface OfferedSource {
+  url: string;
+  title?: string;
+}
+
+const VERIFIED_NOTE =
+  'ページを取得できたことを確かめたもので、内容の裏づけまでは確かめていません。';
+const UNVERIFIED_LINE = '- 確かめられなかった（取得できるページがありませんでした）';
+
+/** Parentheses would end a Markdown link destination early. */
+function linkSafe(url: string): string {
+  return url.replace(/\(/g, '%28').replace(/\)/g, '%29');
+}
+
+function hostnameOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
+/** A page title is text a stranger chose: drop what could break out of the link. */
+function cleanTitle(title: string | null | undefined, url: string): string {
+  const cleaned = (title ?? '')
+    .replace(/[[\]<>|`\\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || hostnameOf(url);
+}
+
+/**
+ * Keep the URLs whose page can actually be fetched.
+ *
+ * @param offered - The reply's source field / 返事の出典欄
+ * @param fetchImpl - Injectable page fetch / 差し替え用の取得関数
+ * @returns The verified pages, without duplicates / 取得できたページ（重複なし）
+ */
+export async function verifySources(
+  offered: readonly OfferedSource[],
+  fetchImpl: (url: string) => Promise<PageResult> = fetchPage,
+): Promise<NoteSourceLink[]> {
+  const titles = new Map(
+    offered.filter((s) => /^https?:\/\//i.test(s.url)).map((s) => [s.url, s.title]),
+  );
+  const checked = await Promise.all(
+    [...titles.keys()].slice(0, MAX_SOURCES).map(async (requested) => {
+      const page = await fetchImpl(requested).catch(() => null);
+      if (!page || (page.status !== 'ok' && page.status !== 'partial')) return null;
+      const url = linkSafe(page.finalUrl ?? page.url);
+      // The page's own title wins; the offered one only fills a gap.
+      return { url, title: cleanTitle(page.title || titles.get(requested), url) };
+    }),
+  );
+  const seen = new Set<string>();
+  return checked.filter((s): s is NoteSourceLink => {
+    if (!s || seen.has(s.url)) return false;
+    seen.add(s.url);
+    return true;
+  });
+}
+
+/**
+ * The citation section a note ends with.
+ *
+ * @param sources - The verified pages / 確認できたページ
+ * @returns Markdown under `## 出典` / 出典の節
+ */
+export function buildSourcesSection(sources: readonly NoteSourceLink[]): string {
+  if (sources.length === 0) return `## 出典\n\n${UNVERIFIED_LINE}`;
+  const list = sources.map((s) => `- [${s.title}](${s.url})`).join('\n');
+  return `## 出典\n\n${list}\n\n${VERIFIED_NOTE}`;
+}
+
+/**
+ * The saved note: the citation section, the diagrams, then the model's text as
+ * written.
+ *
+ * NOTE: the body is never read or edited. Everything the server adds goes in
+ * front of it, so a fence the body leaves open cannot swallow any of it.
+ *
+ * @param body - The model's body / モデルが書いた本文
+ * @param sources - The verified pages / 確認できたページ
+ * @param diagrams - Mermaid code, one entry per diagram / 図ごとの mermaid コード
+ * @returns The note content / ノートの内容
+ */
+export function assembleNoteContent(
+  body: string,
+  sources: readonly NoteSourceLink[],
+  diagrams: readonly string[] = [],
+): string {
+  const fences = diagrams.map((code) => `\`\`\`mermaid\n${code}\n\`\`\``);
+  const figures = fences.length > 0 ? [`## 図\n\n${fences.join('\n\n')}`] : [];
+  return `${[buildSourcesSection(sources), ...figures, '---'].join('\n\n')}\n\n${body}`;
+}
