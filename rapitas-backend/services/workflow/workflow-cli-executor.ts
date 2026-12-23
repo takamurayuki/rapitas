@@ -25,6 +25,7 @@ import { resolvePhaseResumeDecision } from './phase-session-resume';
 import { finalizeAgentSession } from './workflow-cli-executor-session';
 import { holdVerifyEpilogue } from './verify-stage/stage-recorder';
 import { sessionExecution, withStageOwner } from './verify-stage/stage-owner';
+import { beginPreviewGeneration, stopAgentPreview } from '../agents/preview/preview-ownership';
 
 const log = createLogger('workflow:cli-executor');
 
@@ -155,8 +156,10 @@ export async function executeCLIAgent(
   let sessionCancelled = false;
   // The execution row turns `completed` before the epilogue registers any stage.
   const releaseEpilogue = transition.role === 'verifier' ? holdVerifyEpilogue(taskId) : undefined;
+  let previewGeneration: number | undefined;
   try {
     assertOwnership?.();
+    previewGeneration = beginPreviewGeneration(taskId);
     const result = await orchestrator.executeTask(
       {
         id: taskId,
@@ -277,6 +280,8 @@ export async function executeCLIAgent(
     throw error;
   } finally {
     releaseEpilogue?.();
+    // However the phase ended, the live preview its agent started must not outlive it.
+    if (previewGeneration !== undefined) await stopAgentPreview(taskId, previewGeneration);
     await finalizeAgentSession(session.id, sessionSucceeded, sessionCancelled);
   }
 }

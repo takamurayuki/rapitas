@@ -711,3 +711,4 @@ services/workflow/auto-run/backlog-promoter-execute.ci-red.test.ts
 # task 2220: マイルストーンの達成確認の依頼通知
 services/goals/milestone-confirm-notice.test.ts
 src/services/behavior-scheduler.milestone-notice.test.ts
+services/agents/preview/preview-ownership.test.ts
