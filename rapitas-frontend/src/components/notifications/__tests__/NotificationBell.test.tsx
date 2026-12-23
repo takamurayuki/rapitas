@@ -2,7 +2,8 @@
  * NotificationBell.test
  *
  * The weekly review carries one line per study kind, so the bell shows all of
- * it; every other notice stays cut at two lines.
+ * it; every other notice stays cut at two lines. Rendered through the header
+ * toolbar, which is where the bell is drawn in the app.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -19,6 +20,12 @@ const notice = (id: number, type: string, message: string) => ({
 });
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/dashboard',
+  useRouter: () => ({ push: vi.fn() }),
+}));
+vi.mock('@/feature/tasks/pomodoro/GlobalPomodoroWidget', () => ({ default: () => null }));
+vi.mock('@/components/LanguageSwitcher', () => ({ default: () => null }));
 vi.mock('@/feature/developer-mode/hooks/useNotifications', () => ({
   useNotifications: () => ({
     notifications: [
@@ -39,10 +46,22 @@ vi.mock('@/components/goal-reflection', () => ({
   openGoalReflection: vi.fn(),
 }));
 
-import NotificationBell from '../NotificationBell';
+import { HeaderToolbar } from '@/components/header/header-toolbar';
+
+const toolbarProps = {
+  isMoreMenuOpen: false,
+  setIsMoreMenuOpen: vi.fn(),
+  moreMenuRef: { current: null },
+  isDarkMode: false,
+  darkModeMounted: true,
+  toggleTheme: vi.fn(),
+  isTauriEnv: false,
+  isRestarting: false,
+  handleRestartClick: vi.fn(),
+};
 
 const openBell = () => {
-  render(<NotificationBell />);
+  render(<HeaderToolbar {...toolbarProps} />);
   fireEvent.click(screen.getByRole('button', { name: 'title' }));
 };
 const body = (start: string) =>

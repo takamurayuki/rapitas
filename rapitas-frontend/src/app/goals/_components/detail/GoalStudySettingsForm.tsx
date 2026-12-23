@@ -151,7 +151,8 @@ export function GoalStudySettingsForm({
   return (
     <div className="space-y-2 text-sm text-zinc-700 dark:text-zinc-200">
       {draft && (
-        <>
+        // The response replaces the draft, so an edit made while saving would be lost.
+        <fieldset disabled={saving} className="min-w-0 space-y-2">
           {draft.kinds.map((kind) => (
             <div key={kind.row} className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1">
@@ -205,7 +206,7 @@ export function GoalStudySettingsForm({
               {t('study.settings.addField')}
             </button>
           </div>
-        </>
+        </fieldset>
       )}
       <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('study.settings.removedNote')}</p>
       <div className="flex justify-end">

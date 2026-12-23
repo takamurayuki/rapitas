@@ -185,6 +185,21 @@ describe('TaskStudyResultSection', () => {
     expect(posts()).toHaveLength(1);
   });
 
+  it('locks every input while the result is on its way', async () => {
+    let release: (value: unknown) => void = () => {};
+    serve({ post: () => new Promise((resolve) => (release = resolve)) });
+    render(<TaskStudyResultSection task={task} />);
+    await fill();
+    fireEvent.click(save());
+    // A value typed now would be cleared by the response, so none can be typed.
+    const labels = ['study.entry.kind', 'study.entry.solvedOn', 'ネットワーク', 'データベース'];
+    for (const label of labels) expect(screen.getByLabelText(label)).toBeDisabled();
+    expect(score()).toBeDisabled();
+    await act(async () => release({ id: 1 }));
+    for (const label of labels) expect(screen.getByLabelText(label)).toBeEnabled();
+    expect(score()).toBeEnabled();
+  });
+
   it('keeps the input and shows the backend reason on refusal', async () => {
     serve({
       post: () => {
@@ -198,6 +213,7 @@ describe('TaskStudyResultSection', () => {
       'study.entry.failed:{"reason":"点数は0〜100の整数で入力してください"}',
     );
     expect(score().value).toBe('101');
+    expect(score()).toBeEnabled();
   });
 
   it('shows the queued state and clears the score', async () => {

@@ -255,16 +255,46 @@ describe('GoalStudyPanel', () => {
   });
 
   it('shows the backend reason when the config is refused', async () => {
+    // Names that differ only in width are one name to the server (NFKC).
     serve({
-      put: () => {
-        throw new Error('API Error: 400 - {"error":"同じ名前が重複しています"}');
+      put: (body) => {
+        const names = body.fields.map((f) => (f as { name: string }).name.normalize('NFKC'));
+        if (new Set(names).size !== names.length) {
+          throw new Error('API Error: 400 - {"error":"同じ名前が重複しています"}');
+        }
+        return { projectId: 7, ...body };
       },
     });
     render(<GoalStudyPanel goalId={7} />);
     await openSettings();
+    for (const [index, name] of ['LAN', 'ＬＡＮ'].entries()) {
+      if (index > 0) {
+        fireEvent.click(screen.getByRole('button', { name: 'study.settings.addField' }));
+      }
+      const inputs = screen.getAllByLabelText('study.settings.fieldName');
+      fireEvent.change(inputs[index], { target: { value: name } });
+    }
     fireEvent.click(saveButton());
     expect(await screen.findByRole('alert')).toHaveTextContent('同じ名前が重複しています');
     expect(screen.getByDisplayValue('科目A')).toBeInTheDocument();
+  });
+
+  it('locks every setting while the save is on its way', async () => {
+    let release: (value: unknown) => void = () => {};
+    serve({ put: () => new Promise((resolve) => (release = resolve)) });
+    render(<GoalStudyPanel goalId={7} />);
+    await openSettings();
+    fireEvent.click(saveButton());
+    // An edit made now would be replaced by the response, so none can be made.
+    expect(screen.getByLabelText('study.settings.kindName')).toBeDisabled();
+    expect(screen.getByLabelText('study.settings.passingScore')).toBeDisabled();
+    expect(screen.getByLabelText('study.settings.maxScore')).toBeDisabled();
+    expect(screen.getByLabelText('study.settings.fieldName')).toBeDisabled();
+    for (const name of ['addKind', 'addField', 'removeKind', 'removeField']) {
+      expect(screen.getByRole('button', { name: `study.settings.${name}` })).toBeDisabled();
+    }
+    await act(async () => release(config));
+    expect(screen.getByLabelText('study.settings.kindName')).toBeEnabled();
   });
 
   it('keeps save off while a queued config waits to be sent', async () => {

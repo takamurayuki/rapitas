@@ -80,7 +80,9 @@ export function TaskStudyResultSection({ task }: { task: Task }) {
 
   const fields = config?.fields ?? [];
   const queued = outcome === 'queued';
-  const ready = !!kindId && score !== '' && !!solvedOn && !sending && !queued;
+  // The response clears the values, so nothing may be typed while one is on its way.
+  const locked = sending || queued;
+  const ready = !!kindId && score !== '' && !!solvedOn && !locked;
   const steps = fields.length
     ? (['kind', 'score', 'mistakes', 'solvedOn'] as const)
     : (['kind', 'score', 'solvedOn'] as const);
@@ -147,7 +149,7 @@ export function TaskStudyResultSection({ task }: { task: Task }) {
                 id={`${id}-kind`}
                 aria-label={t('study.entry.kind')}
                 value={kindId}
-                disabled={queued}
+                disabled={locked}
                 onChange={(e) => setKindId(e.target.value)}
                 className={input}
               >
@@ -166,7 +168,7 @@ export function TaskStudyResultSection({ task }: { task: Task }) {
                 aria-label={t('study.entry.score')}
                 min={0}
                 value={score}
-                disabled={queued}
+                disabled={locked}
                 placeholder={t('study.entry.required')}
                 onChange={(e) => setScore(e.target.value)}
                 className={`${input} w-24`}
@@ -179,7 +181,7 @@ export function TaskStudyResultSection({ task }: { task: Task }) {
                 aria-label={t('study.entry.solvedOn')}
                 type="date"
                 value={solvedOn}
-                disabled={queued}
+                disabled={locked}
                 onChange={(e) => setSolvedOn(e.target.value)}
                 className={input}
               />
@@ -199,7 +201,7 @@ export function TaskStudyResultSection({ task }: { task: Task }) {
                       aria-label={field.name}
                       placeholder="0"
                       value={counts[field.id] ?? ''}
-                      disabled={queued}
+                      disabled={locked}
                       onChange={(e) => setCounts({ ...counts, [field.id]: e.target.value })}
                       className={`${input} w-20`}
                     />
