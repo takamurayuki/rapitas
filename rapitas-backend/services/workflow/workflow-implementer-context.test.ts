@@ -83,6 +83,28 @@ describe('buildPrismaOperationGuidance', () => {
     }
     expect(g).not.toContain('by hand');
   });
+
+  // Task 2274: task 2225 was never told that the generator scripts are the allowed route.
+  test.each([
+    ['ja', '場合'],
+    ['en', 'If the target repository has'],
+  ] as const)(
+    '%s: init SQL regeneration is conditional on the generator scripts',
+    (language, condition) => {
+      const g = buildPrismaOperationGuidance(language);
+      const line = g.split('\n').find((l) => l.includes('generate-sqlite-init-sql.cjs')) ?? '';
+      expect(line).toContain(condition);
+      for (const w of [
+        'node scripts/generate-sqlite-init-sql.cjs',
+        'node scripts/generate-postgres-init-sql.cjs',
+        'rapitas-backend',
+        'db:prepare:*',
+        'verify',
+      ]) {
+        expect(line).toContain(w);
+      }
+    },
+  );
 });
 
 describe('buildImplementerContext', () => {
