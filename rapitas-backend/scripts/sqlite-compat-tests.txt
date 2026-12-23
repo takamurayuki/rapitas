@@ -256,3 +256,4 @@ services/goals/goal-deletion.theme.test.ts
 # task 2223: 子と後続が親のゴールと節目を引き継ぐ (実 SQLite)
 services/workflow/task-fit/auto-split/split-goal-inherit.test.ts
 services/task/parent-goal-inherit.test.ts
+services/supervision/delegation/delegation-mixed.sqlite.test.ts

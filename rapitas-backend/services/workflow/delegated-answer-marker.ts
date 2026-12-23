@@ -14,12 +14,20 @@ export const DELEGATION_ACTIVITY_ACTOR = 'rapi:delegation';
 /** `sourceLabel` of a delegated answer. */
 export const DELEGATED_SOURCE_LABEL = 'ラピの委任回答';
 
+/** The activation one kind of a mixed answer was delegated under. */
+export interface KindActivation {
+  category: string;
+  activationId: string;
+}
+
 /** The mark of one delegated answer. */
 export interface DelegationMarker {
   v: 1;
-  /** Question kind the answer was delegated under. */
+  /** Question kind the answer was delegated under; `mixed` when several. */
   category: string;
-  /** The activation (one enable of the kind) the answer belongs to. */
+  /** Each kind of a `mixed` answer with its activation; absent otherwise. */
+  kinds?: KindActivation[];
+  /** The activation (one enable of the kind) the answer belongs to; `kinds[0]`'s when mixed. */
   activationId: string;
   /** `WorkflowTransition.id` of the pause that was answered. */
   pauseTransitionId: number;
@@ -60,6 +68,40 @@ export function buildDelegationMarker(input: Omit<DelegationMarker, 'v'>): Deleg
   return { v: 1, ...input };
 }
 
+const isText = (value: unknown): boolean => typeof value === 'string' && value.length > 0;
+
+/**
+ * Whether a stored value is a readable, non-empty list of kind activations.
+ *
+ * @param value - `kinds` of a mark or an audit record. / 印か監査記録の kinds
+ * @returns True when every element can be read. / 全要素を読めれば true
+ */
+export function isKindActivations(value: unknown): value is KindActivation[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(
+      (k: Partial<KindActivation> | null) => isText(k?.category) && isText(k?.activationId),
+    )
+  );
+}
+
+/**
+ * The activation under which one delegated answer counts for `kind`.
+ *
+ * @param entry - A mark or an audit record. / 印か監査記録
+ * @param kind - Question kind. / 質問の種類
+ * @returns The activation id, null when the answer does not count for the kind. / 起点、数えなければ null
+ */
+export function activationOfKind(entry: unknown, kind: string): string | null {
+  const e = entry as Partial<Record<keyof DelegationMarker, unknown>> | null | undefined;
+  if (e?.category === 'mixed') {
+    if (!isKindActivations(e.kinds)) return null;
+    return e.kinds.find((k) => k.category === kind)?.activationId ?? null;
+  }
+  return e?.category === kind && typeof e.activationId === 'string' ? e.activationId : null;
+}
+
 function isMarker(value: unknown): value is DelegationMarker {
   if (!value || typeof value !== 'object') return false;
   const m = value as Record<string, unknown>;
@@ -70,7 +112,8 @@ function isMarker(value: unknown): value is DelegationMarker {
     typeof m.activationId === 'string' &&
     m.activationId.length > 0 &&
     Number.isSafeInteger(m.pauseTransitionId) &&
-    Number.isSafeInteger(m.shadowActionId)
+    Number.isSafeInteger(m.shadowActionId) &&
+    (m.category === 'mixed' ? isKindActivations(m.kinds) : m.kinds === undefined)
   );
 }
 

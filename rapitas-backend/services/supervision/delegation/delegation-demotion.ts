@@ -8,7 +8,9 @@
  * responsible for writing the state row; see delegation-pass.ts.
  */
 import {
+  activationOfKind,
   DELEGATION_MARKER_KEY,
+  isKindActivations,
   parseDelegationMarker,
 } from '../../workflow/delegated-answer-marker';
 import type { TransitionRow } from '../answer-records/answer-record-collect';
@@ -175,7 +177,7 @@ export function assessDelegatedAnswers(input: AssessInput): DelegatedAnswerResul
       out.push({ key: `transition:${t.id}`, outcome: 'unreadable', order: t.id });
       continue;
     }
-    if (!mark || mark.activationId !== state.activationId || mark.category !== category) continue;
+    if (!mark || activationOfKind(mark, category) !== state.activationId) continue;
     answeredPauses.add(mark.pauseTransitionId);
     out.push({
       key: `pause:${mark.pauseTransitionId}`,
@@ -186,19 +188,21 @@ export function assessDelegatedAnswers(input: AssessInput): DelegatedAnswerResul
   for (const a of input.audits) {
     let rec: {
       category?: unknown;
-      activationId?: unknown;
+      kinds?: unknown;
       pauseTransitionId?: unknown;
       appliedAt?: unknown;
     };
     try {
       rec = JSON.parse(a.resultJson ?? '');
+      // A mixed record whose kinds cannot be read is as unreadable as broken JSON.
+      if (rec?.category === 'mixed' && !isKindActivations(rec.kinds)) throw Error('kinds');
     } catch {
       if (a.createdAt.getTime() >= new Date(state.at).getTime()) {
         out.push({ key: `audit:${a.id}`, outcome: 'unreadable', order: 0 });
       }
       continue;
     }
-    if (rec?.activationId !== state.activationId || rec.category !== category) continue;
+    if (activationOfKind(rec, category) !== state.activationId) continue;
     if (answeredPauses.has(Number(rec.pauseTransitionId))) continue;
     const appliedAt = new Date(String(rec.appliedAt)).getTime();
     // Applied too recently: the marked transition may still be on its way.

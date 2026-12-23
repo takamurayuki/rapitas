@@ -15,7 +15,7 @@ import type { RecordCategory } from '../answer-records/answer-record-types';
 import { questionNeedsHuman } from '../decision-inbox-question';
 import type { ShadowRow } from '../shadow/shadow-types';
 import { findExcludedTerm, type TermGroup } from './delegation-exclusion-terms';
-import { APPLICABLE_KINDS } from './delegation-policy';
+import { APPLICABLE_KINDS, DELEGATION_KINDS, type DelegationKind } from './delegation-policy';
 
 /** Why a question is left to a person. */
 export type ExclusionReason =
@@ -40,7 +40,7 @@ export type ExclusionReason =
 
 /** What one question is judged from. */
 export interface EligibilityInput {
-  /** Kinds whose newest state is `active`. */
+  /** Kinds whose newest state is `active`. A mixed question needs all of its kinds here. */
   activeKinds: ReadonlySet<string>;
   /** Cause of the `awaiting_question` transition. */
   pauseCause: string;
@@ -63,7 +63,13 @@ export interface DelegatedSelection {
 }
 
 export type Eligibility =
-  | { ok: true; category: RecordCategory; selections: DelegatedSelection[] }
+  | {
+      ok: true;
+      category: RecordCategory;
+      /** The kinds the questions contain, in `DELEGATION_KINDS` order. */
+      kinds: DelegationKind[];
+      selections: DelegatedSelection[];
+    }
   | { ok: false; reason: ExclusionReason; category: RecordCategory | null };
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -81,22 +87,21 @@ export function judgeDelegationEligibility(input: EligibilityInput): Eligibility
   // NOTE: Parsed before the kind: without the options block the kind cannot be known.
   if (!block || block.questions.length === 0)
     return { ok: false, reason: 'unparseable', category: null };
-  const category = categorizeRecord(
-    block.questions.map((q) =>
-      categorizeQuestion({
-        questionId: q.id,
-        pauseCause: input.pauseCause,
-        questionKind: input.questionKind,
-        optionCount: q.options.length,
-        recommended: q.recommended,
-      }),
-    ),
-    input.questionKind,
+  const categories = block.questions.map((q) =>
+    categorizeQuestion({
+      questionId: q.id,
+      pauseCause: input.pauseCause,
+      questionKind: input.questionKind,
+      optionCount: q.options.length,
+      recommended: q.recommended,
+    }),
   );
+  const category = categorizeRecord(categories, input.questionKind);
   const no = (reason: ExclusionReason): Eligibility => ({ ok: false, reason, category });
 
-  if (!APPLICABLE_KINDS.has(category)) return no('kind_not_delegable');
-  if (!input.activeKinds.has(category)) return no('kind_disabled');
+  // A mixed question is judged by the kinds in it, never by `mixed` itself.
+  if (categories.some((c) => !APPLICABLE_KINDS.has(c))) return no('kind_not_delegable');
+  if (categories.some((c) => !input.activeKinds.has(c))) return no('kind_disabled');
   const causeOk =
     input.pauseCause === 'criteria_review_question' ||
     (input.pauseCause === 'file_saved:question' && input.questionKind === 'execution_continuation');
@@ -150,5 +155,6 @@ export function judgeDelegationEligibility(input: EligibilityInput): Eligibility
   const words = [content, ...options.flatMap((o) => [o.label, o.consequence ?? ''])].join('\n');
   const term = findExcludedTerm(words);
   if (term) return no(term);
-  return { ok: true, category, selections };
+  const kinds = DELEGATION_KINDS.filter((k) => categories.includes(k));
+  return { ok: true, category, kinds, selections };
 }
