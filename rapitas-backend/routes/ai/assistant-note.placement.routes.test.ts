@@ -26,10 +26,20 @@ const reply = [
   '@@MARKDOWN\n## 段\n\n本文',
   '@@END',
 ].join('\n');
+type AiCall = { tools?: string; messages: Array<{ content: string }> };
+/** What the model answers when asked which goal the note belongs to. */
+let goalReply: () => string = () => '{"goalId": null}';
+let goalCalls: AiCall[] = [];
+let draftCalls: AiCall[] = [];
 const realAi = { ...(await import('../../utils/ai-client')) };
 mock.module('../../utils/ai-client', () => ({
   ...realAi,
-  sendAIMessage: async () => ({ content: reply, tokensUsed: 0 }),
+  sendAIMessage: async (options: AiCall) => {
+    // The draft searches the web; the goal judgment is the call without tools.
+    const drafting = options.tools === 'web';
+    (drafting ? draftCalls : goalCalls).push(options);
+    return { content: drafting ? reply : goalReply(), tokensUsed: 0 };
+  },
 }));
 
 const { assistantNoteRoutes } = await import('./assistant-note.routes');
@@ -209,4 +219,147 @@ describe('ラピのノートの保存先（ゴールのテーマ）', () => {
     });
     expect(other).toEqual({ kind: 'none' });
   });
+});
+
+describe('ゴールを開いていない依頼の保存先（タスク2271）', () => {
+  const goal = (id: number, name: string, ...statuses: string[]) => ({
+    id,
+    name,
+    milestones: statuses.map((status) => ({ status })),
+  });
+  const withGoals = (goals: Row[], themes: Row[] = [theme(10, null)]) => {
+    seed(...themes);
+    db.prisma.project = { findMany: async () => goals };
+  };
+  const answer = (value: unknown) => {
+    goalReply = () => JSON.stringify({ goalId: value });
+  };
+  const draft = async (extra: Row = {}) => {
+    const { status, body } = await request(
+      assistantNoteRoutes,
+      '/assistant/note/draft',
+      json('POST', { text: 'ノートにまとめて', ...extra }),
+    );
+    expect(status).toBe(200);
+    return body.draft as {
+      themeId: number | null;
+      goalId?: number;
+      goalCandidates?: Array<{ goalId: number; name: string; themeId: number | null }>;
+    };
+  };
+  const two = [goal(GOAL, '応用情報', 'open'), goal(4, '英語\n  学習')];
+  const candidates = [
+    { goalId: GOAL, name: '応用情報', themeId: 10 },
+    { goalId: 4, name: '英語 学習', themeId: null },
+  ];
+
+  beforeEach(() => {
+    goalReply = () => '{"goalId": null}';
+    goalCalls = [];
+    draftCalls = [];
+  });
+
+  test('2271 場面1: goalId のある依頼はモデルに聞かずそのゴール', async () => {
+    withGoals(two);
+    expect(await draft({ goalId: GOAL })).toMatchObject({ goalId: GOAL, themeId: 10 });
+    expect(goalCalls).toHaveLength(0);
+  });
+
+  test('2271 場面2: 一覧の番号を答えればそのゴールのテーマ', async () => {
+    withGoals(two);
+    answer(GOAL);
+    const result = await draft();
+    expect(result).toMatchObject({ goalId: GOAL, themeId: 10 });
+    expect(result.goalCandidates).toBeUndefined();
+    expect(goalCalls).toHaveLength(1);
+    expect(goalCalls[0].tools).toBeUndefined();
+  });
+
+  test.each([
+    ['1件', [two[0]], [candidates[0]]],
+    ['2件', two, candidates],
+  ])(
+    '2271 場面3: 無しなら候補を返し、選んだゴールのテーマに保存する（%s）',
+    async (_, goals, list) => {
+      withGoals(goals);
+      const result = await draft();
+      expect(result.themeId).toBeNull();
+      expect(result.goalId).toBeUndefined();
+      expect(result.goalCandidates).toEqual(list);
+      expect((await commit()).status).toBe(200);
+      expect(db.find('note', { id: NOTE_ID })).toMatchObject({ themeId: 10 });
+    },
+  );
+
+  test.each([
+    ['一覧に無い番号', '{"goalId": 99}'],
+    ['文字列の番号', '{"goalId": "3"}'],
+    ['全角の番号', '{"goalId": "３"}'],
+    ['小数', '{"goalId": 3.5}'],
+    ['解析できない返事', 'わかりません'],
+  ])('2271 場面4: 一覧に無い番号は場面3と同じ（%s）', async (_, content) => {
+    withGoals(two);
+    goalReply = () => content;
+    const result = await draft();
+    expect(result.themeId).toBeNull();
+    expect(result.goalId).toBeUndefined();
+    expect(result.goalCandidates).toEqual(candidates);
+    expect((await commit()).status).toBe(200);
+    expect(db.find('note', { id: NOTE_ID })).toMatchObject({ themeId: 10 });
+  });
+
+  test('2271 場面5: ゴール0件は聞かずに未分類', async () => {
+    withGoals([]);
+    const findMany = mock(async () => []);
+    db.prisma.project = { findMany };
+    const result = await draft();
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(result.themeId).toBeNull();
+    expect(result.goalId).toBeUndefined();
+    expect(result.goalCandidates).toBeUndefined();
+    expect(goalCalls).toHaveLength(0);
+  });
+
+  test('2271 到達済みと保留だけのゴールは候補に出ない', async () => {
+    withGoals([goal(1, '済', 'achieved', 'on_hold'), goal(2, '節目なし'), goal(5, '途中', 'open')]);
+    answer(1);
+    expect((await draft()).goalCandidates?.map((c) => c.goalId)).toEqual([2, 5]);
+  });
+
+  test('2271 判定には会話と依頼を渡す', async () => {
+    withGoals(two);
+    await draft({ conversation: [{ role: 'user', content: '基本情報の過去問の話' }] });
+    for (const call of [draftCalls[0], goalCalls[0]]) {
+      expect(call.messages[0].content).toContain('利用者: 基本情報の過去問の話');
+      expect(call.messages[0].content).toContain('依頼:\nノートにまとめて');
+    }
+    expect(goalCalls[0].messages[0].content).toContain('3: 応用情報\n4: 英語 学習');
+  });
+
+  test('2271 判定が失敗しても下書きを出して候補を聞く', async () => {
+    withGoals(two);
+    goalReply = () => {
+      throw new Error('timeout');
+    };
+    const result = await draft();
+    expect(result.themeId).toBeNull();
+    expect(result.goalCandidates).toEqual(candidates);
+  });
+
+  test.each(['project', 'theme'])(
+    '2271 読み取りが失敗しても下書きを未分類で出す（%s）',
+    async (table) => {
+      withGoals(two);
+      answer(GOAL);
+      const failing = mock(async (): Promise<never> => {
+        throw new Error('db down');
+      });
+      (db.prisma[table] as { findMany: typeof failing }).findMany = failing;
+      const result = await draft();
+      expect(failing).toHaveBeenCalled();
+      expect(result.themeId).toBeNull();
+      expect(result.goalId).toBeUndefined();
+      expect(result.goalCandidates).toBeUndefined();
+    },
+  );
 });

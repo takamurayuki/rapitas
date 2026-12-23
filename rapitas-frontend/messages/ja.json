@@ -7380,6 +7380,8 @@
       "drafting": "下書きを作っています…（数分かかることがあります）",
       "destination": "保存先：",
       "unfiled": "未分類",
+      "goalQuestion": "どのゴールのノートにしますか？",
+      "goalGroup": "保存先のゴール",
       "goalTheme": "ゴールのテーマ",
       "preview": "全文プレビュー",
       "notYet": "押すまで何も保存されません",
