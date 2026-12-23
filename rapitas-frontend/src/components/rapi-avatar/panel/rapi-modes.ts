@@ -20,6 +20,7 @@ import {
   OctagonAlert,
   Pencil,
   Signpost,
+  SquareArrowOutUpRight,
   Telescope,
   type LucideIcon,
 } from 'lucide-react';
@@ -54,4 +55,6 @@ export const MODE_ICONS: Record<PanelMode, LucideIcon> = {
   operate: Joystick,
   // Task 2255: writing a note up, the app's established note glyph.
   note: NotebookPen,
+  // Task 2272: opening a screen in the main window.
+  open: SquareArrowOutUpRight,
 };

@@ -7,6 +7,7 @@
  * the card that answers it, all in one thread.
  */
 import type { PromptDestination } from '../RapiPrompt';
+import type { OpenTarget } from '../../intake/open/open-screen-path';
 import type { NoteReference } from '@/components/note-references';
 
 /** Who a line is from. `system` is the routing note between the two. */
@@ -45,6 +46,8 @@ export interface RapiMessage {
   recentTaskId?: number;
   /** For a `note` card: what it is drafted from. Never saved. / ノートの材料 */
   noteRequest?: NoteRequest;
+  /** For an `open` card: the screen to show, null when not found. Never saved. / 開く画面 */
+  open?: OpenTarget | null;
   /**
    * Whether the line is part of the history sent to `/copilot/chat`.
    * The greeting and failure notes are not; neither are the routed
