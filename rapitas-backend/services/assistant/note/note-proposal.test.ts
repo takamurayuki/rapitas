@@ -323,30 +323,44 @@ describe('出典の確認', () => {
     expect(got.map((s) => s.url)).toEqual(urls);
   });
 
-  test('下書きの出典は括弧を書き換えない', async () => {
-    const url = 'https://a.example/a(b)';
-    replies = [reply('本文', { urls: [url] })];
-    const draft = await generateNoteProposal('まとめて');
-    expect(draft.sources[0].url).toBe(url);
-    expect(draft.content).toContain('](https://a.example/a(b))');
-  });
-
-  test.each([
-    // No parentheses, or one level of matched pairs: written as is.
+  /** [url, destination as written]: no parentheses, or one level of matched pairs. */
+  const RAW_LINKS = [
     [String.raw`https://a.example/plain`, String.raw`https://a.example/plain`],
     [String.raw`https://a.example/a?q=\x`, String.raw`https://a.example/a?q=\x`],
+    [String.raw`https://a.example/a(b)`, String.raw`https://a.example/a(b)`],
     [String.raw`https://a.example/a_(b)`, String.raw`https://a.example/a_(b)`],
     [String.raw`https://a.example/(a)(b)`, String.raw`https://a.example/(a)(b)`],
-    // Anything else with parentheses would end or garble the destination.
+  ];
+  /** Anything else with parentheses would end or garble the destination. */
+  const ESCAPED_LINKS = [
     [String.raw`https://a.example/a)b`, String.raw`https://a.example/a\)b`],
     [String.raw`https://a.example/a(b`, String.raw`https://a.example/a\(b`],
     [String.raw`https://a.example/a)(b`, String.raw`https://a.example/a\)\(b`],
     [String.raw`https://a.example/a((b))`, String.raw`https://a.example/a\(\(b\)\)`],
     [String.raw`https://a.example/a?q=\(x)`, String.raw`https://a.example/a?q=\\\(x\)`],
-  ])('出典のリンク先は必要なときだけエスケープする: %s', (url, destination) => {
-    const content = assembleNoteContent([], [{ title: '題', url }]);
-    expect(content.split('\n')).toContain(`- [題](${destination})`);
-  });
+    [String.raw`https://a.example/a(b))`, String.raw`https://a.example/a\(b\)\)`],
+    [String.raw`https://a.example/((a)`, String.raw`https://a.example/\(\(a\)`],
+    [String.raw`https://a.example/)`, String.raw`https://a.example/\)`],
+    [String.raw`https://a.example/(`, String.raw`https://a.example/\(`],
+  ];
+
+  test.each([...RAW_LINKS, ...ESCAPED_LINKS])(
+    '下書きの出典は括弧を書き換えない: %s',
+    async (url, destination) => {
+      replies = [reply('本文', { urls: [url] })];
+      const draft = await generateNoteProposal('まとめて');
+      expect(draft.sources).toEqual([{ title: 'ページ', url }]);
+      expect(draft.content.split('\n')).toContain(`- [ページ](${destination})`);
+    },
+  );
+
+  test.each([...RAW_LINKS, ...ESCAPED_LINKS])(
+    '出典のリンク先は必要なときだけエスケープする: %s',
+    (url, destination) => {
+      const content = assembleNoteContent([], [{ title: '題', url }]);
+      expect(content.split('\n')).toContain(`- [題](${destination})`);
+    },
+  );
 
   test('重複、http 以外、取得の例外は載せない', async () => {
     const a = { url: 'https://a.example/' };
