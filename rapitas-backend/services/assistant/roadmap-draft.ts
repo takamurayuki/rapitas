@@ -201,11 +201,8 @@ export async function draftRoadmap(
   const indexes = stepMilestoneIndexes(raw.steps, milestones.length);
   const dates = { today, ...(isDevelopment !== undefined ? { isDevelopment } : {}) };
   let plan: { steps: DraftStep[]; milestones: typeof milestones; deadline?: string } = {
-    steps: orderByArtifacts(
-      steps.map((step, i) =>
-        indexes[i] !== undefined ? { ...step, milestoneIndex: indexes[i] } : step,
-      ),
-      dates,
+    steps: steps.map((step, i) =>
+      indexes[i] !== undefined ? { ...step, milestoneIndex: indexes[i] } : step,
     ),
     milestones,
     ...(deadlineInDays !== undefined ? { deadline: dayAfter(today, deadlineInDays) } : {}),
@@ -218,6 +215,9 @@ export async function draftRoadmap(
     // Added after resolveList, whose length cap would cut the source URLs.
     assumptions.push(...notes);
   }
+  // NOTE: Ordered after the exam rules, which drop and add steps: ordering first
+  // left a use behind when the step that made the thing was dropped.
+  plan.steps = orderByArtifacts(plan.steps, dates);
   if (plan.steps.length > MAX_ROADMAP_STEPS) {
     assumptions.push(`手順は${MAX_ROADMAP_STEPS}件までのため、後ろの手順を省いた`);
   }

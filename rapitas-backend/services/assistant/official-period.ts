@@ -19,6 +19,9 @@ const REIWA_OFFSET = 2018;
 
 // NOTE: `年(?!度)` — 令和8年度 and 2027年度 name a fiscal year, not the year of a date.
 const DATE = /(?:(\d{4})年(?!度)|令和(\d{1,2}|元)年(?!度))?(?<!\d)(\d{1,2})月(\d{1,2})日/g;
+// What may stand between a start and an end: an optional time, then a range mark.
+// Two dates joined by anything else (掲載/更新, two events) are not a period.
+const RANGE_JOIN = /^(?:正午|\d{1,2}(?::\d{2}|時(?:\d{1,2}分)?))?(?:~|から|[-–—―−])$/;
 const WEEKDAY_NOTE = /\([月火水木金土日](?:曜日?)?(?:[・,、][^()]{0,10})?\)/g;
 
 /**
@@ -51,15 +54,18 @@ function isoDate(year: number, month: number, day: number): string | null {
 }
 
 /**
- * Read a period out of a passage holding exactly two dates, the first with a
- * year. No year is ever assumed for the start.
+ * Read a period out of a passage holding exactly two dates joined as a range,
+ * the first with a year. No year is ever assumed for the start.
  *
  * @param quote - A passage checked with {@link isQuoted} / 照合済みの抜き書き
  * @returns The period, or null when it cannot be read for certain / 読めなければ null
  */
 export function readPeriod(quote: string): Period | null {
-  const found = [...comparable(quote).replace(WEEKDAY_NOTE, '').matchAll(DATE)];
+  const text = comparable(quote).replace(WEEKDAY_NOTE, '');
+  const found = [...text.matchAll(DATE)];
   if (found.length !== 2) return null;
+  const between = text.slice(found[0].index + found[0][0].length, found[1].index);
+  if (!RANGE_JOIN.test(between)) return null;
   const [from, to] = found.map(([, western, reiwa, month, day]) => ({
     year: western
       ? Number(western)

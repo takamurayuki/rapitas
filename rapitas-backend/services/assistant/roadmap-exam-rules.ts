@@ -49,6 +49,16 @@ function gapLines({ application, exam }: ExamFacts, ended: boolean): string[] {
   return [];
 }
 
+/**
+ * What the replaced application steps used and made, so the step taking their
+ * place keeps it: later steps may depend on it.
+ */
+function artifactsOf(steps: DraftStep[]): Pick<DraftStep, 'uses' | 'produces'> {
+  const uses = steps.flatMap((s) => s.uses ?? []);
+  const produces = steps.flatMap((s) => s.produces ?? []);
+  return { ...(uses.length > 0 ? { uses } : {}), ...(produces.length > 0 ? { produces } : {}) };
+}
+
 /** A copy whose date is at most `last`; with no limit, no date. */
 function within<T extends { dueDate?: string }>(item: T, last: string | undefined): T {
   const out = { ...item };
@@ -105,6 +115,7 @@ export function applyExamRules(
     !ended && application ? (application.start > today ? application.start : today) : undefined;
 
   const drafted = plan.steps.filter((s) => s.examRole !== 'application');
+  const replaced = artifactsOf(plan.steps.filter((s) => s.examRole === 'application'));
   const steps = drafted.map((s) => within(s, last));
   const milestones = plan.milestones.map((m) => within(m, last));
   let deadline = within({ dueDate: plan.deadline }, last).dueDate;
@@ -120,7 +131,13 @@ export function applyExamRules(
   if (ended || !application) {
     steps.unshift(addedStep(ended ? 'next' : 'check', lines, dates));
   } else {
-    steps.unshift({ ...addedStep('apply', lines, dates), dueDate: applyOn });
+    // With no application step to take their place, the things are made by added steps.
+    const made = replaced.produces ? [`この手順で作る物: ${replaced.produces.join('、')}`] : [];
+    steps.unshift({
+      ...addedStep('apply', [...lines, ...made], dates),
+      ...replaced,
+      dueDate: applyOn,
+    });
   }
   if (milestones.length > 0) steps[0] = { ...steps[0], milestoneIndex: 0 };
 

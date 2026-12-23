@@ -20,11 +20,13 @@ mock.module('../../config/database', () => ({
 }));
 let reply = '{}';
 let extraction = '{}';
+let draftPrompt = '';
 mock.module('../../utils/ai-client', () => ({
-  sendAIMessage: async (o: { systemPrompt?: string }) => ({
-    content: o.systemPrompt?.includes('抜き出') ? extraction : reply,
-    tokensUsed: 0,
-  }),
+  sendAIMessage: async (o: { systemPrompt?: string }) => {
+    const extracting = !!o.systemPrompt?.includes('抜き出');
+    if (!extracting) draftPrompt = o.systemPrompt ?? '';
+    return { content: extracting ? extraction : reply, tokensUsed: 0 };
+  },
 }));
 mock.module('../system/rapi-profile-store', () => ({
   MAX_RAPI_PROFILE_LENGTH: 1200,
@@ -199,6 +201,16 @@ describe('official schedule scenes', () => {
     expect(draft.steps).toEqual([]);
   });
 
+  test('最終日の翌日ちょうどは最終日に直す', async () => {
+    // 2026-12-23 + 83 days = 2027-03-16.
+    reply = model({ deadlineInDays: 83, steps: [step('演習', { dueInDays: 83 })] });
+    const draft = await draftWith({ exam: EXAM });
+
+    expect(draft.steps.at(-1)!.dueDate).toBe('2027-03-15');
+    expect(draft.deadline).toBe('2027-03-15');
+    expect(notes(draft)).toContain('最終日に直した');
+  });
+
   test('最終日ちょうどと今日開始は残る', async () => {
     // 2027-01-27 + 47 days = 2027-03-15.
     reply = model({ deadlineInDays: 47, steps: [step('演習', { dueInDays: 47 })] });
@@ -267,6 +279,65 @@ describe('official schedule scenes', () => {
   });
 });
 
+describe('artifacts of a replaced application step', () => {
+  const made = (artifact: string) =>
+    model({
+      steps: [
+        step('受験を申し込む', { exam: 'application', produces: [artifact] }),
+        step(`${artifact}を使う`, { uses: [artifact], dueInDays: 92 }),
+      ],
+    });
+
+  test.each<[string, string, Facts, Date]>([
+    ['申込期間は不明', '予約確認票', { exam: EXAM }, TODAY],
+    ['公式ページを取得できない', '申込番号の控え', {}, TODAY],
+    [
+      '申込期間は終了済み',
+      '受験会場メモ',
+      { application: APPLICATION, exam: EXAM },
+      new Date('2027-04-01T03:00:00Z'),
+    ],
+    ['実施期間しか判明しない', '支払証明書', { exam: EXAM }, TODAY],
+  ])('%s: 作る手順が使う手順の前に残る', async (_case, artifact, facts, today) => {
+    reply = made(artifact);
+    const draft = await draftWith(facts, today);
+    const titles = draft.steps.map((s) => s.title);
+    const maker = titles.indexOf(`${artifact}を作る`);
+
+    expect(maker).toBeGreaterThanOrEqual(0);
+    expect(maker).toBeLessThan(titles.indexOf(`${artifact}を使う`));
+    expect(applying(draft)).toHaveLength(0);
+    expect(dues(draft).every((d) => d! <= '2027-03-15')).toBe(true);
+  });
+
+  test('申込手順を置き換えるときは、成果物を引き継ぐ', async () => {
+    reply = made('予約確認票');
+    const draft = await draftWith({ application: APPLICATION, exam: EXAM });
+
+    expect(draft.steps.map((s) => s.title)).toEqual([
+      '受験を申し込み、試験の日時と会場を予約する',
+      '予約確認票を使う',
+    ]);
+    expect(draft.steps[0].description).toContain('予約確認票');
+  });
+
+  test('申込手順が使う物を作る手順は、申込手順の前に並ぶ', async () => {
+    reply = model({
+      steps: [
+        step('受験を申し込む', { exam: 'application', uses: ['顔写真'] }),
+        step('写真を撮る', { produces: ['顔写真'], dueInDays: 80 }),
+      ],
+    });
+    const draft = await draftWith({ application: APPLICATION, exam: EXAM });
+
+    expect(draft.steps.map((s) => s.title)).toEqual([
+      '写真を撮る',
+      '受験を申し込み、試験の日時と会場を予約する',
+    ]);
+    expect(draft.steps[0].dueDate).toBe('2027-01-27');
+  });
+});
+
 const post = async (text: string) => {
   const res = await assistantRoadmapRoutes.handle(
     new Request('http://localhost/assistant/roadmap/draft', {
@@ -294,6 +365,27 @@ describe('wiring from the draft route', () => {
     expect(applying(draft)[0].dueDate).toBe('2099-01-27');
     expect(notes(draft)).toContain(SCHEDULE_URL);
     expect(draft.deadline).toBe('2099-03-15');
+  });
+
+  // The reply above is fixed, so only this notices a field the model is no longer asked for.
+  test.each([
+    '"examName": string | null',
+    '"uses": string[]',
+    '"produces": string[]',
+    '"exam": "application" | null',
+    '資格や試験のゴールでなければ null',
+    'exam は "application"、それ以外は null',
+    '試験の日程と申込期間の日付は、題名、本文、完了条件、前提に書かない',
+  ])('配線: 下書きの指示で %s を求める', async (instruction) => {
+    await post('応用情報に合格したい');
+    expect(draftPrompt).toContain(instruction);
+
+    await draftRoadmap(
+      'x',
+      { themes: [], projects: [] },
+      { answers: [{ question: 'q', answer: 'a' }], examLookup: async () => ({}) },
+    );
+    expect(draftPrompt).toContain(instruction);
   });
 
   test('配線: ルートから作る手順が前に入る', async () => {

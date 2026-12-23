@@ -134,6 +134,31 @@ describe('extraction', () => {
     expect(readPeriod('2027年3月15日～2027年3月3日')).toBeNull();
   });
 
+  test.each([
+    '2027年1月27日申込開始。2027年3月15日試験終了。',
+    '2027年1月27日掲載、2027年2月16日更新',
+    '2027年2月19日科目A終了、2027年3月3日科目B開始',
+    '2027年1月27日及び2月16日に説明会を開催',
+    '2027年3月15日試験終了。4月20日合格発表',
+    '2027年3月15日更新、1月27日受付開始',
+  ])('期間を表さない2つの日付は捨てる: %s', async (text) => {
+    answer = JSON.stringify({
+      application: { page: 1, quote: text },
+      exam: [{ page: 1, quote: text }],
+    });
+
+    expect(readPeriod(text)).toBeNull();
+    expect(await lookup(text)).toEqual({});
+  });
+
+  test.each([
+    '2027年1月27日から2月16日まで',
+    '2027年1月27日（水曜日）正午～2月16日（火曜日）17時',
+    '2027年1月27日 10:00 - 2027年2月16日 17:00',
+  ])('範囲の書き方は読む: %s', (text) => {
+    expect(readPeriod(text)).toEqual({ start: '2027-01-27', end: '2027-02-16' });
+  });
+
   test('実施期間より後に始まる申込期間は捨てる', async () => {
     const later = '2027年4月1日～2027年4月9日';
     answer = JSON.stringify({
