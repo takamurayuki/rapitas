@@ -11,6 +11,11 @@ import type { AgentTask, AgentExecutionResult } from '../base-agent';
 import type { ExecutionOptions, ExecutionState } from '../orchestrator/types';
 import type { QuestionKey } from '../question-detection';
 import { getIpcExecutionTimeoutMs } from '../execution-timeouts';
+import {
+  beginPreviewGeneration,
+  beginPreviewGenerationForExecution,
+  stopAgentPreview,
+} from '../preview/preview-ownership';
 
 const logger = createLogger('agent-worker-manager:api');
 
@@ -56,6 +61,19 @@ function isIpcTimeout(err: unknown): boolean {
   return err instanceof Error && err.message.startsWith('IPC request timeout:');
 }
 
+/**
+ * Run a continuation and stop the live preview its agent started, however it
+ * ends. An execution whose task is unknown runs without the cleanup.
+ */
+async function withPreviewStop<T>(executionId: number, run: () => Promise<T>): Promise<T> {
+  const mark = await beginPreviewGenerationForExecution(executionId);
+  try {
+    return await run();
+  } finally {
+    if (mark) await stopAgentPreview(mark.taskId, mark.generation);
+  }
+}
+
 /** Minimal IPC sender type accepted by all API helpers. */
 export type IpcSender = (
   type: string,
@@ -77,6 +95,7 @@ export async function executeTask(
   options: ExecutionOptions,
 ): Promise<AgentExecutionResult> {
   logger.info({ taskId: task.id }, '[AgentWorkerManager] Delegating task execution to worker');
+  const previewGeneration = beginPreviewGeneration(task.id);
   try {
     return (await ipc(
       'execute-task',
@@ -86,6 +105,8 @@ export async function executeTask(
   } catch (err) {
     if (isIpcTimeout(err)) await terminateAfterIpcTimeout(task.id, 'execute-task');
     throw err;
+  } finally {
+    await stopAgentPreview(task.id, previewGeneration);
   }
 }
 
@@ -104,11 +125,15 @@ export async function executeContinuation(
   response: string,
   options: Partial<ExecutionOptions> = {},
 ): Promise<AgentExecutionResult> {
-  return ipc(
-    'continue-execution',
-    { executionId, response, options } as unknown as Record<string, unknown>,
-    getIpcExecutionTimeoutMs(),
-  ) as Promise<AgentExecutionResult>;
+  return withPreviewStop(
+    executionId,
+    () =>
+      ipc(
+        'continue-execution',
+        { executionId, response, options } as unknown as Record<string, unknown>,
+        getIpcExecutionTimeoutMs(),
+      ) as Promise<AgentExecutionResult>,
+  );
 }
 
 /**
@@ -126,11 +151,15 @@ export async function executeContinuationWithLock(
   response: string,
   options: Partial<ExecutionOptions> = {},
 ): Promise<AgentExecutionResult> {
-  return ipc(
-    'continue-with-lock',
-    { executionId, response, options } as unknown as Record<string, unknown>,
-    getIpcExecutionTimeoutMs(),
-  ) as Promise<AgentExecutionResult>;
+  return withPreviewStop(
+    executionId,
+    () =>
+      ipc(
+        'continue-with-lock',
+        { executionId, response, options } as unknown as Record<string, unknown>,
+        getIpcExecutionTimeoutMs(),
+      ) as Promise<AgentExecutionResult>,
+  );
 }
 
 /**
@@ -146,11 +175,15 @@ export async function resumeInterruptedExecution(
   executionId: number,
   options: Partial<ExecutionOptions> = {},
 ): Promise<AgentExecutionResult> {
-  return ipc(
-    'resume-execution',
-    { executionId, options } as unknown as Record<string, unknown>,
-    getIpcExecutionTimeoutMs(),
-  ) as Promise<AgentExecutionResult>;
+  return withPreviewStop(
+    executionId,
+    () =>
+      ipc(
+        'resume-execution',
+        { executionId, options } as unknown as Record<string, unknown>,
+        getIpcExecutionTimeoutMs(),
+      ) as Promise<AgentExecutionResult>,
+  );
 }
 
 /**
