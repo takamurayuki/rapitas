@@ -26,6 +26,8 @@
 # ===== 書き込み経路の整合性（#1330 / #1332） =====
 # 一括削除が削除 choke point を通ること、保護タスクを拒否して報告すること。
 tests/routes/tasks/batch-v2.test.ts
+# バッチの起票が POST /tasks と同じ検証・作成を通ること(#2230)。
+routes/tasks/batch-v2-create.test.ts
 tests/routes/tasks/tasks.subtask-admin.test.ts
 
 # 停止が失敗を飲まずに statusResetFailed を返すこと。
