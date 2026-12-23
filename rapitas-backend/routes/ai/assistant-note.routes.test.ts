@@ -7,11 +7,19 @@
  */
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { createNoteMemoryDb } from '../../tests/helpers/note-memory-db';
+import { promptGaps, PROMPT_COUNTEREXAMPLES } from '../../tests/helpers/note-prompt-contract';
 import { isLegacyEditorHtml } from '../../services/notes/note-content-kind';
 
 let db = createNoteMemoryDb();
 let themes: { id: number; projectId: number; workspaceId: number | null }[] = [];
-let audited: { capabilityId: string; status: string; argumentsJson?: string }[] = [];
+let audited: {
+  capabilityId: string;
+  status: string;
+  argumentsJson?: string;
+  resultJson?: string;
+}[] = [];
+/** What each model call was handed. */
+let sent: { provider?: string; tools?: string; systemPrompt?: string }[] = [];
 let reply: string | Error = '';
 /** Fetch result per URL; a URL not listed here cannot be fetched. */
 let pages: Record<string, { status: string; title: string }> = {};
@@ -54,7 +62,8 @@ mock.module('../../config/database', () => ({ ...realDatabase, prisma }));
 const realAi = { ...(await import('../../utils/ai-client')) };
 mock.module('../../utils/ai-client', () => ({
   ...realAi,
-  sendAIMessage: async () => {
+  sendAIMessage: async (options: (typeof sent)[number]) => {
+    sent.push(options);
     if (reply instanceof Error) throw reply;
     return { content: reply, tokensUsed: 0 };
   },
@@ -91,21 +100,33 @@ beforeEach(() => {
   db = createNoteMemoryDb();
   themes = [];
   audited = [];
+  sent = [];
   pages = {};
   fetched = [];
   reply = modelReply(BODY);
 });
 
-/** The reply's fixed fields, as the model is told to write them. */
+type Part = ['MARKDOWN' | 'MERMAID', string];
+
+/** A reply of ordered parts, as the model is told to write it. */
+function partsReply(parts: Part[], urls: string[] = [], diagramRequested = true): string {
+  const sources = urls.map((url) => ({ url, title: '作り話' }));
+  const meta = { diagramRequested, title: 'パイプライン', sources };
+  const blocks = parts.map(([kind, text]) => `@@${kind}\n${text}`);
+  return [`META: ${JSON.stringify(meta)}`, ...blocks, '@@END'].join('\n');
+}
+
+/** One explanation and, unless `diagrams` is empty, the diagrams after it. */
 function modelReply(
   body: string,
   urls = ['https://made-up.example/'],
   diagrams = ['flowchart LR\n  IF --> ID'],
 ): string {
-  const sources = urls.map((url) => ({ url, title: '作り話' }));
-  const meta = { diagramRequested: true, title: 'パイプライン', diagrams, sources };
-  return `META: ${JSON.stringify(meta)}\nBODY:\n${body}\nEND_BODY`;
+  const figures = diagrams.map((code): Part => ['MERMAID', code]);
+  return partsReply([['MARKDOWN', body], ...figures], urls);
 }
+
+const fence = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
 
 interface Answer {
   success: boolean;
@@ -249,6 +270,119 @@ describe('POST /assistant/note/draft', () => {
   });
 });
 
+describe('POST /assistant/note/draft の部品', () => {
+  const X = 'flowchart LR\n  IF --> ID';
+  const Y = 'sequenceDiagram\n  ID->>EX: go';
+
+  test('場面1: 図は説明の直後に1回だけ出る', async () => {
+    reply = partsReply([
+      ['MARKDOWN', '## 段に分ける\n\n説明A'],
+      ['MERMAID', X],
+      ['MARKDOWN', '## 実行\n\n説明B'],
+      ['MERMAID', Y],
+    ]);
+    const { status, json } = await post('draft', { text: REQUEST });
+    expect(status).toBe(200);
+    expect(json.draft.content).toBe(
+      [
+        '## 出典\n\n- 確かめられなかった（取得できるページがありませんでした）',
+        '---',
+        '## 段に分ける\n\n説明A',
+        fence(X),
+        '## 実行\n\n説明B',
+        fence(Y),
+      ].join('\n\n'),
+    );
+    expect(json.draft.content.split(fence(X))).toHaveLength(2);
+    expect(json.draft.content.split(fence(Y))).toHaveLength(2);
+    expect(sent).toHaveLength(1);
+  });
+
+  test('場面2: 図が無ければ1回作り直して失敗する', async () => {
+    reply = partsReply([['MARKDOWN', BODY]]);
+    const { status, json } = await post('draft', { text: REQUEST });
+    expect(status).toBe(502);
+    expect(json.error).toBe('diagram_missing');
+    expect(sent).toHaveLength(2);
+  });
+
+  test('場面3: 頼まれていなければ図なしで下書きになる', async () => {
+    reply = partsReply([['MARKDOWN', BODY]], [], false);
+    const { status, json } = await post('draft', { text: REQUEST });
+    expect(status).toBe(200);
+    expect(json.draft.content.endsWith(`---\n\n${BODY}`)).toBe(true);
+    expect(sent).toHaveLength(1);
+  });
+
+  test('場面4: 確かめた出典1件は先頭の節に載る', async () => {
+    pages = { 'https://a.example/': { status: 'ok', title: '頁A' } };
+    reply = modelReply(BODY, ['https://a.example/']);
+    const { json } = await post('draft', { text: REQUEST });
+    expect(json.draft.content.startsWith('## 出典\n\n- [頁A](https://a.example/)\n\n')).toBe(true);
+  });
+
+  test('モデルに検索の読み込みと部品の形式を指示する', async () => {
+    await post('draft', { text: REQUEST });
+    expect(sent[0]).toMatchObject({ provider: 'ollama', tools: 'web' });
+    const prompt = sent[0].systemPrompt ?? '';
+    expect(prompt).toContain('ToolSearch');
+    expect(prompt).toContain('select:WebSearch,WebFetch');
+    expect(prompt).toContain('@@MARKDOWN');
+    expect(prompt).toContain('@@MERMAID');
+    expect(prompt).not.toContain('図は ```mermaid のコードブロックで書く');
+    expect(promptGaps(prompt)).toEqual([]);
+  });
+
+  test.each(PROMPT_COUNTEREXAMPLES)('指示が欠けた文面は通さない: %s', async (_, damage) => {
+    await post('draft', { text: REQUEST });
+    const prompt = sent[0].systemPrompt ?? '';
+    const damaged = damage(prompt);
+    expect(damaged).not.toBe(prompt);
+    expect(promptGaps(damaged)).not.toEqual([]);
+  });
+});
+
+describe('POST /assistant/note/draft の出典と検索の記録（recordAction が書く監査行）', () => {
+  const A = 'https://a.example/';
+  const B = 'https://b.example/';
+  const recorded = () => JSON.parse(audited.at(-1)?.resultJson ?? 'null');
+
+  beforeEach(() => {
+    pages = { [A]: { status: 'ok', title: '頁A' } };
+  });
+
+  test('成功の監査行に出典数と検索の可否が残る', async () => {
+    reply = modelReply(BODY, [A, B]);
+    const { json } = await post('draft', { text: REQUEST });
+    expect(recorded()).toMatchObject({ offered: 2, verified: 1, searchable: true });
+    expect(recorded().title).toBe('パイプライン');
+    for (const key of ['offered', 'verified', 'searchable']) {
+      expect(json.draft).not.toHaveProperty(key);
+    }
+  });
+
+  test('図が2回とも無い失敗にも件数が残る', async () => {
+    reply = modelReply(BODY, [A, B], []);
+    await post('draft', { text: REQUEST });
+    expect(audited.at(-1)).toMatchObject({ capabilityId: 'note.draft', status: 'failed' });
+    expect(recorded()).toEqual({ offered: 2, verified: 1, searchable: true });
+  });
+
+  test('生成失敗にも件数と検索の可否が残る', async () => {
+    reply = new Error('timeout');
+    await post('draft', { text: REQUEST });
+    expect(recorded()).toEqual({ offered: 0, verified: 0, searchable: true });
+  });
+
+  test('検索できない構成は searchable:false を残す', async () => {
+    process.env.RAPITAS_AUX_AI = 'api';
+    reply = modelReply(BODY, [A]);
+    await post('draft', { text: REQUEST });
+    expect(recorded()).toMatchObject({ offered: 1, verified: 0, searchable: false });
+    expect(fetched).toEqual([]);
+  });
+});
+
 describe('POST /assistant/note/commit', () => {
   test('場面2: 確定で図を含むノートが保存される', async () => {
     const { draft } = (await post('draft', { text: REQUEST })).json;
@@ -280,7 +414,8 @@ describe('POST /assistant/note/commit', () => {
     reply = modelReply(body);
     const { draft } = (await post('draft', { text: REQUEST })).json;
     expect(draft.content.startsWith('## 出典\n')).toBe(true);
-    expect(draft.content.endsWith(`\n\n---\n\n${body}`)).toBe(true);
+    const figure = fence('flowchart LR\n  IF --> ID');
+    expect(draft.content.endsWith(`\n\n---\n\n${body}\n\n${figure}`)).toBe(true);
     await commit({ content: draft.content });
     expect(db.notes.get(NOTE_ID)?.content).toBe(draft.content);
   });

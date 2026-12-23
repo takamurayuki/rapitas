@@ -8,6 +8,7 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import cases from './note-proposal.cases.json';
 import type { PageResult } from '../../ai/page-reading/page-fetcher';
+import type { NoteBlock } from './note-sources';
 
 interface Sent {
   provider?: string;
@@ -75,21 +76,28 @@ const FENCED = `\`\`\`mermaid\n${DIAGRAM}\n\`\`\``;
 interface Fields {
   urls?: string[];
   diagramRequested?: boolean;
-  diagrams?: unknown;
+  /** Mermaid parts placed after the explanation. */
+  diagrams?: string[];
 }
 
-const reply = (body: string, { urls = [], diagramRequested = false, diagrams }: Fields = {}) => {
+const reply = (
+  body: string,
+  { urls = [], diagramRequested = false, diagrams = [] }: Fields = {},
+) => {
   const sources = urls.map((url) => ({ url, title: '候補' }));
-  const meta = { diagramRequested, title: '題', diagrams, sources };
-  return `META: ${JSON.stringify(meta)}\nBODY:\n${body}\nEND_BODY`;
+  const meta = { diagramRequested, title: '題', sources };
+  const figures = diagrams.map((code) => `@@MERMAID\n${code}\n`).join('');
+  return `META: ${JSON.stringify(meta)}\n@@MARKDOWN\n${body}\n${figures}@@END`;
 };
 
-/** The note with no verified source and no diagram, up to where the body starts. */
-const HEAD = assembleNoteContent('', []);
+const NOT_ASKED = 'META: {"diagramRequested":false}';
+
+/** The note with no verified source, up to where the first part starts. */
+const HEAD = `${assembleNoteContent([], [])}\n\n`;
 
 describe('固定例', () => {
-  test.each(cases)('固定例どおりに組み立てる: $name', ({ body, sources, diagrams, expected }) => {
-    expect(assembleNoteContent(body, sources, diagrams)).toBe(expected);
+  test.each(cases)('固定例どおりに組み立てる: $name', ({ blocks, sources, expected }) => {
+    expect(assembleNoteContent(blocks as NoteBlock[], sources)).toBe(expected);
   });
 });
 
@@ -130,32 +138,27 @@ describe('本文は読まずにそのまま置く', () => {
   });
 });
 
-describe('図は返事の欄で受け取る', () => {
-  test('欄の図を、出典と本文の間にフェンスで入れる', async () => {
+describe('図は部品で受け取る', () => {
+  test('部品は返事の順に並び、閉じていないフェンスもそのまま連結する', async () => {
     const body = '```閉じていない';
     replies = [reply(body, { diagramRequested: true, diagrams: [DIAGRAM, `\n${DIAGRAM}\n`] })];
     const draft = await generateNoteProposal('まとめて');
-    expect(draft.content).toBe(
-      `${HEAD.replace('---\n\n', '')}## 図\n\n${FENCED}\n\n${FENCED}\n\n---\n\n${body}`,
-    );
+    expect(draft.content).toBe(`${HEAD}${body}\n\n${FENCED}\n\n${FENCED}`);
     expect(sent).toHaveLength(1);
   });
 
   test.each([
-    ['欄が無い', undefined],
-    ['空の配列', []],
+    ['部品が無い', []],
     ['空白だけ', ['  \n ']],
-    ['文字列でない', [{ code: DIAGRAM }, 1, null]],
-    ['配列でない', DIAGRAM],
     ['フェンス込み', [FENCED]],
   ])('図を頼まれて%sなら1回だけ作り直す', async (_, diagrams) => {
     replies = [
-      // A mermaid block written into the body does not count: the body is not read.
+      // A mermaid block written into the markdown does not count: it is not read.
       reply(FENCED, { diagramRequested: true, diagrams }),
       reply('本文', { diagramRequested: true, diagrams: [DIAGRAM] }),
     ];
     const draft = await generateNoteProposal('まとめて');
-    expect(draft.content).toContain(`## 図\n\n${FENCED}\n\n---\n\n本文`);
+    expect(draft.content).toBe(`${HEAD}本文\n\n${FENCED}`);
     expect(sent).toHaveLength(2);
     expect(sent[1].skipCache).toBe(true);
   });
@@ -176,20 +179,41 @@ describe('図は返事の欄で受け取る', () => {
 
 describe('下書きの返事の欄', () => {
   test.each([
-    ['BODY: が無い', 'ただの本文'],
-    ['BODY: の行に続きがある', 'META: {"diagramRequested":false}\nBODY: 本文'],
-    ['META が JSON でない', 'META: 題\nBODY:\n本文'],
-    ['diagramRequested が真偽値でない', 'META: {"diagramRequested":"yes"}\nBODY:\n本文'],
-    ['BODY: が最後の行', 'META: {"diagramRequested":false}\nBODY:'],
-    ['本文が空', 'META: {"diagramRequested":false}\nBODY:\nEND_BODY'],
-    ['本文が空白だけ', reply('  \r\n ')],
+    ['区切り行が無い', `${NOT_ASKED}\nただの本文`],
+    ['区切り行に続きがある', `${NOT_ASKED}\n@@MARKDOWN 本文\n@@END`],
+    ['META が JSON でない', 'META: 題\n@@MARKDOWN\n本文'],
+    ['diagramRequested が真偽値でない', 'META: {"diagramRequested":"yes"}\n@@MARKDOWN\n本文'],
+    ['区切り行が最後の行', `${NOT_ASKED}\n@@MARKDOWN`],
+    ['部品が空', `${NOT_ASKED}\n@@MARKDOWN\n@@END`],
+    ['部品が空白だけ', reply('  \r\n ')],
+    ['@@END が部品より前', `${NOT_ASKED}\n@@END`],
+    ['最後の @@END の後ろにだけ部品がある', `${NOT_ASKED}\n@@END\n@@MARKDOWN\n本文`],
   ])('%s なら失敗', async (_, content) => {
     replies = [content];
     await expect(generateNoteProposal('まとめて')).rejects.toThrow('model answered');
   });
 
+  test('図だけの返事は失敗', async () => {
+    replies = [`${NOT_ASKED}\n@@MERMAID\n${DIAGRAM}\n@@END`];
+    await expect(generateNoteProposal('まとめて')).rejects.toThrow('without a note body');
+  });
+
+  test('本文中の @@END は内容として残る', async () => {
+    const body = '前\n@@END\n後';
+    replies = [`${reply(body)}\n後書き`];
+    const draft = await generateNoteProposal('まとめて');
+    expect(draft.content).toBe(`${HEAD}${body}`);
+  });
+
+  test('区切り行に似た行は内容のまま', async () => {
+    const body = '  @@MERMAID\n@@MARKDOWN の説明\n@@ENDING';
+    replies = [reply(body)];
+    const draft = await generateNoteProposal('まとめて');
+    expect(draft.content).toBe(`${HEAD}${body}`);
+  });
+
   test('出典・題・終わりの目印が無くても本文は下書きになる', async () => {
-    replies = ['META: {"diagramRequested":false}\nBODY:\n## 見出し\n本文\n'];
+    replies = [`${NOT_ASKED}\n@@MARKDOWN\n## 見出し\n本文\n`];
     const draft = await generateNoteProposal('まとめて');
     // The body is not read for a title.
     expect(draft.title).toBe('ラピとの会話');
@@ -198,11 +222,17 @@ describe('下書きの返事の欄', () => {
   });
 
   test('全体をフェンスで囲んだ CRLF の返事を読める', async () => {
-    const fenced = '```\n' + reply('## 見出し\n本文', { urls: ['https://a.example/'] }) + '\n```';
+    const fenced =
+      '```\n' +
+      reply('## 見出し\n本文', { urls: ['https://a.example/'], diagrams: [DIAGRAM] }) +
+      '\n```';
     replies = [fenced.replace(/\n/g, '\r\n')];
     const draft = await generateNoteProposal('まとめて');
     expect(draft.title).toBe('題');
-    expect(draft.content.endsWith('---\n\n## 見出し\r\n本文')).toBe(true);
+    const code = DIAGRAM.replace(/\n/g, '\r\n');
+    expect(
+      draft.content.endsWith(`---\n\n## 見出し\r\n本文\n\n\`\`\`mermaid\n${code}\n\`\`\``),
+    ).toBe(true);
     expect(draft.sources).toEqual([{ title: 'ページ', url: 'https://a.example/' }]);
   });
 });

@@ -17,6 +17,7 @@ import {
   resolveNotePlacement,
   NoteDiagramMissingError,
   MAX_CONVERSATION_TURNS,
+  type NoteSearchStats,
 } from '../../services/assistant/note/note-proposal';
 import {
   saveNote,
@@ -48,14 +49,18 @@ export const assistantNoteRoutes = new Elysia({ prefix: '/assistant' })
   .post(
     '/note/draft',
     async ({ body, set }) => {
+      // Kept outside the try so a failed draft's audit row has the counts too.
+      let stats: NoteSearchStats | undefined;
       try {
-        const proposal = await generateNoteProposal(body.text, body.conversation);
+        const proposal = await generateNoteProposal(body.text, body.conversation, (latest) => {
+          stats = latest;
+        });
         const themeId = await resolveNotePlacement(body.goalId);
         await recordAction({
           capabilityId: 'note.draft',
           status: 'proposed',
           args: { text: body.text, goalId: body.goalId },
-          result: { title: proposal.title, length: proposal.content.length },
+          result: { title: proposal.title, length: proposal.content.length, ...stats },
         });
         return { success: true, draft: { draftId: crypto.randomUUID(), ...proposal, themeId } };
       } catch (err) {
@@ -65,6 +70,7 @@ export const assistantNoteRoutes = new Elysia({ prefix: '/assistant' })
           capabilityId: 'note.draft',
           status: 'failed',
           args: { text: body.text, goalId: body.goalId },
+          result: stats,
           errorMessage: err instanceof Error ? err.message : String(err),
         });
         logger.warn({ err }, 'note draft failed');
