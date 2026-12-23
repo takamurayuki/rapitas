@@ -44,16 +44,6 @@ const oneLine = (name: string) => name.replace(/\s+/g, ' ').trim();
 const database = async () => (await import('../../../config/database')).prisma;
 
 /**
- * Whether the model named one of the screens that can be opened.
- *
- * @param value - The model's `screen` / モデルが答えた種類
- * @returns True for a listed kind / 一覧にある種類なら true
- */
-export function isOpenScreenKind(value: unknown): value is OpenScreenKind {
-  return (OPEN_SCREEN_KINDS as readonly unknown[]).includes(value);
-}
-
-/**
  * The goals of the request's workspace, as lines of the model's input.
  *
  * @returns The block to add, or '' when there is none or it cannot be read / 入力に足す一覧

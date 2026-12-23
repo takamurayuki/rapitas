@@ -30,10 +30,10 @@ import { SYSTEM_PROMPT } from './intent-router-prompt';
 import {
   OPEN_ROUTE_PROMPT,
   goalListForModel,
-  isOpenScreenKind,
   resolveOpenScreen,
   type OpenScreen,
 } from './open/open-screen';
+import { isOpenScreenKind } from './open/open-screen.guards.generated';
 import { replaceUrls, stripUrls } from '../ai/page-reading/url-extraction';
 import { startIntentShadow } from './shadow/intent-shadow';
 

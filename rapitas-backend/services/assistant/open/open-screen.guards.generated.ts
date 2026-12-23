@@ -10,7 +10,19 @@
  */
 
 import type { OpenScreenKind } from './open-screen';
-import { OPEN_SCREEN_KINDS, isOpenScreenKind } from './open-screen';
+import { OPEN_SCREEN_KINDS } from './open-screen';
+
+import { isOneOf } from '../../../utils/common/type-guards';
+
+/**
+ * Type guard: narrows an unknown value to OpenScreenKind.
+ *
+ * @param s - Value to test. / 検査する値
+ * @returns True when `s` is a valid OpenScreenKind. / 有効なOpenScreenKindの場合true
+ */
+export function isOpenScreenKind(s: unknown): s is OpenScreenKind {
+  return isOneOf(s, OPEN_SCREEN_KINDS);
+}
 
 /**
  * Narrows a DB string (or null/undefined) to OpenScreenKind, returning a fallback
