@@ -106,6 +106,7 @@ services/local-llm/response-cache.test.ts
 utils/ai-client/index.test.ts
 services/local-llm/rag-enhanced-caller.test.ts
 services/local-llm/mcp-delegation-tool.test.ts
+services/supervision/delegation/delegation-mixed.test.ts
 services/local-llm/teacher-student.test.ts
 services/local-llm/local-llm-manager.test.ts
 services/local-llm/model-downloader.test.ts

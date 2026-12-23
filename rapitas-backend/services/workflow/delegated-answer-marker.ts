@@ -14,12 +14,20 @@ export const DELEGATION_ACTIVITY_ACTOR = 'rapi:delegation';
 /** `sourceLabel` of a delegated answer. */
 export const DELEGATED_SOURCE_LABEL = 'ラピの委任回答';
 
+/** The activation one kind of a mixed answer was delegated under. */
+export interface KindActivation {
+  category: string;
+  activationId: string;
+}
+
 /** The mark of one delegated answer. */
 export interface DelegationMarker {
   v: 1;
-  /** Question kind the answer was delegated under. */
+  /** Question kind the answer was delegated under; `mixed` when several. */
   category: string;
-  /** The activation (one enable of the kind) the answer belongs to. */
+  /** Each kind of a `mixed` answer with its activation; absent otherwise. */
+  kinds?: KindActivation[];
+  /** The activation (one enable of the kind) the answer belongs to; `kinds[0]`'s when mixed. */
   activationId: string;
   /** `WorkflowTransition.id` of the pause that was answered. */
   pauseTransitionId: number;
@@ -60,6 +68,45 @@ export function buildDelegationMarker(input: Omit<DelegationMarker, 'v'>): Deleg
   return { v: 1, ...input };
 }
 
+// NOTE: Same set as APPLICABLE_KINDS (delegation-policy.ts), repeated because this
+// module imports nothing. A mixed answer is only delegated when it holds these.
+const MIXED_KINDS = ['criteria_adoption', 'design_choice'];
+
+/**
+ * Whether a stored value names every kind of a mixed answer exactly once. A
+ * list that drops, repeats or adds a kind would hide a bad outcome from that
+ * kind's demotion, so it counts as unreadable.
+ *
+ * @param value - `kinds` of a mark or an audit record. / 印か監査記録の kinds
+ * @returns True when the list can be trusted. / 信頼できれば true
+ */
+export function isKindActivations(value: unknown): value is KindActivation[] {
+  if (!Array.isArray(value) || value.length !== MIXED_KINDS.length) return false;
+  const list = value as (Partial<KindActivation> | null)[];
+  return MIXED_KINDS.every((kind) =>
+    list.some(
+      (k) =>
+        k?.category === kind && typeof k.activationId === 'string' && k.activationId.trim() !== '',
+    ),
+  );
+}
+
+/**
+ * The activation under which one delegated answer counts for `kind`.
+ *
+ * @param entry - A mark or an audit record. / 印か監査記録
+ * @param kind - Question kind. / 質問の種類
+ * @returns The activation id, null when the answer does not count for the kind. / 起点、数えなければ null
+ */
+export function activationOfKind(entry: unknown, kind: string): string | null {
+  const e = entry as Partial<Record<keyof DelegationMarker, unknown>> | null | undefined;
+  if (e?.category === 'mixed') {
+    if (!isKindActivations(e.kinds)) return null;
+    return e.kinds.find((k) => k.category === kind)?.activationId ?? null;
+  }
+  return e?.category === kind && typeof e.activationId === 'string' ? e.activationId : null;
+}
+
 function isMarker(value: unknown): value is DelegationMarker {
   if (!value || typeof value !== 'object') return false;
   const m = value as Record<string, unknown>;
@@ -70,7 +117,8 @@ function isMarker(value: unknown): value is DelegationMarker {
     typeof m.activationId === 'string' &&
     m.activationId.length > 0 &&
     Number.isSafeInteger(m.pauseTransitionId) &&
-    Number.isSafeInteger(m.shadowActionId)
+    Number.isSafeInteger(m.shadowActionId) &&
+    (m.category === 'mixed' ? isKindActivations(m.kinds) : m.kinds === undefined)
   );
 }
 

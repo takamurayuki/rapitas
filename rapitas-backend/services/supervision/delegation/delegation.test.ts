@@ -163,7 +163,7 @@ const CASES: [string, EligibilityInput, string][] = [
       },
       mixedMd,
     ),
-    'kind_not_delegable',
+    'ok',
   ],
   [
     'unknown kind (no recommendation, 2 options)',
