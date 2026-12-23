@@ -22,7 +22,8 @@ const RAPITAS_DESIGN_DOC_CHARS = 24_000;
 
 /** The rules to draw with; `designDoc: null` means the project has none. */
 export type MockDesignRules =
-  { ok: true; designDoc: string | null; uxChecklist: string | null } | { ok: false };
+  | { ok: true; designDoc: string | null; uxChecklist: string | null }
+  | { ok: false };
 
 /** One spelling per directory: Windows paths differ by case and short names only. */
 function canonical(dir: string): string {
