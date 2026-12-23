@@ -13,11 +13,20 @@ let nextId = 200;
 let failOnTaskNumber: number | null = null;
 let taskCount = 0;
 
-mock.module('../../config/database', () => ({
-  prisma: {
-    theme: { create: async () => ({ id: nextId++ }) },
-    project: { create: async () => ({ id: nextId++ }) },
+const fakePrisma = {
+  theme: {
+    create: async () => ({ id: nextId++ }),
+    updateMany: async () => ({ count: 1 }),
   },
+  project: {
+    create: async () => ({ id: nextId++ }),
+    findUnique: async ({ where }: { where: { id: number } }) => ({ id: where.id }),
+  },
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(fakePrisma),
+};
+
+mock.module('../../config/database', () => ({
+  prisma: fakePrisma,
   ensureDatabaseConnection: async () => {},
 }));
 

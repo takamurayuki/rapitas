@@ -10,32 +10,62 @@ import { describe, expect, test, beforeEach, mock } from 'bun:test';
 let created: { model: string; data: Record<string, unknown> }[] = [];
 let nextId = 100;
 let reply = '{}';
+let themes = new Map<number, { projectId: number | null }>();
+let goals = new Set<number>();
+let themeUpdates: unknown[] = [];
+let failThemeUpdate = false;
+
+type ThemeUpdate = {
+  where: { id: number; projectId?: number | null };
+  data: { projectId: number };
+};
+
+const fakePrisma = {
+  theme: {
+    findMany: async () => [],
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      created.push({ model: 'theme', data });
+      const id = nextId++;
+      themes.set(id, { projectId: null });
+      return { id };
+    },
+    // Honours `where.projectId`, so a write that drops the condition is caught.
+    updateMany: async (args: ThemeUpdate) => {
+      themeUpdates.push(args);
+      if (failThemeUpdate) throw new Error('db went away');
+      const theme = themes.get(args.where.id);
+      if (!theme) return { count: 0 };
+      if ('projectId' in args.where && theme.projectId !== args.where.projectId) {
+        return { count: 0 };
+      }
+      theme.projectId = args.data.projectId;
+      return { count: 1 };
+    },
+  },
+  project: {
+    findMany: async () => [],
+    findUnique: async ({ where }: { where: { id: number } }) =>
+      goals.has(where.id) ? { id: where.id } : null,
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      created.push({ model: 'project', data });
+      const id = nextId++;
+      goals.add(id);
+      return { id };
+    },
+  },
+  milestone: {
+    findFirst: async () => null,
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      created.push({ model: 'milestone', data });
+      return { id: nextId++ };
+    },
+  },
+  userSettings: { findFirst: async () => null },
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(fakePrisma),
+};
 
 mock.module('../../config/database', () => ({
-  prisma: {
-    theme: {
-      findMany: async () => [],
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        created.push({ model: 'theme', data });
-        return { id: nextId++ };
-      },
-    },
-    project: {
-      findMany: async () => [],
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        created.push({ model: 'project', data });
-        return { id: nextId++ };
-      },
-    },
-    milestone: {
-      findFirst: async () => null,
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        created.push({ model: 'milestone', data });
-        return { id: nextId++ };
-      },
-    },
-    userSettings: { findFirst: async () => null },
-  },
+  prisma: fakePrisma,
   ensureDatabaseConnection: async () => {},
 }));
 mock.module('../../utils/ai-client', () => ({
@@ -103,6 +133,10 @@ const approvedStep = (title: string, milestoneIndex?: number) => ({
 beforeEach(() => {
   created = [];
   nextId = 100;
+  themes = new Map();
+  goals = new Set();
+  themeUpdates = [];
+  failThemeUpdate = false;
 });
 
 describe('POST /assistant/roadmap/draft', () => {
@@ -133,11 +167,15 @@ describe('POST /assistant/roadmap/draft', () => {
 });
 
 describe('POST /assistant/roadmap/commit', () => {
-  const commit = (projectChoice: Record<string, unknown>, steps: unknown[]) =>
+  const commit = (
+    projectChoice: Record<string, unknown>,
+    steps: unknown[],
+    themeChoice: Record<string, unknown> = { kind: 'none' },
+  ) =>
     post('commit', {
       confirmed: true,
       goal: '2027年3月までに転職する',
-      themeChoice: { kind: 'none' },
+      themeChoice,
       projectChoice,
       milestones: [
         { name: '準備', acceptanceCriteria: ['職務経歴書が完成'] },
@@ -173,5 +211,75 @@ describe('POST /assistant/roadmap/commit', () => {
   test('commit route creates no project for none with two steps', async () => {
     await commit({ kind: 'none' }, four.slice(0, 2));
     expect(created.some((c) => c.model === 'project')).toBe(false);
+  });
+
+  const existingTheme = (id: number, projectId: number | null) => {
+    themes.set(id, { projectId });
+    return { kind: 'existing', id };
+  };
+  const newGoal = { kind: 'new', name: '転職' };
+  const createdGoalId = () => [...goals].at(-1) as number;
+
+  test('commit sets the new goal as default of an existing theme without one', async () => {
+    const res = await commit(newGoal, four, existingTheme(23, null));
+    expect(res.status).toBe(200);
+    expect(themes.get(23)?.projectId).toBe(createdGoalId());
+  });
+
+  test('commit sets the new goal as default of a new theme', async () => {
+    await commit(newGoal, four, { kind: 'new', name: '応用情報' });
+    expect(themes.size).toBe(1);
+    expect([...themes.values()][0].projectId).toBe(createdGoalId());
+  });
+
+  test("commit keeps the theme's existing default goal", async () => {
+    goals.add(3);
+    await commit(newGoal, four, existingTheme(23, 3));
+    expect(themes.get(23)?.projectId).toBe(3);
+  });
+
+  test('commit leaves the theme alone for none with two steps', async () => {
+    await commit({ kind: 'none' }, four.slice(0, 2), existingTheme(23, null));
+    expect(goals.size).toBe(0);
+    expect(themeUpdates).toEqual([]);
+    expect(themes.get(23)?.projectId).toBeNull();
+  });
+
+  test('commit writes no theme default without a theme', async () => {
+    const res = await commit(newGoal, four);
+    expect(res.status).toBe(200);
+    expect(goals.size).toBe(1);
+    expect(themeUpdates).toEqual([]);
+  });
+
+  test('commit sets a promoted goal as the theme default at three steps', async () => {
+    await commit({ kind: 'none' }, four.slice(0, 3), existingTheme(23, null));
+    expect(goals.size).toBe(1);
+    expect(themes.get(23)?.projectId).toBe(createdGoalId());
+  });
+
+  test('commit adopts an existing goal only when the theme has no default', async () => {
+    goals = new Set([3, 4]);
+    const empty = existingTheme(23, null);
+    const taken = existingTheme(24, 4);
+    await commit({ kind: 'existing', id: 3 }, four, empty);
+    await commit({ kind: 'existing', id: 3 }, four, taken);
+    expect(themes.get(23)?.projectId).toBe(3);
+    expect(themes.get(24)?.projectId).toBe(4);
+  });
+
+  test('commit does not store a missing goal as the theme default', async () => {
+    const res = await commit({ kind: 'existing', id: 999 }, four, existingTheme(23, null));
+    expect(res.status).toBe(200);
+    expect(themes.get(23)?.projectId).toBeNull();
+  });
+
+  test('commit still creates the tasks when the theme default write fails', async () => {
+    failThemeUpdate = true;
+    const res = await commit(newGoal, four, existingTheme(23, null));
+    expect(res.status).toBe(200);
+    expect(themeUpdates).toHaveLength(1);
+    expect(created.filter((c) => c.model === 'task')).toHaveLength(4);
+    expect(themes.get(23)?.projectId).toBeNull();
   });
 });

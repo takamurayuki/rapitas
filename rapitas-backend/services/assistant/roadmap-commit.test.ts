@@ -19,21 +19,26 @@ let nextId = 100;
 let failOnTaskNumber: number | null = null;
 let taskCount = 0;
 
-mock.module('../../config/database', () => ({
-  prisma: {
-    theme: {
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        created.push({ model: 'theme', data });
-        return { id: nextId++, ...data };
-      },
+const fakePrisma = {
+  theme: {
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      created.push({ model: 'theme', data });
+      return { id: nextId++, ...data };
     },
-    project: {
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        created.push({ model: 'project', data });
-        return { id: nextId++, ...data };
-      },
+    updateMany: async () => ({ count: 1 }),
+  },
+  project: {
+    findUnique: async ({ where }: { where: { id: number } }) => ({ id: where.id }),
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      created.push({ model: 'project', data });
+      return { id: nextId++, ...data };
     },
   },
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(fakePrisma),
+};
+
+mock.module('../../config/database', () => ({
+  prisma: fakePrisma,
   ensureDatabaseConnection: async () => {},
 }));
 
