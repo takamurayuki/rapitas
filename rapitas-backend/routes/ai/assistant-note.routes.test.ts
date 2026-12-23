@@ -7,6 +7,7 @@
  */
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { createNoteMemoryDb } from '../../tests/helpers/note-memory-db';
+import { promptGaps, PROMPT_COUNTEREXAMPLES } from '../../tests/helpers/note-prompt-contract';
 import { isLegacyEditorHtml } from '../../services/notes/note-content-kind';
 
 let db = createNoteMemoryDb();
@@ -329,6 +330,15 @@ describe('POST /assistant/note/draft の部品', () => {
     expect(prompt).toContain('@@MARKDOWN');
     expect(prompt).toContain('@@MERMAID');
     expect(prompt).not.toContain('図は ```mermaid のコードブロックで書く');
+    expect(promptGaps(prompt)).toEqual([]);
+  });
+
+  test.each(PROMPT_COUNTEREXAMPLES)('指示が欠けた文面は通さない: %s', async (_, damage) => {
+    await post('draft', { text: REQUEST });
+    const prompt = sent[0].systemPrompt ?? '';
+    const damaged = damage(prompt);
+    expect(damaged).not.toBe(prompt);
+    expect(promptGaps(damaged)).not.toEqual([]);
   });
 });
 
