@@ -6,7 +6,52 @@
  * task names, plus the wording variants a person actually types.
  */
 import { describe, expect, test } from 'bun:test';
-import { classifyByRule, taskIdsIn } from './status-intent';
+import { classifyByRule, isNoteRequest, taskIdsIn } from './status-intent';
+
+describe('ノート依頼の表', () => {
+  test.each([
+    'パイプライン処理を図で解説してノートにまとめて',
+    '図を使って解説して、ノートに教材としてまとめて',
+    'これを教材にして',
+    'CI の仕組みをノートにまとめて',
+    '依存注入を図で解説してノートにまとめて',
+    'これをノートにして',
+    'ノートを作って',
+    '教材を作成してください',
+    '教材としてまとめて',
+    '図や表で分かりやすく…ではなくノートに図入りでまとめて！',
+    'ノートにまとめてほしい？',
+    'これをノートに書き出しておいて',
+  ])('%s → ノート', (text) => {
+    expect(isNoteRequest(text)).toBe(true);
+  });
+
+  test.each([
+    'このタスクを作って',
+    'ノートにまとめる機能を作るタスクを起票して',
+    'ノートにまとめる機能を追加したい',
+    'ノートにしてある内容を探して',
+    '1600 の枠を空けてノートにまとめて',
+    '1588 の質問に答えてノートにして',
+    '優先度を上げてノートにまとめて',
+    'アイデアを整理して',
+    '',
+    // Anything after the request (negation, quoting) is left to the model.
+    'ノートにまとめてほしくない',
+    'ノートにまとめてもらわなくていい',
+    'ノートにして とは言っていない',
+    'ノートにまとめて、とは頼んでいない',
+    '「ノートにまとめて」と書いてある所を探して',
+    'ノートにまとめてくださいと言われた件を調べて',
+  ])('%s → ノートではない', (text) => {
+    expect(isNoteRequest(text)).toBe(false);
+  });
+
+  test('規則の戻り値は変わらない', () => {
+    expect(classifyByRule('CI の状況をノートにして')).toMatchObject({ intent: 'status' });
+    expect(classifyByRule('これを教材にして')).toBeNull();
+  });
+});
 
 describe('classifyByRule', () => {
   const cases: Array<[string, Record<string, unknown> | null]> = [

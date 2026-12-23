@@ -1,8 +1,8 @@
 /**
  * PlanningCapabilities
  *
- * ラピ's declared operations for planning: research, roadmaps and the
- * profile interview the roadmaps are planned against.
+ * ラピ's declared operations for planning: research, roadmaps, the profile
+ * interview the roadmaps are planned against, and study notes.
  * Aggregated by capabilities.ts, which every caller imports.
  */
 import type { AssistantCapability } from './capabilities';
@@ -76,5 +76,20 @@ export const PLANNING_CAPABILITIES = [
     writes: false,
     requiresConfirmation: false,
     undo: 'nothing-to-undo',
+  },
+  {
+    // Writes an explanation up as a note draft, checking the pages it cites.
+    // Nothing is stored until note.save.
+    id: 'note.draft',
+    writes: false,
+    requiresConfirmation: false,
+    undo: 'nothing-to-undo',
+  },
+  {
+    // Saves the draft the user confirmed as one new note.
+    id: 'note.save',
+    writes: true,
+    requiresConfirmation: true,
+    undo: 'delete-what-was-made',
   },
 ] as const satisfies readonly AssistantCapability[];

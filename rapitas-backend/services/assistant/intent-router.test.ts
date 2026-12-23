@@ -287,3 +287,41 @@ describe('sentences with a URL', () => {
     expect(sent).toHaveLength(0);
   });
 });
+
+describe('ノートの依頼', () => {
+  const WEB = ['status', 'reply', 'operate', 'note'];
+
+  // 場面1 is checked over HTTP in routes/ai/assistant-note.routes.test.ts.
+  test('モデルには note を受け取るクライアントのときだけ note を選ばせる', async () => {
+    reply = says('note');
+    expect((await routeIntent('ノートに残したいんだけど', false, WEB))?.intent as string).toBe(
+      'note',
+    );
+    expect(await routeIntent('ノートに残したいんだけど', false, ['status'])).toBeNull();
+    expect(await routeIntent('ノートに残したいんだけど', false)).toBeNull();
+  });
+
+  test('状況の規則に一致する語があってもノートの依頼はノートにする', async () => {
+    expect((await routeIntent('CI の仕組みをノートにまとめて', false, WEB))?.intent as string).toBe(
+      'note',
+    );
+  });
+
+  test.each(['このタスクを作って', 'ノートにまとめる機能を作るタスクを起票して'])(
+    '場面4: 起票はタスク作成のまま (%s)',
+    async (text) => {
+      expect((await routeIntent(text, false, WEB))?.intent).toBe('create');
+    },
+  );
+
+  test('note を受け取らないクライアントは変化しない', async () => {
+    reply = says('create');
+    const text = 'パイプライン処理を図で解説してノートにして';
+    expect((await routeIntent(text, false, ['status', 'reply', 'operate']))?.intent).toBe('create');
+    expect((await routeIntent(text, false))?.intent).toBe('create');
+    expect(sent).toHaveLength(2);
+    expect((await routeIntent('CI の状況をノートにして', false, ['status']))?.intent).toBe(
+      'status',
+    );
+  });
+});

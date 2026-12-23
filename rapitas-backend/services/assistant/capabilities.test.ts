@@ -137,3 +137,20 @@ describe('assertCapabilityAllowed', () => {
     );
   });
 });
+
+describe('note capabilities', () => {
+  test('ノートの下書きは読み取り、保存は確定が必要', () => {
+    expect(isCapabilityId('note.draft')).toBe(true);
+    const byId = new Map(ASSISTANT_CAPABILITIES.map((c) => [c.id as string, c]));
+    expect(byId.get('note.draft')).toMatchObject({
+      writes: false,
+      requiresConfirmation: false,
+      undo: 'nothing-to-undo',
+    });
+    expect(byId.get('note.save')).toMatchObject({
+      writes: true,
+      requiresConfirmation: true,
+      undo: 'delete-what-was-made',
+    });
+  });
+});
