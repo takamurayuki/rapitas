@@ -63,7 +63,7 @@ const posts = (fetchMock: ReturnType<typeof stubFetch>) =>
 const sentBody = (fetchMock: ReturnType<typeof stubFetch>) =>
   JSON.parse(posts(fetchMock)[0][1]!.body!);
 
-function modal(lastModified = '2026-12-24T00:00:00Z', isOpen = true) {
+function modal(lastModified: string | null = '2026-12-24T00:00:00Z', isOpen = true) {
   return (
     <PlanApprovalModal
       isOpen={isOpen}
@@ -273,5 +273,70 @@ describe('TaskDetailModals — plan approval entry', () => {
     await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
     expect(sentBody(fetchMock).overrideForbiddenChange).toBe(true);
     expect(sentBody(fetchMock).overrideReason).toBe('列を足すため');
+  });
+});
+
+describe('PlanApprovalModal — malformed target responses', () => {
+  it.each([
+    { success: false, schemaPaths: [] },
+    { schemaPaths: [] },
+    { success: null, schemaPaths: [] },
+    { success: 'false', schemaPaths: [] },
+    { success: false, schemaPaths: ['prisma/schema/a.prisma'] },
+  ])('treats %j as a failed read and sends nothing', async (body) => {
+    const fetchMock = stubFetch([reply(body)]);
+    render(modal());
+    await screen.findByText('planApprovalModal.schemaGuard.fetchFailed');
+    expect(approveButton()).toBeDisabled();
+    fireEvent.click(approveButton());
+    expect(posts(fetchMock)).toHaveLength(0);
+  });
+});
+
+describe('PlanApprovalModal — reason after the targets are read again', () => {
+  const A = 'prisma/schema/a.prisma';
+  const B = 'prisma/schema/b.prisma';
+  const refusal = () => reply({ error: 'refused' }, false);
+
+  async function refusedApproval(
+    gets: Array<Reply>,
+    lastModified?: string | null,
+  ): Promise<ReturnType<typeof stubFetch>> {
+    const fetchMock = stubFetch(gets, refusal());
+    render(modal(lastModified));
+    await screen.findByText(A);
+    type('a.prisma 向けの理由');
+    fireEvent.click(approveButton());
+    return fetchMock;
+  }
+
+  const expectEmptyReason = () => {
+    expect(screen.getByLabelText(REASON)).toHaveValue('');
+    expect(approveButton()).toBeDisabled();
+  };
+
+  it.each([
+    { change: 'replaced', next: [B], version: undefined },
+    { change: 'extended', next: [A, B], version: undefined },
+    { change: 'replaced without a plan version', next: [B], version: null },
+  ])('clears the reason when the targets are $change', async ({ next, version }) => {
+    await refusedApproval([targets([A]), targets(next)], version);
+    await screen.findByText(B);
+    expectEmptyReason();
+  });
+
+  it('clears the reason when a manual retry returns other targets', async () => {
+    await refusedApproval([targets([A]), reply({}, false), targets([B])]);
+    await screen.findByText('planApprovalModal.schemaGuard.fetchFailed');
+    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    await screen.findByText(B);
+    expectEmptyReason();
+  });
+
+  it('keeps the reason when the same targets come back in another order', async () => {
+    const fetchMock = await refusedApproval([targets([A, B]), targets([B, A])]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await waitEnabled();
+    expect(screen.getByLabelText(REASON)).toHaveValue('a.prisma 向けの理由');
   });
 });

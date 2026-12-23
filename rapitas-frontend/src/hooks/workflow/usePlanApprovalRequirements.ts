@@ -6,7 +6,7 @@
  * user types, and decides whether an approval may be sent. Not responsible for
  * the approval request itself (useWorkflowApproval) or for rendering.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE_URL } from '@/utils/api';
 import type { useWorkflowApproval } from './useWorkflowApproval';
 
@@ -44,6 +44,8 @@ export function usePlanApprovalRequirements(
   const [result, setResult] = useState<FetchResult | null>(null);
   const [reason, setReason] = useState('');
   const key = `${taskId}|${planVersion ?? ''}|${attempt}`;
+  // Targets of the last successful read: the ones any typed reason was written for.
+  const readTargets = useRef<string | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -66,10 +68,25 @@ export function usePlanApprovalRequirements(
         { signal: controller.signal },
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const { schemaPaths } = (await res.json()) as { schemaPaths?: unknown };
-      if (!Array.isArray(schemaPaths) || !schemaPaths.every((p) => typeof p === 'string')) {
+      const { success, schemaPaths } = (await res.json()) as {
+        success?: unknown;
+        schemaPaths?: unknown;
+      };
+      // Anything short of the full contract must not read as "nothing to override".
+      if (
+        success !== true ||
+        !Array.isArray(schemaPaths) ||
+        !schemaPaths.every((p) => typeof p === 'string')
+      ) {
         throw new Error('invalid plan approval requirements');
       }
+      // A response that arrives after cleanup must not touch the typed reason.
+      if (settled) return;
+      // A reason approves specific files. The plan version does not catch every
+      // revision (it can be absent), so the files themselves are compared.
+      const targets = JSON.stringify([...schemaPaths].sort());
+      if (readTargets.current !== null && readTargets.current !== targets) setReason('');
+      readTargets.current = targets;
       settle('ready', schemaPaths);
     };
     // The failure is shown as the error status with a retry button.
@@ -84,7 +101,7 @@ export function usePlanApprovalRequirements(
   }, [enabled, taskId, key]);
 
   // A reason written for one plan must not carry over to another. Retrying the
-  // fetch keeps it, which is why `attempt` is not a dependency.
+  // fetch keeps it (unless the targets differ), so `attempt` is not a dependency.
   useEffect(() => () => setReason(''), [enabled, taskId, planVersion]);
 
   const current = enabled && result?.key === key ? result : null;
