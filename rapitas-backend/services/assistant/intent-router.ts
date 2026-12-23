@@ -50,10 +50,10 @@ export const ROUTABLE_INTENTS = [
 ] as const;
 
 /**
- * Destinations only the rules reach (task 1604): the status answer, the reply
- * card, the operation card and the note draft. Returned only to a client that says it can
+ * Destinations beyond the eight (task 1604): the status answer, the reply card,
+ * the operation card and the note draft. Returned only to a client that says it can
  * draw them (`acceptsIntents`) — the mobile app does not send that and keeps the eight
- * destinations it knows. Of these, only `note` is also offered to the model.
+ * destinations it knows. The first three come from the rules; `note` only from the model.
  */
 export const RULE_INTENTS = ['status', 'reply', 'operate', 'note'] as const;
 
@@ -211,13 +211,10 @@ export async function routeIntent(
   // 整理するタスクを起票して" asks to file a task, not to tidy ideas.
   // Only for a client that can draw the new cards, so a client that cannot
   // (mobile) sees exactly the routing it had before.
-  if (acceptsIntents && acceptsIntents.length > 0) {
-    // Before the other rules: "CI の仕組みをノートに…" must not become a status answer.
-    const takesNote = acceptsIntents.includes('note');
-    if (takesNote && isNoteRequest(utterance)) {
-      logger.info({ utterance, intent: 'note' }, 'routed by rule');
-      return { intent: 'note', reason: RULE_REASON.note };
-    }
+  const takesNote = acceptsIntents?.includes('note') ?? false;
+  // NOTE: a sentence with a note word is never decided by rule; the model judges negation and quoting.
+  const leftToModel = takesNote && isNoteRequest(utterance);
+  if (!leftToModel && acceptsIntents && acceptsIntents.length > 0) {
     const rule = takesNote ? classifyForNoteClient(utterance) : classifyByRule(utterance);
     if (
       rule &&
@@ -227,7 +224,7 @@ export async function routeIntent(
       return { intent: rule.intent, reason: RULE_REASON[rule.intent] };
     }
   }
-  if (IDEA_TIDY_RE.test(words)) {
+  if (!leftToModel && IDEA_TIDY_RE.test(words)) {
     logger.info({ utterance }, 'routed to the idea tidy by rule');
     return { intent: 'ideaTidy', reason: IDEA_TIDY_REASON };
   }
@@ -240,9 +237,8 @@ export async function routeIntent(
     : 'いまタスクは開かれていません。consult は選べません。';
 
   const userContent = `${context}\n\n入力:\n${replaceUrls(utterance, '(リンク)')}`;
-  const offersNote = acceptsIntents?.includes('note') ?? false;
-  const systemPrompt = offersNote ? `${SYSTEM_PROMPT}${NOTE_ROUTE_PROMPT}` : SYSTEM_PROMPT;
-  const allowed: readonly string[] = offersNote ? [...ROUTABLE_INTENTS, 'note'] : ROUTABLE_INTENTS;
+  const systemPrompt = takesNote ? `${SYSTEM_PROMPT}${NOTE_ROUTE_PROMPT}` : SYSTEM_PROMPT;
+  const allowed: readonly string[] = takesNote ? [...ROUTABLE_INTENTS, 'note'] : ROUTABLE_INTENTS;
   let raw: RawRoute | null = null;
   let primaryMs = 0;
   try {
