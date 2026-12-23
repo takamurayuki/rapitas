@@ -18,6 +18,7 @@ let created: { model: string; data: Record<string, unknown> }[] = [];
 let nextId = 100;
 let failOnTaskNumber: number | null = null;
 let taskCount = 0;
+let themeUpdates: unknown[] = [];
 
 const fakePrisma = {
   theme: {
@@ -25,7 +26,10 @@ const fakePrisma = {
       created.push({ model: 'theme', data });
       return { id: nextId++, ...data };
     },
-    updateMany: async () => ({ count: 1 }),
+    updateMany: async (args: unknown) => {
+      themeUpdates.push(args);
+      return { count: 1 };
+    },
   },
   project: {
     findUnique: async ({ where }: { where: { id: number } }) => ({ id: where.id }),
@@ -78,6 +82,7 @@ beforeEach(() => {
   nextId = 100;
   taskCount = 0;
   failOnTaskNumber = null;
+  themeUpdates = [];
 });
 
 describe('creating what was approved', () => {
@@ -124,6 +129,13 @@ describe('creating what was approved', () => {
     expect(out.taskIds).toHaveLength(2);
     expect(out.themeId).toBeGreaterThan(0);
     expect(out.projectId).toBe(7);
+  });
+});
+
+describe("the theme's default goal", () => {
+  test('is offered the plan goal, only where the theme has none', async () => {
+    await commitRoadmap({ ...PLAN, themeChoice: { kind: 'existing', id: 1, name: 'rapitas' } });
+    expect(themeUpdates).toEqual([{ where: { id: 1, projectId: null }, data: { projectId: 7 } }]);
   });
 });
 
