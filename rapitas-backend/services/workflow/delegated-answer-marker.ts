@@ -68,21 +68,26 @@ export function buildDelegationMarker(input: Omit<DelegationMarker, 'v'>): Deleg
   return { v: 1, ...input };
 }
 
-const isText = (value: unknown): boolean => typeof value === 'string' && value.length > 0;
+// NOTE: Same set as APPLICABLE_KINDS (delegation-policy.ts), repeated because this
+// module imports nothing. A mixed answer is only delegated when it holds these.
+const MIXED_KINDS = ['criteria_adoption', 'design_choice'];
 
 /**
- * Whether a stored value is a readable, non-empty list of kind activations.
+ * Whether a stored value names every kind of a mixed answer exactly once. A
+ * list that drops, repeats or adds a kind would hide a bad outcome from that
+ * kind's demotion, so it counts as unreadable.
  *
  * @param value - `kinds` of a mark or an audit record. / 印か監査記録の kinds
- * @returns True when every element can be read. / 全要素を読めれば true
+ * @returns True when the list can be trusted. / 信頼できれば true
  */
 export function isKindActivations(value: unknown): value is KindActivation[] {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every(
-      (k: Partial<KindActivation> | null) => isText(k?.category) && isText(k?.activationId),
-    )
+  if (!Array.isArray(value) || value.length !== MIXED_KINDS.length) return false;
+  const list = value as (Partial<KindActivation> | null)[];
+  return MIXED_KINDS.every((kind) =>
+    list.some(
+      (k) =>
+        k?.category === kind && typeof k.activationId === 'string' && k.activationId.trim() !== '',
+    ),
   );
 }
 

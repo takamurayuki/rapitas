@@ -221,3 +221,38 @@ describe('assessDelegatedAnswers: mixed answers', () => {
     ]);
   });
 });
+
+const CRITERIA = KINDS[0];
+const DESIGN = KINDS[1];
+/** Lists that parse as arrays but do not name each delegable kind exactly once. */
+const BROKEN_LISTS: [string, unknown[]][] = [
+  ['design_choice だけ', [DESIGN]],
+  ['criteria_adoption だけ', [CRITERIA]],
+  ['criteria_adoption が2件で design_choice が欠落', [CRITERIA, CRITERIA]],
+  ['古い起点が先頭の同種重複', [{ ...CRITERIA, activationId: 'old' }, CRITERIA, DESIGN]],
+  ['other が混在', [CRITERIA, { category: 'other', activationId: 'x' }]],
+  ['mixed が要素に混在', [DESIGN, { category: 'mixed', activationId: 'x' }]],
+  ['種類が空白', [CRITERIA, { category: '  ', activationId: 'x' }]],
+  ['起点が空白', [CRITERIA, { ...DESIGN, activationId: '  ' }]],
+];
+
+describe('assessDelegatedAnswers: inconsistent kind lists', () => {
+  test.each(BROKEN_LISTS)('%s の印と監査記録は両種類で読めない扱いにする', (_name, kinds) => {
+    for (const category of EACH) {
+      expect(assess(category, mixedMark(kinds))).toEqual([
+        { key: 'transition:601', outcome: 'unreadable' },
+      ]);
+      expect(assess(category, null, [mixedAudit(kinds)])).toEqual([
+        { key: 'audit:1', outcome: 'unreadable' },
+      ]);
+    }
+  });
+
+  test('並びが逆でも正しい一覧は読める', () => {
+    for (const category of EACH) {
+      expect(assess(category, mixedMark([DESIGN, CRITERIA]))).toEqual([
+        { key: 'pause:600', outcome: 'bad' },
+      ]);
+    }
+  });
+});
