@@ -1,24 +1,63 @@
 /**
  * roadmap-artifacts
  *
- * Puts the step that makes something before the step that uses it, adding one
- * when none does, and fits the result to the step limit. Reads only the structured `uses` / `produces` fields, never
- * the wording of a step.
+ * Puts the step that makes or gets something before the step that uses it, adding
+ * one when none does, and fits the result to the step limit. Reads only the
+ * structured `uses` / `produces` / `obtain` fields, never the wording of a step.
  */
 import { composeDescription } from './criteria-proposal';
+import { nameKey as key } from './official-period';
+import type { ExamFacts } from './research-official';
 import { resolveSteps } from './roadmap-resolve';
 import type { DraftStep } from './roadmap-types';
 
 /** Room for the listed titles; the commit refuses a description over 2000 characters. */
 const MAX_MERGED_LIST = 1500;
 
-/** Spellings that differ only in width, case or outer spaces name one thing. */
-const key = (name: string) => name.normalize('NFKC').trim().toLowerCase();
-
 /** The things a step needs from another step. */
 function needs(step: DraftStep): string[] {
   const own = new Set((step.produces ?? []).map(key));
-  return (step.uses ?? []).filter((name) => !own.has(key(name)));
+  return [...(step.uses ?? []), ...(step.obtain ?? [])].filter((name) => !own.has(key(name)));
+}
+
+/**
+ * The things to obtain that no step produces — the ones a step gets added for.
+ *
+ * @param steps - The drafted steps / 下書きの手順
+ * @returns Their names, one per thing / 入手物の名前（重複なし）
+ */
+export function obtainedNames(steps: DraftStep[]): string[] {
+  const produced = new Set(steps.flatMap((s) => s.produces ?? []).map(key));
+  const names = new Map<string, string>();
+  for (const name of steps.flatMap((s) => s.obtain ?? [])) {
+    if (!produced.has(key(name)) && !names.has(key(name))) names.set(key(name), name);
+  }
+  return [...names.values()];
+}
+
+/** The step added for something no step makes: get it, or make it. */
+function supplyStep(
+  name: string,
+  isObtained: boolean,
+  material: NonNullable<ExamFacts['materials']>[number] | undefined,
+  dates: { today: Date; isDevelopment?: boolean },
+): DraftStep {
+  const source = material
+    ? `\n公式の記述: 「${material.quote}」（出典: ${material.sourceUrl}）`
+    : '';
+  const text = isObtained
+    ? {
+        title: `${name}を入手する`,
+        action: `後の手順で使う「${name}」を入手する${source}`,
+        done: [`${name}を手元に用意した`, `${name}を開いて確認した`, '入手元を1件書き留めた'],
+      }
+    : {
+        title: `${name}を作る`,
+        action: `後の手順で使う「${name}」を作る`,
+        done: [`${name}が保存されている`, `${name}を開いて確認した`, '中身が1件以上ある'],
+      };
+  const [step] = resolveSteps([{ ...text, produces: [name] }], dates);
+  return step;
 }
 
 /** A step made to come before `user` may be neither later nor in a later milestone. */
@@ -39,12 +78,15 @@ function notAfter(step: DraftStep, user: DraftStep): DraftStep {
  *
  * @param steps - The drafted steps / 下書きの手順
  * @param dates - Today and the theme kind, for an added step / 追加手順の生成条件
+ * @param materials - Official publication passages, for an added step / 入手物の公式の出典
  * @returns The steps in order; a cycle keeps its drafted order / 並べ替えた手順
  */
 export function orderByArtifacts(
   steps: DraftStep[],
   dates: { today: Date; isDevelopment?: boolean },
+  materials: NonNullable<ExamFacts['materials']> = [],
 ): DraftStep[] {
+  const obtained = new Set(steps.flatMap((s) => s.obtain ?? []).map(key));
   const producers = new Map<string, number>();
   steps.forEach((step, i) => {
     for (const name of step.produces ?? []) {
@@ -70,15 +112,10 @@ export function orderByArtifacts(
       if (made.has(key(name))) continue;
       const producer = producers.get(key(name));
       if (producer === undefined) {
-        const [added] = resolveSteps(
-          [
-            {
-              title: `${name}を作る`,
-              action: `後の手順で使う「${name}」を作る`,
-              done: [`${name}が保存されている`, `${name}を開いて確認した`, '中身が1件以上ある'],
-              produces: [name],
-            },
-          ],
+        const added = supplyStep(
+          name,
+          obtained.has(key(name)),
+          materials.find((m) => key(m.name) === key(name)),
           dates,
         );
         out.push(notAfter(added, step));
@@ -110,7 +147,7 @@ function mergeSteps(
         action: '下の手順を順に行う。',
         done: [
           '下の手順を順にすべて終えた',
-          '作る物がすべて保存されている',
+          '作る物と入手する物がすべて保存されている',
           '中身を1件ずつ確認した',
         ],
       },

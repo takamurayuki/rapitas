@@ -43,10 +43,11 @@ const SHAPE = `{
   "projectChoice": { "kind": "existing", "id": number } | { "kind": "new", "name": string, "reason": string } | { "kind": "none", "reason": string },
   "deadlineInDays": number | null,
   "assumptions": string[],
+  "scheduleAssumptions": number[],
   "comparisonAxes": string[],
   "questions": [{ "question": string, "options": string[], "recommended": string, "recommendedReason": string }],
   "milestones": [{ "name": string, "done": string[], "dueInDays": number | null }],
-  "steps": [{ "title": string, "action": string, "done": string[], "dueInDays": number | null, "milestone": number | null, "uses": string[], "produces": string[], "exam": "application" | null }]
+  "steps": [{ "title": string, "action": string, "done": string[], "dueInDays": number | null, "milestone": number | null, "uses": string[], "produces": string[], "obtain": string[], "subject": string | null, "exam": "application" | null }]
 }`;
 
 /** Rules both rounds follow, so the two prompts cannot drift apart. */
@@ -62,12 +63,15 @@ const COMMON = `テーマとプロジェクトについて:
 - steps は多くても ${MAX_ROADMAP_STEPS} 個。1つで終わるならそれでよい。
 
 成果物の順序:
-- uses はそのステップで使う、ステップの中で作る物（例: 間違いノート）の名前。produces はそのステップで作る物の名前。それぞれ多くても3個、40字まで。無ければ空配列。同じ物は同じ名前で書く。
+- uses はそのステップで使う物（本人が作る物: 例 間違いノート。入手する物: 例 過去問、参考書）の名前。produces はそのステップで作る物の名前。それぞれ多くても3個、40字まで。無ければ空配列。同じ物は同じ名前で書く。
+- obtain は uses のうち、本人が作らず入手する物（公開されている・売っている・配られる物）の名前。uses と同じ表記で書く。無ければ空配列。入手のステップを書く場合は、その物をそのステップの produces に入れる。入手する物を「作る」ステップは書かない。
 
 資格や試験のゴールのとき:
 - examName に試験名と回を書く（例:「応用情報技術者試験 令和8年度後期」）。資格や試験のゴールでなければ null。
 - 受験を申し込むステップの exam は "application"、それ以外は null。
 - 試験の日程と申込期間の日付は、題名、本文、完了条件、前提に書かない（公式のページで別に確かめる）。
+- 1科目だけに向けたステップの subject は「科目A」「科目B」の形で書く。両方に向けるもの、どちらでもないものは null。
+- scheduleAssumptions には、日程や申込期間の確認を述べた assumptions の番号（0始まり）を入れる。その項目には他の前提を混ぜない。無ければ空配列。
 
 節目（milestones）について:
 - 節目は、ゴールと各ステップの間にある「ここまで来たら一区切り」という段階。ステップを順番どおりにまとめたもの。
