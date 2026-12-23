@@ -41,6 +41,8 @@ export type Theme = {
   sortOrder: number;
   /** Auto-run priority across themes (-100..100, default 0); higher takes a free slot first. */
   autoRunPriority?: number;
+  /** Default goal for the theme's new tasks; null means none. */
+  projectId?: number | null;
   categoryId?: number | null;
   category?: Category | null;
   createdAt: string;
