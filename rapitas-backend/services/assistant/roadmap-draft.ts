@@ -222,7 +222,7 @@ export async function draftRoadmap(
   const examName = asText(raw.examName, MAX_TITLE);
   if (examName && steps.length > 0) {
     const facts = await lookUpExam(examName, obtainedNames(steps), round);
-    const { notes, scheduleConfirmed, ...checked } = applyExamRules(plan, facts, dates);
+    const { notes, scheduleConfirmed, ...checked } = applyExamRules(plan, facts, dates, examName);
     plan = checked;
     examNotes = notes;
     materials = facts.materials;

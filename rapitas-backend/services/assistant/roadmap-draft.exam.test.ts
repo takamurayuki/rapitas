@@ -371,6 +371,52 @@ describe('artifacts of a replaced application step', () => {
   });
 });
 
+describe('where to check the schedule', () => {
+  const IPA_PAGE = '公式ページ（https://www.ipa.go.jp/shiken/）で';
+  const BODY_PAGE = '試験の実施団体の公式ページ';
+  const ENDED = { exam: { ...EXAM, sourceUrl: 'https://example.com/exam' } };
+  const AFTER_EXAM = new Date('2027-04-01T03:00:00Z');
+  const firstStep = async (examName: string, facts: Facts = {}, today?: Date) => {
+    reply = model({ examName });
+    return (await draftWith(facts, today)).steps[0].description;
+  };
+
+  test.each([
+    '日商簿記検定2級',
+    '情報セキュリティマネジメントシステム審査員',
+    'Salesforce認定システムアーキテクト',
+    '応用情報',
+  ])('IPA以外の資格はIPAの案内をしない: %s', async (examName) => {
+    const description = await firstStep(examName);
+
+    expect(description).toContain(BODY_PAGE);
+    expect(description).not.toContain('ipa.go.jp');
+  });
+
+  test('IPA以外の資格は次の回の確認でもIPAを案内しない', async () => {
+    const description = await firstStep('日商簿記検定2級', ENDED, AFTER_EXAM);
+
+    expect(description).toContain(BODY_PAGE);
+    expect(description).not.toContain('ipa.go.jp');
+  });
+
+  test('IPAの試験は次の回の確認でIPAを案内する', async () => {
+    const description = await firstStep('応用情報技術者試験', ENDED, AFTER_EXAM);
+
+    expect(description).toContain(IPA_PAGE);
+  });
+
+  test.each([
+    'ＩＴパスポート試験',
+    'プロジェクトマネージャー試験',
+    '応用情報技術者試験（AP）',
+    '応用情報技術者試験令和8年度',
+    '令和8年度 情報処理安全確保支援士試験',
+  ])('IPAの試験はIPAの公式ページを案内する: %s', async (examName) => {
+    expect(await firstStep(examName)).toContain(IPA_PAGE);
+  });
+});
+
 const post = async (text: string) => {
   const res = await assistantRoadmapRoutes.handle(
     new Request('http://localhost/assistant/roadmap/draft', {
@@ -398,6 +444,15 @@ describe('wiring from the draft route', () => {
     expect(applying(draft)[0].dueDate).toBe('2099-01-27');
     expect(notes(draft)).toContain(SCHEDULE_URL);
     expect(draft.deadline).toBe('2099-03-15');
+  });
+
+  test('配線: IPA以外の資格はルートの下書きでもIPAを案内しない', async () => {
+    reply = model({ examName: '日商簿記検定2級' });
+
+    const draft = await post('簿記に合格したい');
+
+    expect(draft.steps[0].description).toContain('試験の実施団体の公式ページ');
+    expect(draft.steps[0].description).not.toContain('ipa.go.jp');
   });
 
   // The reply above is fixed, so only this notices a field the model is no longer asked for.
