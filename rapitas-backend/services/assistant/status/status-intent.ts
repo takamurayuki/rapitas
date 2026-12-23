@@ -109,18 +109,6 @@ export function classifyByRule(text: string): RuleRoute | null {
   return null;
 }
 
-// The request form: "ノートにまとめて" / "教材にして" / "ノートを作って". The request
-// must END the sentence: whatever follows can negate or quote it ("…してほしくない",
-// "…とは言っていない"), so those and other wordings are left to the model.
-const NOTE_TAIL =
-  '(?=(?:ください|下さい|ほしい|欲しい|くれ(?:る|ますか)?|おいて(?:ください)?|' +
-  'もらえ(?:る|ますか))?[ねよ]?[\\s。、.,!?]*$)';
-const NOTE_MODIFIER = '(?:教材として|図で|図や表で|図入りで|分かりやすく|わかりやすく)';
-const NOTE_RE = new RegExp(
-  `(?:ノート|教材)(?:(?:に|へ|として)\\s*(?:${NOTE_MODIFIER}\\s*)*` +
-    `(?:まとめて|して|残して|書き出して|保存して|書いて)|を(?:作って|作成して))${NOTE_TAIL}`,
-);
-
 /**
  * `classifyByRule` for a client that accepts notes, where "まとめて" is the
  * usual way to ask for one.
@@ -136,18 +124,20 @@ export function classifyForNoteClient(text: string): RuleRoute | null {
 }
 
 /**
- * Whether a sentence asks for an explanation to be written up as a note.
+ * Whether a sentence with a note word must be kept from the other rules and
+ * handed to the model.
  *
- * Kept apart from `classifyByRule` so a client that cannot draw the note card
- * sees no change in its status routing. Filing, changing and a numbered
- * reply/operate win over the note; the same words without a number do not
- * ("依存注入を…ノートにまとめて" matches the dependency rule).
+ * This does NOT decide `note`: only the model judges negation and quoting.
+ * Filing, changing a priority and a numbered reply/operate stay with the rules;
+ * the same words without a number do not ("依存注入を…ノートにまとめて" matches
+ * the dependency rule).
  *
  * @param text - What the user typed / 入力された一文
- * @returns True when a note draft is what was asked for / ノートの下書きの依頼なら true
+ * @returns True when the model should route the sentence / モデルに振り分けさせるなら true
  */
 export function isNoteRequest(text: string): boolean {
-  if (!NOTE_RE.test(normalize(stripUrls(text)))) return false;
+  const s = normalize(stripUrls(text));
+  if (!s.includes('ノート') && !s.includes('教材')) return false;
   const rule = classifyForNoteClient(text);
   if (!rule || rule.intent === 'status') return true;
   if (rule.intent === 'reply' || rule.intent === 'operate') return rule.taskId === null;
