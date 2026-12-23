@@ -21,6 +21,7 @@ const REFERENCE_ARTIFACT_MAX_CHARS = 8000;
 const ARTIFACT_MAX_CHARS = 100_000;
 const ACCEPTANCE_CRITERIA_MAX_CHARS = 12_000;
 const REPORT_BODY_MAX_CHARS = 8000;
+const CONSTRAINTS_MAX_CHARS = 12_000;
 
 /** Marker inserted where a section's middle was cut. */
 const TRUNCATION_MARKER =
@@ -81,6 +82,8 @@ export interface CriticContext {
    * / タスクの受入基準。参考資料として渡し、批評対象ではない
    */
   acceptanceCriteria?: string[];
+  /** Task constraints. Reference material, not a critique target. / タスクの制約 */
+  constraints?: string[];
 }
 
 /**
@@ -93,8 +96,8 @@ export interface CriticContext {
  * @param content - Artifact body. / アーティファクト本文
  * @param context - Optional grounding context. / 参考資料
  * @returns The composed message, whether any section was cut, and whether the
- *   artifact or the requirements (brief, criteria) were. / レンズに渡す本文、
- *   いずれかの切断有無、対象または要求（タスク要求・受入基準）の切断有無
+ *   artifact or the requirements (brief, criteria, constraints) were. / レンズに渡す本文、
+ *   いずれかの切断有無、対象または要求（タスク要求・受入基準・制約）の切断有無
  */
 export function buildCriticUserMessage(
   content: string,
@@ -118,6 +121,13 @@ export function buildCriticUserMessage(
     parts.push(
       `# 受入基準（参考資料 — 批評対象ではない。満たせているか判断材料にすること）\n${t.text}`,
     );
+  }
+  if (context?.constraints?.length) {
+    const list = context.constraints.map((c) => `- ${c}`).join('\n');
+    const t = truncateWithNotice(list, CONSTRAINTS_MAX_CHARS);
+    truncated = truncated || t.truncated;
+    requirementsOrArtifactTruncated = requirementsOrArtifactTruncated || t.truncated;
+    parts.push(`# 制約（参考資料 — 批評対象ではない）\n${t.text}`);
   }
   if (context?.referenceArtifact?.trim()) {
     const t = truncateWithNotice(context.referenceArtifact, REFERENCE_ARTIFACT_MAX_CHARS);

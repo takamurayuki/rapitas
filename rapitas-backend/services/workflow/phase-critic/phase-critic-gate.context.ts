@@ -6,6 +6,7 @@
  * whether to bounce (phase-critic-gate.ts).
  */
 import { prisma } from '../../../config/database';
+import { parseSpecArray } from '../../../utils/common/spec-array';
 import { resolveAcceptanceCriteria } from '../../agents/verification/acceptance-self-check';
 import { readReportBody } from '../report-deliverable/report-body';
 import type { CriticContext } from './phase-critic.input';
@@ -14,7 +15,8 @@ import type { CriticPhase } from './phase-critic-types';
 /**
  * Collect best-effort grounding for the critic: the task's title/description,
  * its acceptance criteria (task 911 — previously never sent, so the gate had
- * no way to see requirements the artifact failed to address), the prior-phase
+ * no way to see requirements the artifact failed to address), its constraints
+ * (task 2278 — a waiver grounded in a constraint looked unverified), the prior-phase
  * document (research.md when critiquing a plan), the saved report body (plan
  * only, task 1868), and the reasons of this phase's previous critic rejection. Every lookup fails open — a DB hiccup
  * degrades to the old artifact-only critique instead of blocking.
@@ -30,7 +32,7 @@ export async function gatherCriticContext(
   try {
     const task = await prisma.task.findUnique({
       where: { id: taskId },
-      select: { title: true, description: true, acceptanceCriteria: true },
+      select: { title: true, description: true, acceptanceCriteria: true, constraints: true },
     });
     if (!task) return { unavailable: true };
     const taskBrief = task ? `${task.title}\n\n${task.description ?? ''}`.trim() : undefined;
@@ -40,6 +42,9 @@ export async function gatherCriticContext(
           description: task.description,
         })
       : [];
+    const constraints = parseSpecArray(task.constraints)
+      .map((c) => c.trim())
+      .filter(Boolean);
 
     let referenceArtifact: string | undefined;
     if (phase === 'plan') {
@@ -73,7 +78,8 @@ export async function gatherCriticContext(
       !referenceArtifact &&
       !reportBody &&
       !priorReasons?.length &&
-      acceptanceCriteria.length === 0
+      acceptanceCriteria.length === 0 &&
+      constraints.length === 0
     )
       return undefined;
     return {
@@ -82,6 +88,7 @@ export async function gatherCriticContext(
       reportBody,
       priorReasons,
       acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : undefined,
+      constraints: constraints.length > 0 ? constraints : undefined,
     };
   } catch {
     return { unavailable: true }; // Preserve missing grounding as incomplete evidence.

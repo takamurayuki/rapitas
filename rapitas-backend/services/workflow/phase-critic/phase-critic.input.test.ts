@@ -255,6 +255,7 @@ describe('buildCriticUserMessage', () => {
     const { message, truncated } = buildCriticUserMessage('あ'.repeat(100_000), {
       taskBrief: 'あ'.repeat(20_000),
       acceptanceCriteria: ['あ'.repeat(11_998)],
+      constraints: ['あ'.repeat(11_998)],
       referenceArtifact: 'あ'.repeat(8000),
       reportBody: 'あ'.repeat(8000),
       priorReasons: Array.from({ length: 8 }, () => 'あ'.repeat(500)),
