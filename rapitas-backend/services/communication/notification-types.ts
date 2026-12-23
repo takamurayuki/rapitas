@@ -29,5 +29,7 @@ export type NotificationType =
   | 'usage_budget_threshold'
   | 'canary_triggered'
   | 'goal_stalled'
+  | 'goal_task_due'
+  | 'goal_task_next'
   | 'milestone_confirm_requested'
   | 'system';

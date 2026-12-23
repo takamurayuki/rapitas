@@ -28,6 +28,9 @@
  * four choices, with a recommendation and a reason for it, because a choice
  * offered without one hands the decision back without helping make it.
  *
+ * A certification goal is additionally checked against the official schedule
+ * (`research-official.ts`): the model is not the source of those dates.
+ *
  * Not responsible for creating anything — see the commit half.
  */
 import { sendAIMessage } from '../../utils/ai-client';
@@ -55,9 +58,13 @@ import {
   composeDescription,
   type RawDraft,
 } from './roadmap-resolve';
+import { capSteps, obtainedNames, orderByArtifacts } from './roadmap-artifacts';
+import { applyExamRules, withoutScheduleChecks } from './roadmap-exam-rules';
+import { researchOfficialExam, type ExamFacts } from './research-official';
 import { promoteNoneToGoal } from './roadmap-goal-rule';
 import { resolveRoadmapMilestones, stepMilestoneIndexes } from '../goals/roadmap-milestones';
 import type {
+  DraftStep,
   Placement,
   RoadmapDraft,
   RoadmapQuestion,
@@ -82,6 +89,34 @@ export type {
   RoadmapRound,
   RoadmapStep,
 };
+/** A step as the card and the commit see it. */
+function publicStep(step: DraftStep): RoadmapStep {
+  const out = { ...step };
+  delete out.uses;
+  delete out.produces;
+  delete out.obtain;
+  delete out.subject;
+  delete out.examRole;
+  return out;
+}
+
+/** The lookup never stops a draft: a failure reads as "nothing confirmed". */
+async function lookUpExam(
+  examName: string,
+  obtain: string[],
+  round: RoadmapRound,
+): Promise<ExamFacts> {
+  const lookup =
+    round.examLookup ??
+    ((name: string, things: string[]) => researchOfficialExam(name, {}, things));
+  try {
+    return await lookup(examName, obtain);
+  } catch (err) {
+    logger.info({ err }, 'official lookup unavailable');
+    return {};
+  }
+}
+
 /**
  * Draft a plan for something the user wants to do.
  *
@@ -107,7 +142,7 @@ export async function draftRoadmap(
     const response = await sendAIMessage({
       provider: 'ollama',
       systemPrompt: isFinal ? PLAN_PROMPT : INTERVIEW_PROMPT,
-      maxTokens: 2048,
+      maxTokens: 2560,
       messages: [
         {
           role: 'user',
@@ -173,18 +208,45 @@ export async function draftRoadmap(
           ...(deadlineInDays !== undefined ? { deadlineInDays } : {}),
         });
   const indexes = stepMilestoneIndexes(raw.steps, milestones.length);
+  const dates = { today, ...(isDevelopment !== undefined ? { isDevelopment } : {}) };
+  let plan: { steps: DraftStep[]; milestones: typeof milestones; deadline?: string } = {
+    steps: steps.map((step, i) =>
+      indexes[i] !== undefined ? { ...step, milestoneIndex: indexes[i] } : step,
+    ),
+    milestones,
+    ...(deadlineInDays !== undefined ? { deadline: dayAfter(today, deadlineInDays) } : {}),
+  };
+  let assumed = raw.assumptions;
+  let examNotes: string[] = [];
+  let materials: ExamFacts['materials'];
+  const examName = asText(raw.examName, MAX_TITLE);
+  if (examName && steps.length > 0) {
+    const facts = await lookUpExam(examName, obtainedNames(steps), round);
+    const { notes, scheduleConfirmed, ...checked } = applyExamRules(plan, facts, dates);
+    plan = checked;
+    examNotes = notes;
+    materials = facts.materials;
+    if (scheduleConfirmed) {
+      assumed = withoutScheduleChecks(assumed, raw.scheduleAssumptions);
+    }
+  }
+  // Added after resolveList, whose length cap would cut the source URLs.
+  const assumptions = [...resolveList(assumed, MAX_NOTE_ITEMS), ...examNotes];
+  // NOTE: Ordered after the exam rules, which drop and add steps: ordering first
+  // left a use behind when the step that made the thing was dropped.
+  const ordered = orderByArtifacts(plan.steps, dates, materials);
+  const capped = capSteps(ordered, MAX_ROADMAP_STEPS, dates);
+  assumptions.push(...capped.notes);
   const draft: RoadmapDraft = {
     goal,
     themeChoice,
     projectChoice,
     questions,
-    steps: steps.map((step, i) =>
-      indexes[i] !== undefined ? { ...step, milestoneIndex: indexes[i] } : step,
-    ),
-    milestones,
-    assumptions: resolveList(raw.assumptions, MAX_NOTE_ITEMS),
+    steps: capped.steps.map(publicStep),
+    milestones: plan.milestones,
+    assumptions,
     comparisonAxes: resolveList(raw.comparisonAxes, MAX_NOTE_ITEMS),
-    ...(deadlineInDays !== undefined ? { deadline: dayAfter(today, deadlineInDays) } : {}),
+    ...(plan.deadline ? { deadline: plan.deadline } : {}),
   };
 
   logger.info(

@@ -11,6 +11,7 @@
 import type { RoadmapAnswer } from './roadmap-prompts';
 import type { CriteriaQuality, ProposedCriterion } from './criteria-proposal';
 import type { RoadmapMilestone } from '../goals/roadmap-milestones';
+import type { ExamFacts } from './research-official';
 
 /** Where the work should go, once the invented ids are stripped out. */
 export type Placement =
@@ -44,6 +45,23 @@ export interface RoadmapStep {
   dueDate?: string;
   /** Index into `RoadmapDraft.milestones` of the milestone this step builds towards. */
   milestoneIndex?: number;
+}
+
+/**
+ * A step while the draft is being built. The extra fields drive the ordering
+ * and schedule rules and are removed before the draft is returned.
+ */
+export interface DraftStep extends RoadmapStep {
+  /** Things this step needs that another step makes. */
+  uses?: string[];
+  /** Things this step makes. */
+  produces?: string[];
+  /** Things this step needs that the user gets rather than makes. */
+  obtain?: string[];
+  /** The one exam subject this step is for, when it is for only one. */
+  subject?: string;
+  /** Set on the step that applies for the exam. */
+  examRole?: 'application';
 }
 
 export interface RoadmapQuestion {
@@ -85,4 +103,6 @@ export interface RoadmapRound {
   answers?: RoadmapAnswer[];
   /** Overridable so a date assertion means the same thing every day. */
   today?: Date;
+  /** Overridable schedule lookup; the official pages by default. */
+  examLookup?: (examName: string, obtain: string[]) => Promise<ExamFacts>;
 }
