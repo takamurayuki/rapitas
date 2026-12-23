@@ -7,6 +7,7 @@
 import { describe, expect, mock, test } from 'bun:test';
 import { buildRoleTexts } from './workflow-role-prompts';
 import { parseVerifyClaim } from './verify-claim';
+import { buildRepairFeedbackBlock } from './verify-repair-feedback-content';
 
 const setupPlan = '# テスト用の計画\n\n## 変更予定ファイル\n\nなし';
 const passThrough = async (...args: unknown[]) => (args[args.length - 1] as () => unknown)();
@@ -166,6 +167,46 @@ describe.each([
         ? /数値集計行を本文に書かない|集計行は含めない/
         : /do NOT write numeric summary lines|summary count lines removed/;
     expect(text).not.toMatch(concealCounts);
+  });
+});
+
+// Pins the contract between the verifier prompt and the repair-feedback extractor: a
+// deliberate RED written under the taught heading must not come back as a failure (task 2269).
+describe.each([
+  ['ja', '### 意図的RED', '### 復元後の結果'],
+  ['en', '### Intentional RED', '### Restored results'],
+] as const)('intentional RED heading (%s)', (language, redHeading, nextHeading) => {
+  const text = buildRoleTexts(2269, { title: 'Probe', description: null }, language).verifier
+    .instruction;
+  const redBlock = [redHeading, '(fail) floor check', '  at scripts/red.test.ts:12'];
+  const realBlock = [nextHeading, '(fail) current check', '  at scripts/real.test.ts:34'];
+  const feedback = (blocks: string[][]) =>
+    buildRepairFeedbackBlock('failed', 1, blocks.flat().join('\n'));
+
+  test('指示の見出しで書いた意図的REDは列挙せず本当の失敗は残す', () => {
+    expect(text).toContain(`\`${redHeading}\``);
+    expect(text).toContain(`\`${nextHeading}\``);
+    const block = feedback([redBlock, realBlock]);
+    expect(block).not.toContain('red.test.ts');
+    expect(block).toContain('Failed test: scripts/real.test.ts:34');
+  });
+
+  test('本当の失敗が意図的REDより前にあっても残す', () => {
+    expect(text).toContain(`\`${redHeading}\``);
+    const block = feedback([realBlock, redBlock]);
+    expect(block).not.toContain('red.test.ts');
+    expect(block).toContain('Failed test: scripts/real.test.ts:34');
+  });
+
+  test('検証担当の文脈に意図的REDの見出しが入る', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      2269,
+      'verifier',
+      { title: '差し戻し', description: null },
+      language,
+    );
+    expect(context).toContain(`\`${redHeading}\``);
   });
 });
 
