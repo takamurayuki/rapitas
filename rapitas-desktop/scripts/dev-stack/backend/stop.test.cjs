@@ -59,7 +59,7 @@ function assertNoInjected(output) {
 test('stopBackendCompletely sanitizes err.message', async () => {
   const out = await runStop((req) => req.emit('error', new Error(EVIL)));
   assertNoInjected(out);
-  assert.ok(out.includes('x??FAKE LOG?[31m'));
+  assert.ok(out.includes('xFAKE LOG?[31m'));
 });
 
 test('stopBackendCompletely sanitizes err.code', async () => {
@@ -69,7 +69,7 @@ test('stopBackendCompletely sanitizes err.code', async () => {
     req.emit('error', err);
   });
   assertNoInjected(out);
-  assert.ok(out.includes('x??FAKE LOG?[31m'));
+  assert.ok(out.includes('xFAKE LOG?[31m'));
 });
 
 test('stopBackendCompletely sanitizes statusCode', async () => {
@@ -80,7 +80,7 @@ test('stopBackendCompletely sanitizes statusCode', async () => {
     res.emit('end');
   });
   assertNoInjected(out);
-  assert.ok(out.includes('Shutdown API response: x??FAKE LOG?[31m'));
+  assert.ok(out.includes('Shutdown API response: xFAKE LOG?[31m'));
 });
 
 test('stopBackendCompletely logs numeric statusCode', async () => {
@@ -119,6 +119,6 @@ test('stopBackendCompletely sanitizes the port in release-failure logs', async (
       },
     );
     assertNoInjected(out);
-    assert.ok(out.includes('Port p??FAKE? not yet released'));
+    assert.ok(out.includes('Port pFAKE? not yet released'));
   }
 });

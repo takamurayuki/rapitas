@@ -8,8 +8,16 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { sanitizeForLog } = require('./sanitize-log.cjs');
 
-test('sanitizeForLog replaces CR LF and ESC', () => {
-  assert.strictEqual(sanitizeForLog('a\r\nb\x1b[31mc'), 'a??b?[31mc');
+test('sanitizeForLog removes CR LF and replaces ESC', () => {
+  assert.strictEqual(sanitizeForLog('a\r\nb\x1b[31mc'), 'ab?[31mc');
+});
+
+test('sanitizeForLog removes CR and LF', () => {
+  assert.strictEqual(sanitizeForLog('a\rb'), 'ab');
+  assert.strictEqual(sanitizeForLog('a\nb'), 'ab');
+  assert.strictEqual(sanitizeForLog('a\r\nb'), 'ab');
+  assert.strictEqual(sanitizeForLog('a\n\n\r\rb\r\n'), 'ab');
+  assert.strictEqual(sanitizeForLog('\r\n\n\r'), '');
 });
 
 test('sanitizeForLog stringifies null and undefined', () => {
