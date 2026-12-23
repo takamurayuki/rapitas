@@ -17,12 +17,23 @@ import type { NoteRequest } from '../../panel/conversation/conversation-types';
 
 const logger = createLogger('rapi-note');
 
+/** A goal the person may choose, with the theme its note would be saved in. */
+export interface GoalCandidate {
+  goalId: number;
+  name: string;
+  themeId: number | null;
+}
+
 /** What `POST /assistant/note/draft` proposes. */
 export interface NoteDraft {
   draftId: string;
   title: string;
   content: string;
   themeId: number | null;
+  /** The goal the server settled on, to be sent back with the save. */
+  goalId?: number;
+  /** Set when the server could not tell which goal; asked once. */
+  goalCandidates?: GoalCandidate[];
 }
 
 export type NoteProposalState =
@@ -86,12 +97,24 @@ async function draftNote(key: string, text: string, request: NoteRequest): Promi
       put(key, { phase: 'draftFailed', diagramMissing: answer.error === 'diagram_missing' });
       return;
     }
-    put(key, { phase: 'ready', draft: answer.draft, goalId });
+    put(key, { phase: 'ready', draft: answer.draft, goalId: answer.draft.goalId ?? goalId });
     if (answer.draft.themeId !== null) void readThemeName(key, answer.draft.themeId);
   } catch (err) {
     logger.warn({ err }, 'note draft failed');
     put(key, { phase: 'draftFailed', diagramMissing: false });
   }
+}
+
+/** Settle the destination on one of the offered goals; nothing is saved by this. */
+function chooseGoal(key: string, goalId: number): void {
+  const state = entries.get(key);
+  // A save already sent carries the old destination, so a late pick must not redraw it.
+  if (state?.phase !== 'ready') return;
+  const chosen = state.draft.goalCandidates?.find((c) => c.goalId === goalId);
+  if (!chosen) return;
+  const draft = { ...state.draft, themeId: chosen.themeId, goalCandidates: undefined };
+  put(key, { ...state, draft, goalId });
+  if (chosen.themeId !== null) void readThemeName(key, chosen.themeId);
 }
 
 async function saveNote(key: string): Promise<void> {
@@ -123,7 +146,7 @@ async function saveNote(key: string): Promise<void> {
  * @param key - The conversation line's `clientId` / 会話の行のキー
  * @param text - The request sentence / 依頼文
  * @param request - What the note is written from / ノートの材料
- * @returns The draft's state and the save action / 下書きの状態と保存操作
+ * @returns The draft's state, the save action and the goal choice / 下書きの状態・保存操作・ゴールの選択
  */
 export function useNoteProposal(key: string, text: string, request: NoteRequest) {
   const state = useSyncExternalStore(
@@ -140,5 +163,7 @@ export function useNoteProposal(key: string, text: string, request: NoteRequest)
 
   const save = useCallback(() => void saveNote(key), [key]);
 
-  return { state: state ?? ({ phase: 'drafting' } as const), save };
+  const choose = useCallback((goalId: number) => chooseGoal(key, goalId), [key]);
+
+  return { state: state ?? ({ phase: 'drafting' } as const), save, choose };
 }

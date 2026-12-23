@@ -19,6 +19,7 @@ import {
   MAX_CONVERSATION_TURNS,
   type NoteSearchStats,
 } from '../../services/assistant/note/note-proposal';
+import { pickNoteGoal } from '../../services/assistant/note/note-goal';
 import {
   saveNote,
   NoteContentRejectedError,
@@ -55,14 +56,21 @@ export const assistantNoteRoutes = new Elysia({ prefix: '/assistant' })
         const proposal = await generateNoteProposal(body.text, body.conversation, (latest) => {
           stats = latest;
         });
-        const themeId = await resolveNotePlacement(body.goalId);
+        // An open goal decides; without one the model picks from the pursued goals.
+        const destination =
+          body.goalId === undefined
+            ? await pickNoteGoal(body.text, body.conversation, proposal.title)
+            : { goalId: body.goalId, themeId: await resolveNotePlacement(body.goalId) };
         await recordAction({
           capabilityId: 'note.draft',
           status: 'proposed',
           args: { text: body.text, goalId: body.goalId },
           result: { title: proposal.title, length: proposal.content.length, ...stats },
         });
-        return { success: true, draft: { draftId: crypto.randomUUID(), ...proposal, themeId } };
+        return {
+          success: true,
+          draft: { draftId: crypto.randomUUID(), ...proposal, ...destination },
+        };
       } catch (err) {
         const error =
           err instanceof NoteDiagramMissingError ? 'diagram_missing' : 'note_draft_failed';

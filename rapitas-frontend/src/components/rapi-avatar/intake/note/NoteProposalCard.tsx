@@ -9,6 +9,7 @@
 import { useTranslations } from 'next-intl';
 import { MarkdownView } from '@/components/markdown/MarkdownView';
 import type { NoteRequest } from '../../panel/conversation/conversation-types';
+import { NoteGoalChoice } from './NoteGoalChoice';
 import { useNoteProposal } from './use-note-proposal';
 
 const SEPARATOR = '\n\n---\n\n';
@@ -40,7 +41,7 @@ interface Props {
  */
 export function NoteProposalCard({ clientId, handedOver = '', request }: Props) {
   const t = useTranslations('rapiAvatar.note');
-  const { state, save } = useNoteProposal(clientId, handedOver, request);
+  const { state, save, choose } = useNoteProposal(clientId, handedOver, request);
 
   if (state.phase === 'drafting') {
     return <p className="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400">{t('drafting')}</p>;
@@ -73,6 +74,13 @@ export function NoteProposalCard({ clientId, handedOver = '', request }: Props) 
             {destination}
           </span>
         </div>
+        {draft.goalCandidates && (
+          <NoteGoalChoice
+            candidates={draft.goalCandidates}
+            disabled={state.phase === 'saving'}
+            onChoose={choose}
+          />
+        )}
       </header>
       <div
         role="region"

@@ -7380,6 +7380,8 @@
       "drafting": "Drafting… (this can take a few minutes)",
       "destination": "Save to: ",
       "unfiled": "Unfiled",
+      "goalQuestion": "Which goal is this note for?",
+      "goalGroup": "Destination goal",
       "goalTheme": "The goal's theme",
       "preview": "Full preview",
       "notYet": "Nothing is saved until you press",

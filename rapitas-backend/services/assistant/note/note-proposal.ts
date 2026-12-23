@@ -98,7 +98,14 @@ function recentTurns(conversation: readonly ConversationTurn[]): ConversationTur
   return kept;
 }
 
-function userMessage(text: string, conversation: readonly ConversationTurn[]): string {
+/**
+ * The request and the turns before it, as the model reads them.
+ *
+ * @param text - The request / 依頼文
+ * @param conversation - The turns before it / 直前の会話
+ * @returns The user message / モデルに渡す本文
+ */
+export function userMessage(text: string, conversation: readonly ConversationTurn[]): string {
   const turns = recentTurns(conversation)
     .map((t) => `${t.role === 'user' ? '利用者' : 'ラピ'}: ${t.content}`)
     .join('\n\n');

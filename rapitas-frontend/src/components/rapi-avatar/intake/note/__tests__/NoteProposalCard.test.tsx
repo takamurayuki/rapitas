@@ -31,12 +31,15 @@ let replies: Record<'draft' | 'commit' | 'theme', () => Promise<Reply>>;
 let urls: string[] = [];
 /** The last draft request's sentence, so the fake can refuse it as the API does. */
 let sentText = '';
+/** The bodies the card asked to save. */
+let commits: Array<{ goalId?: number }> = [];
 const count = (part: string) => urls.filter((u) => u.includes(part)).length;
 const ok = async (body: unknown): Promise<Reply> => ({ status: 200, body });
 
 beforeEach(() => {
   resetNoteProposals();
   urls = [];
+  commits = [];
   replies = {
     draft: () => ok(DRAFT),
     commit: () => ok({ success: true }),
@@ -45,6 +48,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     urls.push(String(url));
     if (url.includes('/note/draft')) sentText = JSON.parse(String(init?.body)).text;
+    if (url.includes('/note/commit')) commits.push(JSON.parse(String(init?.body)));
     const kind = url.includes('/note/draft')
       ? 'draft'
       : url.includes('/note/commit')
@@ -202,6 +206,76 @@ describe('NoteProposalCard', () => {
       { timeout: 10_000 },
     );
     expect(preview.getAttribute('tabindex')).toBe('0');
+  });
+});
+
+describe('NoteProposalCard destination goal (task 2271)', () => {
+  const group = () => screen.queryByRole('group', { name: 'rapiAvatar.note.goalGroup' });
+  const CANDIDATES = [
+    { goalId: 3, name: '応用情報に合格', themeId: 8 },
+    { goalId: 4, name: '英語の学習', themeId: null },
+  ];
+  const drafted = (extra: Record<string, unknown>) => () =>
+    ok({ success: true, draft: { ...DRAFT.draft, ...extra } });
+  const offered = drafted({ themeId: null, goalCandidates: CANDIDATES });
+
+  it("2271 (a) names the decided goal's theme and commits its goalId", async () => {
+    replies.draft = drafted({ goalId: 3 });
+    render(card());
+    await screen.findByText('応用情報');
+    expect(group()).toBeNull();
+    fireEvent.click(await saveButton());
+    await screen.findByText('rapiAvatar.note.savedStrong');
+    expect(commits).toMatchObject([{ goalId: 3 }]);
+  });
+
+  it.each([
+    [/応用情報に合格/, 3, '応用情報'],
+    [/英語の学習/, 4, 'rapiAvatar.note.unfiled'],
+  ])(
+    '2271 (b) asks once, commits the chosen goalId and does not ask again after a remount (%s)',
+    async (name, goalId, destination) => {
+      replies.draft = offered;
+      const first = render(card());
+      await screen.findByText('rapiAvatar.note.goalQuestion');
+      expect(screen.getByText('rapiAvatar.note.unfiled')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name }));
+      await screen.findByText(destination);
+      expect(group()).toBeNull();
+      expect(count('/note/commit')).toBe(0);
+      first.unmount();
+      render(card());
+      expect(group()).toBeNull();
+      expect(screen.getByText(destination)).toBeTruthy();
+      fireEvent.click(await saveButton());
+      await screen.findByText('rapiAvatar.note.savedStrong');
+      expect(commits).toMatchObject([{ goalId }]);
+      expect(count('/note/draft')).toBe(1);
+    },
+  );
+
+  it('2271 (c) says unfiled without a theme or candidates', async () => {
+    replies.draft = drafted({ themeId: null });
+    render(card());
+    await screen.findByText('rapiAvatar.note.unfiled');
+    expect(group()).toBeNull();
+  });
+
+  it('2271 ignores a candidate pressed while saving', async () => {
+    let commit: (r: Reply) => void = () => {};
+    replies.draft = offered;
+    replies.commit = () => new Promise<Reply>((resolve) => (commit = resolve));
+    render(card());
+    fireEvent.click(await saveButton());
+    const candidate = screen.getByRole('button', { name: /応用情報に合格/ });
+    expect((candidate as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(candidate);
+    expect(group()).toBeTruthy();
+    expect(count('/themes/')).toBe(0);
+    await act(async () => commit({ status: 200, body: { success: true } }));
+    await screen.findByText('rapiAvatar.note.savedStrong');
+    expect(commits).toHaveLength(1);
+    expect(commits[0].goalId).toBeUndefined();
   });
 });
 
