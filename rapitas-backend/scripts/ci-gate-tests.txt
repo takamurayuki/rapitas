@@ -665,6 +665,8 @@ tests/services/task-service.update.test.ts
 services/github-issues/issue-task-sync.fetch.test.ts
 # Task 2033: semver / glob / terser stay at or above their fixed releases.
 scripts/lockfile-security-floors.test.ts
+# Task 2270: a hand-edited pnpm lockfile cannot lose or orphan an entry.
+scripts/lockfile-integrity.test.ts
 # Task 2095: the once-per-task rule of the completion outcome entrance.
 services/workflow/completion-outcome.test.ts
 # Task 2098: the last global slot is left to a headless theme, judged without writes.
