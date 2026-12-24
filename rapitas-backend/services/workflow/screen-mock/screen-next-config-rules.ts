@@ -2,8 +2,9 @@
  * screen-next-config-rules
  *
  * Reads the paths that `redirects` and `rewrites` of a next.config name, from its syntax tree and
- * without running it (#2299). Anything outside the plain forms is unreadable. `headers` is not
- * read: its `/:path*` would match every route. Not responsible for matching the paths.
+ * without running it (#2299). Anything outside the plain forms is unreadable, and so is a config
+ * that sets `pageExtensions`. `headers` is not read: its `/:path*` would match every route. Not
+ * responsible for matching the paths.
  */
 import ts from 'typescript';
 
@@ -11,6 +12,8 @@ import ts from 'typescript';
 class Unreadable extends Error {}
 
 const ROUTING = ['rewrites', 'redirects'];
+// Changes which files are routes, so the files of the branch can no longer be read as such.
+const REFUSED = 'pageExtensions';
 const REWRITE_GROUPS = ['beforeFiles', 'afterFiles', 'fallback'];
 
 const fail = (): never => {
@@ -93,8 +96,9 @@ function objectPaths(node: ts.Expression): string[] {
       return objectPaths(spread);
     }
     if (ts.isShorthandPropertyAssignment(property))
-      return ROUTING.includes(property.name.text) ? fail() : [];
+      return [...ROUTING, REFUSED].includes(property.name.text) ? fail() : [];
     const key = nameOf(property.name!);
+    if (key === REFUSED) return fail();
     if (!ROUTING.includes(key)) return [];
     return functionPaths(
       key,

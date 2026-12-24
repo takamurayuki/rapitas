@@ -36,6 +36,31 @@ mock.module('../../communication/notification-service', () => ({
   createNotification: async () => ({}),
   notifyIntakeQuestionPending: async () => ({}),
 }));
+// Reading under `denied` fails as an inaccessible folder does: existsSync says false, a stat throws.
+const realFs = { ...(await import('node:fs')) };
+let denied: string[] = [];
+let failure = 'EACCES';
+const isDenied = (path: unknown) => denied.some((d) => String(path).startsWith(join(dir, d)));
+mock.module('node:fs', () => ({
+  ...realFs,
+  existsSync: (path: string) => !isDenied(path) && realFs.existsSync(path),
+  lstatSync: (path: string) => {
+    if (isDenied(path)) throw Object.assign(new Error(failure), { code: failure });
+    return realFs.lstatSync(path);
+  },
+}));
+// git only warns, and exits 0, when it cannot open a folder while listing untracked files.
+const runner = { ...(await import('../../agents/verification/verify-command-runner')) };
+let gitWarning = '';
+mock.module('../../agents/verification/verify-command-runner', () => ({
+  ...runner,
+  runCmd: async (command: string, cwd: string) => {
+    const result = await runner.runCmd(command, cwd);
+    return command.includes('ls-files -z --cached')
+      ? { ...result, stderr: result.stderr + gitWarning }
+      : result;
+  },
+}));
 // A temporary repository is never rapitas itself, so the decision is stubbed (scene 8 turns it off).
 let isRapitas = true;
 mock.module('./screen-mock-design-rules', () => ({
@@ -85,6 +110,9 @@ const nextConfig = (entry: string) =>
 beforeEach(() => {
   db = createResultDb({ chosenMock: false });
   isRapitas = true;
+  denied = [];
+  failure = 'EACCES';
+  gitWarning = '';
   dir = mkdtempSync(join(tmpdir(), 'screen-deletion-'));
   git('init', '-q', '-b', 'main');
   write('.gitignore', '.wf-screens/\n');
@@ -289,5 +317,65 @@ describe('boundaries of the deletion-only check', () => {
     const input = { dir, base: 'no-such-base', files: [DEMO] };
     expect(await checkScreenDeletion(input)).toBeNull();
     expect(await checkScreenDeletion({ ...input, base: 'main' })).toEqual(['/demo/today-progress']);
+  });
+});
+
+describe('pageExtensions can add routes this check does not count', () => {
+  const withMd = "pageExtensions: ['tsx', 'md']";
+  const page = `${APP}/demo/page.tsx`;
+  const layout = `${APP}/demo/layout.tsx`;
+  // A folder whose only child page has the extra extension.
+  const solo = [`${APP}/solo/page.tsx`, `${APP}/solo/layout.tsx`];
+  it.each([
+    ['a catch-all', withMd, `${APP}/[...slug]/page.md`, [page]],
+    ['a route group', withMd, `${APP}/(other)/demo/page.md`, [page]],
+    ['an optional catch-all', withMd, `${APP}/[[...slug]]/page.md`, [`${APP}/page.tsx`]],
+    ['a child page under a removed layout', withMd, `${APP}/solo/child/page.md`, solo],
+    ['a variable', 'pageExtensions: extensions', `${APP}/note.md`, [page]],
+  ])('asks with %s', async (_name, entry, extra, removed) => {
+    const added = [extra, page, layout, ...solo].map((file) => [file, 'x']);
+    inBase({ ...Object.fromEntries(added), [CONFIG]: nextConfig(entry) });
+    remove(...removed);
+    await expectAsked();
+  });
+});
+
+describe('a file that cannot be checked is not a missing file', () => {
+  it('asks when the folder of a remaining catch-all cannot be read', async () => {
+    inBase({ [`${APP}/[...slug]/page.tsx`]: 'x' });
+    remove(DEMO);
+    denied = [`${APP}/[...slug]`];
+    await expectAsked();
+  });
+
+  it('asks when the child pages under a removed layout cannot be read', async () => {
+    remove(`${APP}/page.tsx`, `${APP}/layout.tsx`);
+    denied = [`${APP}/demo`, `${APP}/triage`, `${APP}/tasks`];
+    await expectAsked();
+  });
+
+  it('asks when next.config cannot be checked', async () => {
+    const all = "redirects: async () => [{ source: '/:x*', destination: '/' }]";
+    inBase({ [CONFIG]: nextConfig(all) });
+    remove(DEMO);
+    failure = 'EPERM';
+    denied = [CONFIG];
+    await expectAsked();
+  });
+
+  it.each([
+    ['a remaining page', `${APP}/tasks`],
+    ['the deleted file', DEMO],
+  ])('asks on an I/O error while checking %s', async (_name, path) => {
+    remove(DEMO);
+    failure = 'EIO';
+    denied = [path];
+    await expectAsked();
+  });
+
+  it('asks when git could not open a folder while listing', async () => {
+    remove(DEMO);
+    gitWarning = "warning: could not open directory 'rapitas-frontend/x/': Permission denied";
+    await expectAsked();
   });
 });

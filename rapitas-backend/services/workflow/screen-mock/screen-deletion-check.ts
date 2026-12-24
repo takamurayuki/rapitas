@@ -6,7 +6,7 @@
  * and next.config alone; no server is started. Anything it cannot read is "not only a removal".
  * Not responsible for asking or recording (screen-mock-result-question.ts).
  */
-import { existsSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { createLogger } from '../../../config/logger';
@@ -32,8 +32,25 @@ const NEXT_CONFIG = /^rapitas-frontend\/next\.config\.[cm]?[jt]s$/;
 
 async function git(dir: string, args: string): Promise<string> {
   const result = await runCmd(`git -c core.quotepath=off ${args}`, dir);
-  if (result.code !== 0) throw new Error(`git ${args} failed: ${result.stderr.slice(0, 300)}`);
+  // git exits 0 after skipping a folder it cannot open, so its list would be incomplete.
+  if (result.code !== 0 || result.stderr.includes('could not open directory'))
+    throw new Error(`git ${args} failed: ${result.stderr.slice(0, 300)}`);
   return result.stdout;
+}
+
+/**
+ * Whether the path is on disk. Only "no such entry" means it is not: `existsSync` also answers
+ * false for a path it may not look at, which would hide a page or config that is still there.
+ */
+function isOnDisk(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw err;
+  }
 }
 
 /** Folders between `src/app` and the file. */
@@ -48,7 +65,7 @@ async function deletedPaths(dir: string, base: string): Promise<Set<string>> {
   const out = (await git(dir, `diff ${base} --name-status --no-renames -z`)).split('\0');
   const deleted = new Set<string>();
   for (let i = 0; i + 1 < out.length; i += 2)
-    if (out[i] === 'D' && !existsSync(join(dir, out[i + 1]!))) deleted.add(out[i + 1]!);
+    if (out[i] === 'D' && !isOnDisk(join(dir, out[i + 1]!))) deleted.add(out[i + 1]!);
   return deleted;
 }
 
@@ -77,7 +94,7 @@ async function removedRoutes(dir: string, base: string, files: string[]): Promis
   if (!files.every((f) => pageDirs.some((d) => f.startsWith(`${d}/`)))) return null;
 
   const listed = await git(dir, `ls-files -z --cached --others --exclude-standard -- ${FRONTEND}`);
-  const remaining = listed.split('\0').filter((f) => f && existsSync(join(dir, f)));
+  const remaining = listed.split('\0').filter((f) => f && isOnDisk(join(dir, f)));
   if (remaining.some((f) => UNREAD_ROUTING.test(f))) return null;
 
   // A removed layout or component above a page that stays changes what that page shows.

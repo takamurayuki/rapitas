@@ -124,6 +124,12 @@ describe('reading next.config', () => {
     ['a CommonJS export', 'module.exports = {};'],
     ['a statement before return', config('redirects() { const a = 1; return []; }')],
     ['a computed key', config('[key]: 1')],
+    ['page extensions', config("pageExtensions: ['tsx', 'md']")],
+    ['page extensions from a variable', config('pageExtensions: extensions')],
+    ['page extensions as a shorthand', config('pageExtensions')],
+    ['page extensions under a quoted key', config("'pageExtensions': ['md']")],
+    ['page extensions from a spread', config("...(a && { pageExtensions: ['md'] })")],
+    ['page extensions from a getter', config("get pageExtensions() { return ['md']; }")],
   ])('refuses a config it cannot read: %s', (_name, body) => {
     expect(read(body)).toBeNull();
   });
