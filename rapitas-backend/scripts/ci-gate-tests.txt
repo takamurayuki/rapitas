@@ -743,5 +743,8 @@ src/services/behavior-scheduler.goal-weekly-review.test.ts
 services/goals/goal-study-summary.test.ts
 routes/organization/goal-study-router.test.ts
 prisma/goal-study-schema.test.ts
+routes/workflow/handlers/workflow-handlers-plan-requirements.test.ts
 # Task 2284: the shared UX checklist reaches screen mocks and the verifier
 services/workflow/screen-mock/screen-mock-ux-checklist.test.ts
+# Supervisor 2026-12-24: a concern already titled with its type tag keeps a single tag
+services/memory/concern-task-title.test.ts

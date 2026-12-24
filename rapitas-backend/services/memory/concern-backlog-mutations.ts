@@ -14,6 +14,7 @@ import { resolveDefaultThemeId } from './theme-resolution';
 import { orderAfterSameReviewTask } from './concern-review-order';
 import { isValidConcernId, toConcernEntry, CONCERN_SELECT } from './concern-backlog-queries';
 import type { ConcernType, ConcernSeverity } from './concern-backlog-types';
+import { withTypePrefix } from './concern-task-title';
 
 const log = createLogger('memory:concern-backlog');
 
@@ -133,7 +134,7 @@ export async function convertConcernToTask(
   const spec = specForConcernSource(concern.source, concern.location) ?? specOverride;
 
   const task = await createTask(prisma, {
-    title: `${TYPE_PREFIX[concern.type]} ${concern.title}`.slice(0, 200),
+    title: withTypePrefix(TYPE_PREFIX[concern.type], concern.title).slice(0, 200),
     description: descriptionParts.join('\n'),
     priority: SEVERITY_TO_PRIORITY[concern.severity],
     status: 'todo',

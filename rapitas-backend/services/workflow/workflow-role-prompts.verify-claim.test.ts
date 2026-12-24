@@ -121,6 +121,48 @@ describe.each([
     expect(context).toContain(symbolsPhrase);
   });
 
+  test('掲載した読み取りコマンドがフックを通る', () => {
+    const { classify } = require('../../../scripts/primary-guard-hook.cjs') as {
+      classify: (command: string, ctx: Record<string, string>) => string | null;
+    };
+    const ctx = {
+      primaryRoot: 'C:/Projects/rapitas',
+      cwd: 'C:/Projects/rapitas/.worktrees/task-1',
+      guardRepoRoot: 'c:/projects/rapitas',
+    };
+    // Read the command out of the shipped text so the hook judges what agents are told to run.
+    const commands = [...text.matchAll(/`(curl -s --max-time 110 [^`]*\| jq -r '[^`]*')`/g)].map(
+      (m) => m[1] as string,
+    );
+    expect(commands).toHaveLength(1);
+    const command = commands[0]!.replace('<pollUrl>', '/workflow/tasks/1/run-verification/abc');
+    expect(classify(command, ctx)).toBeNull();
+  });
+
+  test('検証担当の文脈に応答を読むコマンドが入る', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      2289,
+      'verifier',
+      { title: '応答の読み取り', description: null },
+      language,
+    );
+    expect(context).toContain('?waitSeconds=90" | jq -r ');
+    expect(context).toContain('Bash');
+    expect(context).toContain('},.claimTemplate');
+  });
+
+  test('役割の文脈に recurse の案内が入る', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      2289,
+      'verifier',
+      { title: 'recurse', description: null },
+      language,
+    );
+    expect(context).toContain('`recurse`');
+  });
+
   test('names passedCount as the source of tests.passed', () => {
     expect(text).toContain('passedCount');
     expect(text).toContain('errorCount');
@@ -226,4 +268,5 @@ test.each([
   });
   expect(instruction).toContain('で埋めないでください');
   expect(instruction).toContain("`$'`、`` $` ``、`$&` が特殊記号として展開され");
+  expect(instruction).toContain('?waitSeconds=90" | jq -r ');
 });

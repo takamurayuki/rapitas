@@ -292,3 +292,23 @@ describe('PUT /workflow/tasks/:taskId/files/:fileType', () => {
     expect(body.error).toBe('Task not found');
   });
 });
+
+describe('GET /workflow/tasks/:taskId/plan-approval-requirements', () => {
+  beforeEach(() => resetAllMocks());
+
+  test('plan-approval-requirements が対象のスキーマを返す', async () => {
+    const schemaPath = 'rapitas-backend/prisma/schema/task.prisma';
+    const declaration = JSON.stringify({ version: 1, files: [schemaPath] });
+    mockPrisma.task.findUnique.mockResolvedValue({ id: 1, themeId: 1, theme: null });
+    mockPrisma.workflowFile.findUnique.mockResolvedValue({
+      content: `# plan\n\n\`\`\`json:plan-declaration\n${declaration}\n\`\`\`\n`,
+    });
+
+    const res = await createApp().handle(
+      new Request('http://localhost/workflow/tasks/1/plan-approval-requirements'),
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true, schemaPaths: [schemaPath] });
+  });
+});
