@@ -60,7 +60,8 @@ export async function generateOne(prompt: string): Promise<string | null> {
 
 /** What one round produced. */
 export type MockRoundOutcome =
-  { mocks: ScreenMock[]; usageContext: UsageContext | null } | { failure: string };
+  | { mocks: ScreenMock[]; usageContext: UsageContext | null }
+  | { failure: string };
 
 /**
  * Draw the three mocks of one round.

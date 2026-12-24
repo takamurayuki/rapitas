@@ -55,6 +55,10 @@ export function useScreenUsage(taskId: number) {
     sending.current = true;
     setBusy(true);
     setFailed(false);
+    // A refusal of the task shown before must not be reported under another one.
+    const refused = () => {
+      if (shown.current === taskId) setFailed(true);
+    };
     try {
       const res = await fetch(`${url}/${path}`, {
         method: 'POST',
@@ -62,11 +66,11 @@ export function useScreenUsage(taskId: number) {
         headers: { 'Content-Type': 'application/json', 'X-Rapitas-Source': 'ui' },
         body: JSON.stringify(body ?? {}),
       });
-      if (!res.ok) setFailed(true);
+      if (!res.ok) refused();
       // Also after a refusal: an answer given elsewhere must show up here.
       await load();
     } catch {
-      setFailed(true);
+      refused();
     } finally {
       sending.current = false;
       setBusy(false);

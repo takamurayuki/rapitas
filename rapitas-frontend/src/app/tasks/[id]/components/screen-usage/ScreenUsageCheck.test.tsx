@@ -140,6 +140,21 @@ describe('ScreenUsageCheck', () => {
     expect(document.querySelector('textarea')!.value).toBe('遅い');
   });
 
+  it('never draws a late response of the task shown before', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.includes('/tasks/1/')) await gate;
+      const state = url.includes('/tasks/1/') ? asked : { state: 'none', title: '', answer: null };
+      return { ok: true, status: 200, json: async () => state } as Response;
+    });
+    const { rerender } = render(<ScreenUsageCheck taskId={1} />);
+    rerender(<ScreenUsageCheck taskId={2} />);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(panel()).toBeNull();
+  });
+
   it('appears in the task detail body', async () => {
     const props = {
       task: { id: 1, subtasks: [], theme: null },
