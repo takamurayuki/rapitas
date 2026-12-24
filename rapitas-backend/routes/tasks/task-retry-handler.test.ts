@@ -23,6 +23,7 @@ mock.module('../../config/database', () => ({
     task: { findUnique: mockTaskFindUnique, update: mockTaskUpdate },
     activityLog: { create: mockActivityLogCreate },
     notification: { updateMany: mockNotificationUpdateMany },
+    workflowTransition: { findMany: () => Promise.resolve([]) },
   },
 }));
 

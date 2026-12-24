@@ -286,3 +286,7 @@ A restart no longer waits on an aux CLI child older than the longest aux call
 ## `services/memory/timeline.test.ts`
 
 Task 2077: appendEvent retries a P1008 once, so a transient SQLite lock wait no longer drops a timeline record
+
+## `routes/tasks/task-retry-handler.non-convergence.test.ts`
+
+Task 2290: a retry after a repair-loop cutoff resumes with the implementer and hands it the last finding
