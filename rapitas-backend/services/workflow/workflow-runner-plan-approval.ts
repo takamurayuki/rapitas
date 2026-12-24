@@ -106,8 +106,16 @@ export async function settlePlanCreated(
   // task row, and the conditional approval below must then miss (task 1601).
   const judged = await prisma.task.findUnique({
     where: { id: item.taskId },
-    select: { updatedAt: true },
+    select: { updatedAt: true, status: true },
   });
+  // NOTE: A cancelled task is never approved (the approval would write `in-progress` over the
+  // cancellation). One cancelled after this read moves updatedAt, so the approval misses and the
+  // next pass stops here (task 2303).
+  if (judged?.status === 'cancelled') {
+    await queue.updateStatus(item.id, 'cancelled', { currentPhase: 'plan_created' });
+    broadcast(item.id, item.taskId, 'execution_cancelled', 'plan_created');
+    return 'break';
+  }
   let blocked = null as BlockedPlan | null;
   const onBlocked = (evaluation: BlockedPlan) => {
     blocked = evaluation;

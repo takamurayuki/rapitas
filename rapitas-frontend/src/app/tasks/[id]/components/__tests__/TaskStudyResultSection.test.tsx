@@ -236,6 +236,9 @@ describe('TaskStudyResultSection', () => {
     await fill();
     fireEvent.click(save());
     await screen.findByText('study.queued.title');
+    // NOTE: The title can be in the DOM before the effect that listens for `online` has run; an
+    // event sent in that gap is lost (failed on CI). Flush effects first.
+    await act(async () => {});
     act(() => void window.dispatchEvent(new Event('online')));
     expect(score()).toBeEnabled();
     expect(screen.queryByText('study.queued.title')).toBeNull();
