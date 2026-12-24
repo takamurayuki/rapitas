@@ -200,9 +200,14 @@ class _OptionButton extends StatelessWidget {
     final scheme = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
+      // NOTE: excludeSemantics で子の InkWell の tap アクションが消えるので、スクリーンリーダー用の
+      // onTap はここに持たせる。指のタップは InkWell、読み上げのダブルタップはこの onTap だけが
+      // 受けるので二重には発火しない。送信中（onTap が null）は tap アクション自体を出さない。
       child: Semantics(
         button: true,
         selected: selected,
+        enabled: onTap != null,
+        onTap: onTap,
         excludeSemantics: true,
         label: option.description == null ? option.label : '${option.label}、${option.description}',
         child: Material(

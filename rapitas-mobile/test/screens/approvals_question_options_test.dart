@@ -5,6 +5,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapitas_mobile/models/task_execution.dart';
 import 'package:rapitas_mobile/screens/approvals/question_options.dart';
@@ -174,6 +175,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(agent.calls, 2);
     expect(agent.responded.single, (taskId: '605', response: 'develop'));
+  });
+
+  testWidgets('スクリーンリーダーからも選択肢を選べる（tap アクションと選択状態をセマンティクスに出す）', (tester) async {
+    final handle = tester.ensureSemantics();
+    final agent = FakeAgent();
+    await pumpApprovals(tester, agent: agent, executing: [
+      waitingRow('67', '607', question: 'どちら？', questionDetails: _details),
+    ]);
+
+    SemanticsNode node(int index) => tester.getSemantics(
+        find.descendant(of: _option('67', index), matching: find.byType(Semantics)).first);
+
+    expect(
+      node(0),
+      isSemantics(
+        label: 'develop、次の定期リリースで出る',
+        isButton: true,
+        hasSelectedState: true,
+        isSelected: false,
+        isEnabled: true,
+        hasTapAction: true,
+      ),
+    );
+    // 視覚側の InkWell はセマンティクスから外れたまま（tap アクションを二重に持たない）
+    expect(node(0).childrenCount, 0);
+
+    // TalkBack / VoiceOver のダブルタップ相当
+    final target = node(1);
+    target.owner!.performAction(target.id, SemanticsAction.tap);
+    await tester.pump();
+
+    expect(_selected(tester, '67', 1), isTrue);
+    expect(node(1), isSemantics(isSelected: true, hasTapAction: true));
+    expect(node(0), isSemantics(isSelected: false));
+    expect(_send(tester, '67').onPressed, isNotNull);
+
+    await tester.tap(find.byKey(const ValueKey('question-send-67')));
+    await tester.pumpAndSettle();
+    expect(agent.responded.single, (taskId: '607', response: 'release/1.4'));
+    handle.dispose();
   });
 
   testWidgets('自由記述が入ったまま送信に失敗しても、入力と選択を残す', (tester) async {
