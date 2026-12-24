@@ -5,13 +5,14 @@
  * workspace — through recordTransition, a direct create inside a transaction,
  * and the file save route. Real SQLite and the real shared client.
  */
-import { afterAll, describe, expect, it, mock } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { Elysia } from 'elysia';
 import { SQLITE_INIT_SQL } from '../../src/generated/sqlite-init-sql';
+import { runSqliteProbe } from '../../tests/setup/sqlite-skew-probe';
 
 const logger = {
   info: () => {},
@@ -37,10 +38,7 @@ schema.exec(SQLITE_INIT_SQL);
 schema.close();
 
 const previousUrl = process.env.DATABASE_URL;
-// NOTE: One connection. With a pool, overlapping SQLite write transactions can block the engine's
-// threads in the busy wait until P1008 on small runners, with or without the extension under test.
-// It also makes a parent read that leaves the caller's transaction fail here.
-process.env.DATABASE_URL = `file:${dbPath.split(sep).join('/')}?connection_limit=1`;
+process.env.DATABASE_URL = `file:${dbPath.split(sep).join('/')}`;
 
 // The critic calls LLM judges and would archive the file under test.
 const previousCritic = process.env.RAPITAS_PHASE_CRITIC;
@@ -131,13 +129,40 @@ describe('workflow rows inherit the task workspace', () => {
     expect(row.workspaceId).toBe(2);
   }, 60_000);
 
-  it('five concurrent transactions complete', async () => {
-    const owners = [1, 2, 1, 2, 1];
-    const ids: number[] = [];
-    for (const owner of owners) ids.push(await seedTask(owner));
-    const rows = await Promise.all(ids.map(createInWritingTransaction));
-    expect(rows.map((r) => r.workspaceId)).toEqual(owners);
-  }, 60_000);
+  describe('on several connections at once', () => {
+    let probe: {
+      separate: number[];
+      besideOpen: number[];
+      settledWhileLocked: boolean;
+      transactions: number[];
+    };
+
+    beforeAll(async () => {
+      const outPath = join(workDir, 'probe.json');
+      const { out, err, code } = await runSqliteProbe({
+        script: join(import.meta.dir, 'workflow-workspace-concurrency-probe.ts'),
+        args: [outPath],
+        cwd: join(import.meta.dir, '..', '..'),
+        // NOTE: More engine threads than waiting writers, whatever the runner's core count.
+        env: { TOKIO_WORKER_THREADS: '16' },
+      });
+      if (code !== 0) throw new Error(`probe failed (${code})\n${out}\n${err}`);
+      probe = JSON.parse(readFileSync(outPath, 'utf8'));
+    }, 120_000);
+
+    it('concurrent creates on separate connections each read their own task', () => {
+      expect(probe.separate).toEqual([1, 2, 3, 4, 5]);
+    });
+
+    it('a create beside another open write transaction takes its own owner', () => {
+      expect(probe.settledWhileLocked).toBe(false);
+      expect(probe.besideOpen).toEqual([2, 3]);
+    });
+
+    it('five concurrent transactions complete', () => {
+      expect(probe.transactions).toEqual([1, 2, 3, 4, 5]);
+    });
+  });
 
   it('createMany stamps each row from its own task', async () => {
     const ids = [await seedTask(1), await seedTask(2), await seedTask(null)];
