@@ -3,7 +3,8 @@
  *
  * The one question asked before a screen-changing task's PR is made (#1919): the person checks
  * the finished screen and answers 「このとおりでよい」 or 「直してほしい（理由）」. With a chosen mock
- * the two are compared; without one, screen files in the diff are enough to ask (#2056).
+ * the two are compared; without one, screen files in the diff are enough to ask (#2056), unless
+ * they only remove pages (#2299).
  * Holds the gate that asks it (or holds the task when there is no screenshot to show). Not
  * responsible for choosing the mock (screen-mock-answer.ts), the question text
  * (screen-mock-result-body.ts) or for judging the image content.
@@ -80,13 +81,37 @@ async function hold(taskId: number, title: string, status: string) {
   }).catch((err) => log.warn({ err, taskId }, '[screen-result] notification failed'));
 }
 
+/** One row per set of removed routes: a repeated gate call adds nothing. */
+async function recordSkippedDeletion(taskId: number, status: string, deletedRoutes: string[]) {
+  const last = await latestSkippedDeletion(taskId);
+  const recorded = readQuestionMetadata(last?.metadata).deletedRoutes;
+  if (JSON.stringify(recorded) === JSON.stringify(deletedRoutes)) return;
+  await writeTransitionStrict({
+    taskId,
+    fromStatus: status,
+    toStatus: status,
+    actor: 'system',
+    cause: SCREEN_MOCK_CAUSES.resultSkippedDeletion,
+    metadata: { deletedRoutes },
+  });
+}
+
+async function latestSkippedDeletion(taskId: number) {
+  return prisma.workflowTransition.findFirst({
+    where: { taskId, cause: SCREEN_MOCK_CAUSES.resultSkippedDeletion },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { metadata: true },
+  });
+}
+
 /**
  * Decide, before the PR is made, whether the person must check the finished screen.
  *
  * @param input - Task and the pipeline inputs kept for the answer; `fromStatus` is the status the
  *   task must be at for the question to be raised (default `verify_done`, the HTTP path; the CLI
  *   epilogue passes its live status) / タスクと回答後の再開に要る入力。`fromStatus` は質問を出せる元の状態
- * @returns `pass` for a confirmed task, or one with no chosen mock and no screen file in its diff;
+ * @returns `pass` for a confirmed task, or one with no chosen mock whose diff has no screen file
+ *   or only removes pages;
  *   `asked` when the question is open or was just raised; `held` when there is no screenshot
  *   the image window would serve / 判定
  */
@@ -120,6 +145,16 @@ export async function gateScreenMockResult(input: {
       const { checkScreenDiff } = await import('./screen-diff-check');
       diff = await checkScreenDiff(taskId);
       if (diff.kind === 'none') return 'pass';
+      // NOTE: Not while superseding: the task may still wait at awaiting_question for that question.
+      if (diff.kind === 'screen' && diff.dir && diff.base && !supersede) {
+        const { checkScreenDeletion } = await import('./screen-deletion-check');
+        const { dir, base, files } = diff;
+        const removed = await checkScreenDeletion({ dir, base, files });
+        if (removed) {
+          await recordSkippedDeletion(taskId, fromStatus, removed);
+          return 'pass';
+        }
+      }
     }
     const task = await prisma.task.findUnique({
       where: { id: taskId },
