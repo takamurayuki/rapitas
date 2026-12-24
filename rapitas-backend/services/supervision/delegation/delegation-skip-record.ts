@@ -78,7 +78,7 @@ export async function recordDelegationSkip(
       select: { id: true, argumentsJson: true, resultJson: true },
       orderBy: { id: 'asc' },
     });
-    const newest = rows.at(-1);
+    const newest = rows[rows.length - 1];
     if (newest && storedReason(newest.resultJson) === reason) return;
     const resultJson = JSON.stringify({
       reason,

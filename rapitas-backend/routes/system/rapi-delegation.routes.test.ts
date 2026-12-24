@@ -20,18 +20,28 @@ interface Row {
 let actions: Row[] = [];
 let transitions: Row[] = [];
 let failRead = false;
+let nextId = 0;
 
 /** Applies the conditions the reader asks for, so a missing filter shows in the counts. */
 const matching = (rows: Row[], where: Record<string, unknown> = {}) =>
   rows.filter((row) =>
     Object.entries(where).every(([key, cond]) => {
-      if (key === 'createdAt') return row.createdAt >= (cond as { gte: Date }).gte;
-      if (key === 'capabilityId' || key === 'cause') return row[key] === cond;
+      if (key === 'createdAt') {
+        if (cond instanceof Date) return row.createdAt.getTime() === cond.getTime();
+        return row.createdAt >= (cond as { gte: Date }).gte;
+      }
+      if (key === 'capabilityId' || key === 'cause' || key === 'argumentsJson')
+        return row[key] === cond;
       throw Error(`unexpected condition ${key}`);
     }),
   );
 const prisma = {
   assistantAction: {
+    create: async ({ data }: { data: Omit<Row, 'id'> }) =>
+      actions.push({ ...data, id: (nextId += 1) }),
+    updateMany: async () => {
+      throw Error('not expected: each pause here is written once');
+    },
     findMany: async ({ where }: { where?: Record<string, unknown> } = {}) => {
       if (failRead && where?.capabilityId === 'supervision.delegation-skip') throw Error('down');
       return matching(actions, where);
@@ -92,7 +102,6 @@ describe('rapi delegation routes', () => {
 
 const DAY = 24 * 60 * 60 * 1000;
 const ago = (ms: number) => new Date(Date.now() - ms);
-let nextId = 0;
 const skipRow = (pauseId: number, reason: string, createdAt = ago(DAY)) =>
   actions.push({
     id: (nextId += 1),
@@ -140,11 +149,17 @@ describe('GET /supervision/delegation skippedByReason', () => {
   });
 
   test('GET returns skippedByReason from the stored records', async () => {
-    skipRow(1, 'kind_disabled'); // scenes 1 and 2: one row however many passes
-    skipRow(3, 'excluded'); // scene 3: the updated reason
-    skipRow(4, 'no_shadow'); // scene 4: answered later; scene 5 leaves no row
+    // Written by the function the delegation pass writes with, so the formats cannot drift.
+    const { recordDelegationSkip } =
+      await import('../../services/supervision/delegation/delegation-skip-record');
+    const leave = (id: number, reason: 'kind_disabled' | 'excluded' | 'no_shadow', age = DAY) =>
+      recordDelegationSkip(prisma, { id, taskId: id, createdAt: ago(age) }, reason);
+    await leave(1, 'kind_disabled'); // scenes 1 and 2: one row however many passes
+    await leave(3, 'excluded'); // scene 3: the updated reason
+    await leave(4, 'no_shadow'); // scene 4: answered later; scene 5 leaves no row
     auditRow(4);
-    skipRow(6, 'kind_disabled', ago(8 * DAY)); // scene 6
+    await leave(6, 'kind_disabled', 8 * DAY); // scene 6
+    expect(actions).toHaveLength(5);
     expect((await overviewNow()).skippedByReason).toEqual({ kind_disabled: 1, excluded: 1 });
   });
 
