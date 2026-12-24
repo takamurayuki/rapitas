@@ -13,11 +13,6 @@ import {
   parseAlerts,
   groupAlerts,
   decideFilings,
-  pickTargetTheme,
-  parseMarker,
-  formatMarker,
-  sanitizeToken,
-  isTerminalStatus,
   type SecurityAlert,
   type ExistingSecurityTask,
 } from './security-alert-tasks';
@@ -46,17 +41,6 @@ function codeRaw(over: Record<string, unknown> = {}) {
     created_at: ago(10).toISOString(),
     rule: { id: 'js/xss', security_severity_level: 'critical', severity: 'error' },
     most_recent_instance: { location: { path: 'src/a.ts', start_line: 10 } },
-    ...over,
-  };
-}
-
-function depRaw(over: Record<string, unknown> = {}) {
-  return {
-    number: 7,
-    created_at: ago(40).toISOString(),
-    dependency: { package: { name: 'lodash' }, manifest_path: 'pnpm-lock.yaml' },
-    security_advisory: { severity: 'high' },
-    security_vulnerability: { first_patched_version: { identifier: '4.17.21' } },
     ...over,
   };
 }
