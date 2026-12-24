@@ -763,3 +763,6 @@ services/memory/concern-task-title.test.ts
 services/system/log-health-check.worktree-origin.test.ts
 # ログの見張りは1バイトずつ読まれた UTF-8 を元に戻して起票する（監督、2300/2301 の文字化け）
 services/system/log-health-check.mojibake.test.ts
+routes/tasks/core/task-mutation-routes.cancel-stops-agents.test.ts
+services/workflow/workflow-runner-plan-approval.cancelled.test.ts
+routes/agents/crud/agent-session-router.cancelled.test.ts

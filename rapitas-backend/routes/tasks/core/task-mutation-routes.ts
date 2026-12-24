@@ -18,6 +18,7 @@ import { isValidEntityId } from '../../../utils/common/id-validation';
 import { humanSourceLabel } from '../../../utils/common/human-source';
 import { deleteTaskWithTrash } from '../../../services/task/task-deletion';
 import { updateTask } from '../../../services/task/task-service';
+import { stopCancelledTaskWork } from '../../../services/task/cancelled-task-stop';
 import { resolveTaskGoalLink } from '../../../services/task/task-goal-link';
 import { recordTaskFiling } from '../../../services/task/task-filing-origin';
 import { TASK_NOT_FOUND, INVALID_ID } from '../../../utils/common/error-messages';
@@ -50,6 +51,9 @@ export const taskMutationRoutes = new Elysia()
         { ...input, ...link } as Parameters<typeof updateTask>[2],
         { humanSource },
       );
+      // NOTE: After the save, so a refused update stops nothing. A failed stop is an error to the
+      // caller: the task stays cancelled and the same PATCH retries the stop (task 2303).
+      if (input.status === 'cancelled') await stopCancelledTaskWork(prisma, taskId);
       await recordTaskFiling(originTaskId, taskId);
       return updated;
     },
