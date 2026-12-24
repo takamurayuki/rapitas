@@ -52,11 +52,12 @@ mock.module('node:fs', () => ({
 // git only warns, and exits 0, when it cannot open a folder while listing untracked files.
 const runner = { ...(await import('../../agents/verification/verify-command-runner')) };
 let gitWarning = '';
+let warnedCommand = 'ls-files -z --cached';
 mock.module('../../agents/verification/verify-command-runner', () => ({
   ...runner,
   runCmd: async (command: string, cwd: string) => {
     const result = await runner.runCmd(command, cwd);
-    return command.includes('ls-files -z --cached')
+    return command.includes(warnedCommand)
       ? { ...result, stderr: result.stderr + gitWarning }
       : result;
   },
@@ -113,6 +114,7 @@ beforeEach(() => {
   denied = [];
   failure = 'EACCES';
   gitWarning = '';
+  warnedCommand = 'ls-files -z --cached';
   dir = mkdtempSync(join(tmpdir(), 'screen-deletion-'));
   git('init', '-q', '-b', 'main');
   write('.gitignore', '.wf-screens/\n');
@@ -376,6 +378,52 @@ describe('a file that cannot be checked is not a missing file', () => {
   it('asks when git could not open a folder while listing', async () => {
     remove(DEMO);
     gitWarning = "warning: could not open directory 'rapitas-frontend/x/': Permission denied";
+    await expectAsked();
+  });
+});
+
+describe('a warning from git in any language means the list may be incomplete', () => {
+  it.each([
+    [
+      'Japanese',
+      "warning: ディレクトリ 'rapitas-frontend/x/' を開けませんでした: Permission denied",
+    ],
+    [
+      'German',
+      "Warnung: Konnte Verzeichnis 'rapitas-frontend/x/' nicht öffnen: Keine Berechtigung",
+    ],
+    ['French', "attention : impossible d'ouvrir le répertoire 'rapitas-frontend/x/'"],
+  ])('asks on a %s warning from the file list', async (_language, warning) => {
+    remove(DEMO);
+    gitWarning = warning;
+    await expectAsked();
+  });
+
+  it('passes when only the diff warns about line endings', async () => {
+    remove(DEMO);
+    warnedCommand = '--name-status';
+    gitWarning = "warning: in the working copy of 'a.ts', LF will be replaced by CRLF";
+    await expectPass(['/demo/today-progress']);
+  });
+});
+
+describe('a folder spelled %5F serves a URL that starts with an underscore', () => {
+  const encoded = `${APP}/%5Fdemo/page.tsx`;
+
+  it('records the URL the folder served', async () => {
+    inBase({ [encoded]: 'x' });
+    remove(encoded);
+    await expectPass(['/_demo']);
+  });
+
+  it.each([
+    "redirects: async () => [{ source: '/_demo', destination: '/', permanent: false }]",
+    "rewrites: async () => [{ source: '/old', destination: '/_demo' }]",
+    "redirects: async () => [{ source: '/%5Fdemo', destination: '/', permanent: false }]",
+    "redirects: async () => [{ source: '/%5fdemo', destination: '/', permanent: false }]",
+  ])('asks when next.config names the route: %s', async (entry) => {
+    inBase({ [encoded]: 'x', [CONFIG]: nextConfig(entry) });
+    remove(encoded);
     await expectAsked();
   });
 });

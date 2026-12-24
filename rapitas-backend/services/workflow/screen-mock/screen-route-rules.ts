@@ -22,12 +22,23 @@ const SYNTAX = /[(){}\\[\]:*?+]/;
 // Lower-cased: a match that differs only by case is treated as the same route.
 const literal = (segment: string): Token => ({ value: segment.toLowerCase(), repeat: 'once' });
 
+/**
+ * The URL spelling of a literal segment. Next.js serves a folder's `%5F` as `_`, which is how a
+ * URL starting with an underscore is written without making the folder private.
+ *
+ * @param segment - Folder name or source segment / フォルダ名かパターンの1区画
+ * @returns The segment with `%5F` decoded / `%5F` を戻した区画
+ */
+export const urlSegmentOf = (segment: string): string => segment.replace(/%5F/g, '_');
+
 /** `[x]`, `[...x]`, `[[...x]]` or a literal folder name. */
 function folderTokens(segment: string): Token[] | null {
   if (/^\[\[\.\.\.[^[\]]+\]\]$/.test(segment)) return [STAR];
   if (/^\[\.\.\.[^[\]]+\]$/.test(segment)) return MANY;
   if (/^\[[^[\].]+\]$/.test(segment)) return [ONE];
-  return SYNTAX.test(segment) ? null : [literal(segment)];
+  const name = urlSegmentOf(segment);
+  // Any other percent-encoding is not compared, since its decoded form may name the same URL.
+  return SYNTAX.test(name) || name.includes('%') ? null : [literal(name)];
 }
 
 /**

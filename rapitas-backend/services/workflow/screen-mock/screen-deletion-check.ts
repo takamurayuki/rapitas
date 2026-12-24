@@ -17,6 +17,7 @@ import {
   appRouteOf,
   patternsOverlap,
   sourcePatternOf,
+  urlSegmentOf,
   type RoutePattern,
 } from './screen-route-rules';
 
@@ -30,10 +31,13 @@ const UNREAD_ROUTING =
   /^rapitas-frontend\/((src\/)?pages\/|app\/|(src\/)?(middleware|proxy)\.[cm]?[jt]sx?$)/;
 const NEXT_CONFIG = /^rapitas-frontend\/next\.config\.[cm]?[jt]s$/;
 
-async function git(dir: string, args: string): Promise<string> {
+/**
+ * Output of one git command. `wholeList` refuses any warning: git exits 0 after skipping a folder
+ * it cannot open, and words that warning in the user's language, so no text can be searched for.
+ */
+async function git(dir: string, args: string, wholeList = false): Promise<string> {
   const result = await runCmd(`git -c core.quotepath=off ${args}`, dir);
-  // git exits 0 after skipping a folder it cannot open, so its list would be incomplete.
-  if (result.code !== 0 || result.stderr.includes('could not open directory'))
+  if (result.code !== 0 || (wholeList && result.stderr.trim() !== ''))
     throw new Error(`git ${args} failed: ${result.stderr.slice(0, 300)}`);
   return result.stdout;
 }
@@ -58,7 +62,10 @@ const foldersOf = (file: string) =>
   posix.dirname(file).slice(APP.length).split('/').filter(Boolean);
 
 const urlOf = (folders: string[]) =>
-  `/${folders.filter((f) => !/^\([^().]+\)$/.test(f)).join('/')}`;
+  `/${folders
+    .filter((f) => !/^\([^().]+\)$/.test(f))
+    .map(urlSegmentOf)
+    .join('/')}`;
 
 /** Paths that are gone from the disk and recorded as deleted since the base. */
 async function deletedPaths(dir: string, base: string): Promise<Set<string>> {
@@ -93,7 +100,8 @@ async function removedRoutes(dir: string, base: string, files: string[]): Promis
   const pageDirs = pages.map((p) => posix.dirname(p));
   if (!files.every((f) => pageDirs.some((d) => f.startsWith(`${d}/`)))) return null;
 
-  const listed = await git(dir, `ls-files -z --cached --others --exclude-standard -- ${FRONTEND}`);
+  const listing = `ls-files -z --cached --others --exclude-standard -- ${FRONTEND}`;
+  const listed = await git(dir, listing, true);
   const remaining = listed.split('\0').filter((f) => f && isOnDisk(join(dir, f)));
   if (remaining.some((f) => UNREAD_ROUTING.test(f))) return null;
 

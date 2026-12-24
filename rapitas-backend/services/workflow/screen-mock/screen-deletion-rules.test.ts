@@ -61,6 +61,21 @@ describe('route matching', () => {
     expect(overlaps(folders, source)).toBe(expected);
   });
 
+  it.each([
+    ['%5Fdemo', '/_demo', true],
+    ['%5F%5Fdemo', '/__demo', true],
+    ['%5Fdemo', '/demo', false],
+    ['[x]', '/%5Fdemo', true],
+  ])('reads %%5F as an underscore: %s with %s', (folders, source, expected) => {
+    expect(overlaps(folders, source)).toBe(expected);
+  });
+
+  it.each(['a%20b', '%5fdemo', '%2F', '100%'])('cannot interpret the encoding in %s', (name) => {
+    expect(appRouteOf([name], 'deleted')).toBeNull();
+    expect(appRouteOf([name], 'remaining')).toBeNull();
+    expect(sourcePatternOf(`/${name}`)).toBeNull();
+  });
+
   it('matches routes case-insensitively', () => {
     expect(overlaps('Demo/Page', '/demo/PAGE')).toBe(true);
   });
