@@ -37,7 +37,10 @@ schema.exec(SQLITE_INIT_SQL);
 schema.close();
 
 const previousUrl = process.env.DATABASE_URL;
-process.env.DATABASE_URL = `file:${dbPath.split(sep).join('/')}`;
+// NOTE: One connection. With a pool, overlapping SQLite write transactions can block the engine's
+// threads in the busy wait until P1008 on small runners, with or without the extension under test.
+// It also makes a parent read that leaves the caller's transaction fail here.
+process.env.DATABASE_URL = `file:${dbPath.split(sep).join('/')}?connection_limit=1`;
 
 // The critic calls LLM judges and would archive the file under test.
 const previousCritic = process.env.RAPITAS_PHASE_CRITIC;
