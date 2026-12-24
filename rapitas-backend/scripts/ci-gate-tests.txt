@@ -756,3 +756,5 @@ routes/workflow/screen-usage.routes.test.ts
 src/services/goal-notice-ticks.test.ts
 # Supervisor 2026-12-24: a concern already titled with its type tag keeps a single tag
 services/memory/concern-task-title.test.ts
+# ログの見張りは作業用フォルダのコードのエラーを起票しない（監督、2300/2301）
+services/system/log-health-check.worktree-origin.test.ts

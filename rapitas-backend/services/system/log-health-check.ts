@@ -15,6 +15,7 @@ import { readFile } from 'fs/promises';
 import { readLogTail } from './log-tail-reader';
 import { markEventLoopSection } from './event-loop-lag-watchdog';
 import { classifyLogSignature } from './log-health-suppressions';
+import { isFromTaskWorktree } from './log-health-worktree-origin';
 import { readdirSync, statSync, existsSync } from 'fs';
 import { join } from 'path';
 import { createLogger, getBackendLogFilePath } from '../../config/logger';
@@ -216,6 +217,8 @@ export function groupEntries(entries: ParsedLogEntry[]): Grouped[] {
   const groups = new Map<string, Grouped>();
   for (const entry of entries) {
     if (entry.level < 40) continue;
+    // Unmerged branch code under verification shares this log (2300/2301, 2026-12-24).
+    if (isFromTaskWorktree(entry.stack)) continue;
     const normalizedMsg = normalizeMessage(entry.msg || '(メッセージなし)');
     const name = entry.name || 'app';
     const bucket = entry.level >= 50 ? 'error' : 'warn';
