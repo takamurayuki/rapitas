@@ -112,7 +112,7 @@ export default function KeyboardShortcuts() {
       }
 
       for (const binding of shortcuts) {
-        // NOTE: triage keys are bare letters owned by /triage; firing them here would hijack typing on every page.
+        // NOTE: triage keys are bare letters; firing them here would hijack typing on every page.
         if (isTriageShortcutId(binding.id)) continue;
         // NOTE: When only ctrl is specified, match ctrlKey alone without metaKey
         const ctrlOnly = binding.ctrl && !binding.meta;
