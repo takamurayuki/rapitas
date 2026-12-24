@@ -16,6 +16,16 @@ import { openableTarget, type OpenTarget } from './open-screen-path';
 // Outside the component: a remounted card must not move the window again.
 const moved = new Set<string>();
 
+// The line for each screen that has no name of its own.
+const MOVED_TO = {
+  notes: 'movedToNotes',
+  goals: 'movedToGoals',
+  calendar: 'movedToCalendar',
+  knowledge: 'movedToKnowledge',
+  concerns: 'movedToConcerns',
+  ideas: 'movedToIdeas',
+} as const satisfies Record<Exclude<OpenTarget['screen'], 'goal' | 'task'>, string>;
+
 interface Props {
   /** The conversation line's key; one move per line. / 会話の行のキー */
   clientId: string;
@@ -43,11 +53,9 @@ export function OpenScreenCard({ clientId, target }: Props) {
 
   const detail = !open
     ? t('missingHint')
-    : open.screen === 'notes'
-      ? t('movedToNotes')
-      : open.screen === 'goals'
-        ? t('movedToGoals')
-        : t('movedToItem', { name: open.name ?? '' });
+    : open.screen === 'goal' || open.screen === 'task'
+      ? t('movedToItem', { name: open.name ?? '' })
+      : t(MOVED_TO[open.screen]);
 
   return (
     <p

@@ -7490,6 +7490,10 @@
       "movedToItem": "本体の画面を{name}の詳しい画面へ移しました",
       "movedToNotes": "本体の画面をノートの画面へ移しました",
       "movedToGoals": "本体の画面をゴールの一覧へ移しました",
+      "movedToCalendar": "本体の画面をカレンダーの画面へ移しました",
+      "movedToKnowledge": "本体の画面を知識の画面へ移しました",
+      "movedToConcerns": "本体の画面を懸念の画面へ移しました",
+      "movedToIdeas": "本体の画面をアイデアの画面へ移しました",
       "missing": "見つかりません",
       "missingHint": "その番号の画面は開けませんでした"
     },

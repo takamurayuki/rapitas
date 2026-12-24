@@ -7490,6 +7490,10 @@
       "movedToItem": "Moved the main window to the details of {name}",
       "movedToNotes": "Moved the main window to your notes",
       "movedToGoals": "Moved the main window to the goal list",
+      "movedToCalendar": "Moved the main window to the calendar",
+      "movedToKnowledge": "Moved the main window to the knowledge screen",
+      "movedToConcerns": "Moved the main window to your concerns",
+      "movedToIdeas": "Moved the main window to your ideas",
       "missing": "Not found",
       "missingHint": "I could not open a screen for that number"
     },
