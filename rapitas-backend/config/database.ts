@@ -9,10 +9,10 @@ import { requestTimingExtension } from '../middleware/request-timing';
 import { dbProvider, resolvePrismaClientCtor } from './prisma-client-resolver';
 import { getOwnedModels } from '../services/tenancy/owned-models';
 import {
+  createChildWorkspaceExtension,
   createWorkspaceExtension,
   type BaseClientLike,
 } from '../services/tenancy/workspace-extension';
-import { createChildWorkspaceExtension } from '../services/tenancy/child-workspace-extension';
 import { createExecutionSessionIndexExtension } from './execution-session-index';
 
 const log = createLogger('database');

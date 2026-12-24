@@ -51,6 +51,7 @@ const previousUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL = `file:${dbPath.split(sep).join('/')}`;
 
 const { prisma } = await import('../../config/database');
+const { runInWorkspace } = await import('../tenancy/workspace-context');
 const { resolvePrismaClientCtor } = await import('../../config/prisma-client-resolver');
 const { createExecutionResources, releaseExecutionResources } =
   await import('./orchestrator/task-executor-setup');
@@ -141,6 +142,15 @@ describe('sessions and executions inherit the owning workspace', () => {
     const session = await prisma.agentSession.create({ data: { configId } });
     expect(session.workspaceId).toBeNull();
     expect(await executionWorkspace(plain, taskId, session.id)).toBeNull();
+  });
+
+  it('a signed-in execution keeps the request workspace', async () => {
+    const { taskId, configId } = await seedConfig(1);
+    const session = await plain.agentSession.create({ data: { configId, workspaceId: 1 } });
+    const workspaceId = await runInWorkspace(2, () =>
+      executionWorkspace(prisma, taskId, session.id),
+    );
+    expect(workspaceId).toBe(2);
   });
 
   it('failed lookup still creates the row', async () => {

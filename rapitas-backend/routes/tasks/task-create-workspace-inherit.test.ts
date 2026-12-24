@@ -83,6 +83,11 @@ describe('POST /tasks workspace inheritance', () => {
     expect(await posted({ title: 'c', themeId: owned.id, parentId: otherParent.id })).toBe(2);
   });
 
+  it('parent without workspace falls back to the theme', async () => {
+    const parent = await prisma.task.create({ data: { title: 'unowned parent' } });
+    expect(await posted({ title: 'g', themeId: owned.id, parentId: parent.id })).toBe(1);
+  });
+
   it('rootless task stays null', async () => {
     expect(await posted({ title: 'd' })).toBeNull();
   });

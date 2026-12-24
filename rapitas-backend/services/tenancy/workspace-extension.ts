@@ -17,6 +17,9 @@ import { createLogger } from '../../config/logger';
 import { currentWorkspaceId } from './workspace-context';
 import { scopeOperation } from './workspace-scope';
 
+// NOTE: Re-exported so config/database keeps one edge into this layer (import-graph direction rule).
+export { createChildWorkspaceExtension } from './child-workspace-extension';
+
 const log = createLogger('tenancy:workspace-extension');
 
 /** Minimal shape of what Prisma hands a `$allOperations` hook. */
