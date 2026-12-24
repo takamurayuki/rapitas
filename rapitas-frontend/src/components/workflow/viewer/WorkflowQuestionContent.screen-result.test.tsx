@@ -164,6 +164,9 @@ describe('WorkflowQuestionContent result check wiring', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('回が古い'));
     expect(box.value).toBe('直す点');
     expect(setAdvanceError).toHaveBeenCalledWith('回が古い');
+    // NOTE: The alert can be in the DOM before the effect that unlocks a resend has run; a click
+    // in that gap is ignored (failed on CI, 1 call instead of 2). Flush effects first.
+    await ready();
     fireEvent.click(screen.getByRole('button', { name: 'send' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
