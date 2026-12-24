@@ -147,6 +147,7 @@ services/tenancy/workspace-backfill.test.ts
 services/tenancy/workspace-provisioning.test.ts
 routes/system/tenancy.routes.test.ts
 routes/system/post-merge-defects.routes.test.ts
+routes/system/page-views.routes.test.ts
 services/supervision/post-merge-defect-rate.test.ts
 services/supervision/post-merge-defect-deadline.test.ts
 tests/schema/workspace-tenancy.test.ts
@@ -288,6 +289,7 @@ services/agents/verification/runtime-smoke/runtime-scope.test.ts
 services/agents/verification/runtime-verification-stage.scope.test.ts
 services/workflow/auto-run/parallel/__tests__/no-repo-change.test.ts
 services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.no-repo-change.test.ts
+services/workflow/auto-run/parallel/__tests__/parallel-safety-i18n.test.ts
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.no-repo-change.test.ts
 services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-change.test.ts
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts
@@ -639,6 +641,8 @@ services/workflow/screen-mock/screen-mock-backstop.test.ts
 services/workflow/plan-auto-approve.screen-mock.test.ts
 services/workflow/screen-mock/screen-diff-check.test.ts
 services/workflow/screen-mock/screen-mock-result-nomock.test.ts
+services/workflow/screen-mock/screen-mock-result-deletion.test.ts
+services/workflow/screen-mock/screen-deletion-rules.test.ts
 services/workflow/visual-direction/visual-direction-answer.test.ts
 services/workflow/visual-direction/visual-direction-context.test.ts
 services/workflow/visual-direction/visual-direction-document.test.ts
@@ -755,3 +759,5 @@ routes/workflow/screen-usage.routes.test.ts
 src/services/goal-notice-ticks.test.ts
 # Supervisor 2026-12-24: a concern already titled with its type tag keeps a single tag
 services/memory/concern-task-title.test.ts
+# ログの見張りは作業用フォルダのコードのエラーを起票しない（監督、2300/2301）
+services/system/log-health-check.worktree-origin.test.ts

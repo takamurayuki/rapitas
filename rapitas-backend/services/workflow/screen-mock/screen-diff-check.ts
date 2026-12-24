@@ -17,10 +17,13 @@ import { screenFilesOf } from './screen-file-kinds';
 
 const log = createLogger('screen-diff-check');
 
-/** `none` lets the PR be made; the others need a person. */
+/**
+ * `none` lets the PR be made; the others need a person. `dir` and `base` say where the files were
+ * read from, for a caller that looks closer (#2299).
+ */
 export type ScreenDiff =
   | { kind: 'none' }
-  | { kind: 'screen'; files: string[] }
+  | { kind: 'screen'; files: string[]; dir?: string; base?: string }
   | { kind: 'unreadable' };
 
 /** The task's worktree under the theme directory, or null when there is none. */
@@ -80,7 +83,7 @@ export async function checkScreenDiff(taskId: number): Promise<ScreenDiff> {
       ...(await gitPaths(dir, 'ls-files --others --exclude-standard -z')),
     ];
     const files = [...new Set(screenFilesOf(changed))];
-    return files.length > 0 ? { kind: 'screen', files } : { kind: 'none' };
+    return files.length > 0 ? { kind: 'screen', files, dir, base } : { kind: 'none' };
   } catch (err) {
     log.warn({ err, taskId }, '[screen-diff] the diff could not be read');
     return { kind: 'unreadable' };
