@@ -126,3 +126,6 @@ services/task/theme-goal-writers.routes.test.ts
 
 # "〜を開いて" through POST /assistant/route (task 2294).
 routes/ai/assistant-query.open.routes.test.ts
+
+# Knowledge comparison counts bounce-free completions through GET (task 2305).
+routes/agents/supervision/acceptance-status.knowledge-bounce-free.test.ts
