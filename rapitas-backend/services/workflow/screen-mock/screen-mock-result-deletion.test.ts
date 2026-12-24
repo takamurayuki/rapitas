@@ -110,6 +110,8 @@ const inBase = (files: Record<string, string>) => {
 };
 const nextConfig = (entry: string) =>
   `const nextConfig = { ${entry} };\nexport default nextConfig;\n`;
+const rule = (source: string, destination = '/elsewhere') =>
+  `redirects: async () => [{ source: '${source}', destination: '${destination}' }]`;
 
 beforeEach(() => {
   db = createResultDb({ chosenMock: false });
@@ -202,8 +204,6 @@ describe('gateScreenMockResult for a diff that only removes screens', () => {
     await expectAsked();
   });
 
-  const rule = (source: string, destination = '/elsewhere') =>
-    `redirects: async () => [{ source: '${source}', destination: '${destination}' }]`;
   const page = (route: string) => `${APP}${route}/page.tsx`;
 
   it('scene 7a: the routing rapitas has today does not stop', async () => {
@@ -233,6 +233,8 @@ describe('gateScreenMockResult for a diff that only removes screens', () => {
     ['encoded underscore', '/%5Fdemo', rule('/%5fdemo')],
     ['pattern first', '/triage', rule('/(.*)')],
     ['partly variable', '/triage', rule('/tri:rest')],
+    ['hash then optional', '/triage', rule('/old', '/archive#section?')],
+    ['hash only', '/triage', rule('/old', '/archive#plain')],
   ])('scene %s: a config that may serve the route asks', async (_name, route, entry) => {
     inBase({ [CONFIG]: nextConfig(entry), [page(route)]: 'x' });
     remove(page(route));
@@ -324,8 +326,20 @@ describe('boundaries of the deletion-only check', () => {
     expect(db.state.task.workflowStatus).toBe('verify_done');
   });
 
+  it('CLI gate stops when the config may serve the route', async () => {
+    db.state.task.workflowStatus = 'in_progress';
+    inBase({ [CONFIG]: nextConfig(rule('/old', '/archive#section?')) });
+    remove(DEMO);
+    expect(await gateScreenMockBeforeCliPr(1919, receipt as never, 'in_progress')).toBe(
+      'awaiting_question',
+    );
+    expect(skipped()).toHaveLength(0);
+  });
+
   it('CLI gate goes on for a deletion-only diff', async () => {
     db.state.task.workflowStatus = 'in_progress';
+    // Routing that cannot serve the removed route, so the config is judged on this path too.
+    inBase({ [CONFIG]: nextConfig(rule('/old', '/elsewhere')) });
     remove(DEMO);
     expect(await gateScreenMockBeforeCliPr(1919, receipt as never, 'in_progress')).toBeNull();
     expect(routes()).toEqual([['/demo/today-progress']]);

@@ -151,8 +151,8 @@ export function readRoutingSources(fileName: string, text: string): string[] | n
   }
 }
 
-/** Syntax of a pattern, or an encoding: the first segment then does not name one folder. */
-const NOT_LITERAL = /[:*?+()[\]{}\\%]/;
+/** Syntax of a pattern or URL, or an encoding: the first segment then does not name one folder. */
+const NOT_LITERAL = /[:*?#+()[\]{}\\%]/;
 
 /**
  * Whether a `source` or `destination` may serve one of the removed routes. Coarse on purpose:
@@ -165,7 +165,9 @@ const NOT_LITERAL = /[:*?+()[\]{}\\%]/;
  */
 export function mayServeRoute(value: string, routes: readonly string[]): boolean {
   if (!value.startsWith('/')) return true;
-  const first = value.slice(1).split(/[/#]/)[0]!.replace(/%5F/gi, '_');
+  // Only `/` ends the segment: cutting at `#` or `?` would hide the syntax after it, so a segment
+  // holding either one counts as yes.
+  const first = value.slice(1).split('/')[0]!.replace(/%5F/gi, '_');
   if (NOT_LITERAL.test(first)) return true;
   return routes.some((route) => {
     const removed = route.split('/')[1] ?? '';

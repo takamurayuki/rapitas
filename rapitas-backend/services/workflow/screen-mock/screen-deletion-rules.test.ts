@@ -95,6 +95,13 @@ describe('whether a value of next.config may serve a removed route', () => {
     ['/old/:id?', ['/triage'], false],
     ['/triage-old', ['/triage'], false],
     ['/', ['/triage'], false],
+    ['/archive#section?', ['/triage'], true],
+    ['/archive#tab[0]', ['/triage'], true],
+    ['/archive#section(1)', ['/triage'], true],
+    ['/archive#item+detail', ['/triage'], true],
+    ['/archive#all*', ['/triage'], true],
+    ['/archive#plain', ['/triage'], true],
+    ['/archive/x#y', ['/triage'], false],
   ])('%s against %p is %p', (value, routes, expected) => {
     expect(mayServeRoute(value, routes)).toBe(expected);
   });
