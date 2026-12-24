@@ -16,6 +16,8 @@ export interface ProbeOptions {
   args?: string[];
   /** Working directory / 実行ディレクトリ */
   cwd: string;
+  /** Variables added to the child's environment / 子プロセスに足す環境変数 */
+  env?: Record<string, string>;
   /** Overrides the checkout's skew preload (tests) / preload の差し替え */
   preload?: string;
   /** Receives each skew line / ずれの行の出力先 */
@@ -37,7 +39,7 @@ export async function runSqliteProbe(
   } = options;
   const child = Bun.spawn(
     [process.execPath, 'run', '--preload', preload, options.script, ...(options.args ?? [])],
-    { cwd: options.cwd, stdout: 'pipe', stderr: 'pipe' },
+    { cwd: options.cwd, env: { ...process.env, ...options.env }, stdout: 'pipe', stderr: 'pipe' },
   );
   const [out, err, code] = await Promise.all([
     new Response(child.stdout).text(),
