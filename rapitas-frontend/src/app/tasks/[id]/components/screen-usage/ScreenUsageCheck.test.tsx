@@ -134,6 +134,13 @@ describe('ScreenUsageCheck', () => {
     }
   });
 
+  // The person asked for no accent line when reviewing the finished screen.
+  it('has the same plain edge on all four sides, without a left accent line', async () => {
+    render(<ScreenUsageCheck taskId={1} />);
+    await shown();
+    expect(panel()!.className).not.toMatch(/border-l-|indigo/);
+  });
+
   it.each(['approve', 'dismiss'])('sends %s and closes the panel', async (action) => {
     view = proposal;
     render(<ScreenUsageCheck taskId={1} />);

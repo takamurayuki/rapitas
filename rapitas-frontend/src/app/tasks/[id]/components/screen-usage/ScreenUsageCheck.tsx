@@ -48,7 +48,7 @@ export default function ScreenUsageCheck({ taskId }: { taskId: number }) {
     <section
       id="td-usage-followup"
       aria-label={t('label')}
-      className="mb-6 scroll-mt-16 rounded-lg border border-l-[3px] border-zinc-200 border-l-indigo-600 bg-white p-4 text-zinc-900 dark:border-zinc-700 dark:border-l-indigo-500 dark:bg-zinc-900 dark:text-zinc-100"
+      className="mb-6 scroll-mt-16 rounded-lg border border-zinc-200 bg-white p-4 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
     >
       <h2 className="mb-2 text-sm font-semibold tracking-wide text-zinc-600 dark:text-zinc-400">
         {t('heading')}
