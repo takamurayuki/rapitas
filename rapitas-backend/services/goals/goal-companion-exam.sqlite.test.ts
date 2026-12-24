@@ -201,6 +201,10 @@ describe('goal companion outside development', () => {
     expect(notices[0].message).toContain('15日間');
     expect(notices[0].message).toContain('開くか分割を:「午前の過去問を解く」');
 
+    // The same stall is announced once.
+    await notifyStalledGoals(new Date(lastMoved.getTime() + 15 * DAY_MS));
+    expect(await stalled()).toHaveLength(1);
+
     // Step 5: the reflection is recorded, then the person resumes by finishing the task.
     const note = '通勤中に過去問を再開する';
     await call('PUT', `/goals/${goal.id}/reflections`, { rating: 3, note });
@@ -209,16 +213,28 @@ describe('goal companion outside development', () => {
     const done = await db.task.findUniqueOrThrow({ where: { id: task.id } });
     expect(done.completedAt).not.toBeNull();
     await settleCompletion(task.id);
+    // A task with no verify/research gets no note; `failed` would mean the follow-up broke.
+    expect(
+      await db.taskDeliverableCompletion.findFirstOrThrow({ where: { taskId: task.id } }),
+    ).toMatchObject({ state: 'not_eligible' });
 
     // Step 6: the person confirms the first milestone from the screen.
     const evidence = '午前の過去問3回分で65点、70点、68点だった';
-    await call('POST', `/milestones/${milestones[0].id}/confirm`, {
-      checkedCriteria: criteria,
-      evidence,
-    });
-    const reached = await db.milestone.findUniqueOrThrow({ where: { id: milestones[0].id } });
+    const confirmPath = `/milestones/${milestones[0].id}/confirm`;
+    const loadFirst = () => db.milestone.findUniqueOrThrow({ where: { id: milestones[0].id } });
+    await expect(call('POST', confirmPath, { checkedCriteria: [], evidence })).rejects.toThrow(
+      'milestone_criteria_unchecked',
+    );
+    expect(await loadFirst()).toMatchObject({ status: 'open', evidence: null, reachedAt: null });
+    await call('POST', confirmPath, { checkedCriteria: criteria, evidence });
+    const reached = await loadFirst();
     expect(reached).toMatchObject({ status: 'reached', evidence });
     expect(reached.reachedAt).not.toBeNull();
+    // A second confirmation is refused and leaves the record as it was.
+    await expect(
+      call('POST', confirmPath, { checkedCriteria: criteria, evidence: '書き直し' }),
+    ).rejects.toThrow('milestone_already_reached');
+    expect(await loadFirst()).toEqual(reached);
 
     // Step 7: one of three reached, and the one stall was resumed.
     const insights = await call('GET', '/goal-insights?period=all');
