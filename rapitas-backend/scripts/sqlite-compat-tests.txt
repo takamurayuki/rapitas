@@ -262,3 +262,5 @@ services/supervision/delegation/delegation-mixed.sqlite.test.ts
 services/goals/goal-reschedule-confirm.sqlite.test.ts
 # Task 2283: the task an approval files carries its origin record (real SQLite).
 services/workflow/screen-mock/screen-design-rule-review.sqlite.test.ts
+# Task 2292: the reason ラピ left a question is recorded by the delegation pass (real SQLite).
+services/supervision/delegation/delegation-skip-record.test.ts
