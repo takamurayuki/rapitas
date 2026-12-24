@@ -3,7 +3,8 @@
  *
  * `GET /supervision/delegation`: which question kinds ラピ answers under
  * delegation, their state, the baseline they were enabled on and the bad
- * outcomes of the current activation (task 1746). Reads only: a kind is
+ * outcomes of the current activation (task 1746), and why questions of the last
+ * 7 days were left to a person (task 2292). Reads only: a kind is
  * enabled by the start-up setting, never through HTTP, so there is no write
  * route here on purpose. Loading this module also registers the answer entry
  * the delegation pass applies answers through (services cannot import routes).
@@ -13,6 +14,7 @@ import { createLogger } from '../../config/logger';
 import { registerDelegatedAnswerEntry } from '../../services/supervision/delegation/delegation-apply';
 import type { DemotionReadDb } from '../../services/supervision/delegation/delegation-demotion';
 import type { DelegationStateValue } from '../../services/supervision/delegation/delegation-policy';
+import type { DelegationSkipReadDb } from '../../services/supervision/delegation/delegation-skip-record';
 
 const log = createLogger('routes:rapi-delegation');
 
@@ -39,6 +41,8 @@ export interface DelegationKindView {
 export interface DelegationOverview {
   enabled: string[];
   kinds: DelegationKindView[];
+  /** Questions stopped in the last 7 days, by the last reason ラピ left them; null when unreadable. */
+  skippedByReason: Record<string, number> | null;
 }
 
 /** Production reader; loaded on demand so the route table does not pull in the services. */
@@ -76,7 +80,17 @@ async function readOverview(): Promise<DelegationOverview> {
       at: s?.at ?? null,
     });
   }
-  return { enabled: policy.readEnabledKinds(), kinds };
+  let skippedByReason: Record<string, number> | null = null;
+  try {
+    const skips = await import('../../services/supervision/delegation/delegation-skip-record');
+    skippedByReason = await skips.readSkippedByReason(
+      prisma as unknown as DelegationSkipReadDb,
+      new Date(),
+    );
+  } catch (err) {
+    log.warn({ err }, 'delegation skip reasons could not be read');
+  }
+  return { enabled: policy.readEnabledKinds(), kinds, skippedByReason };
 }
 
 /**
