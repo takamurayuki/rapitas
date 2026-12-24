@@ -272,6 +272,31 @@ describe('delegation skip record', () => {
     ]);
   });
 
+  test('本番の影の回答の見回りを起動すると理由が残る', async () => {
+    await seedBaseline();
+    const { taskId, pauseId } = await waitingDesignTask();
+    // A row for the pause already exists, so the scheduler drafts nothing (no model call).
+    await shadowRow('executed', taskId, {
+      ...commonRow(taskId, pauseId),
+      state: 'closed',
+    } as { key: string });
+    const before = process.env.RAPITAS_RAPI_DELEGATION_KINDS;
+    process.env.RAPITAS_RAPI_DELEGATION_KINDS = 'criteria_adoption';
+    const scheduler = await import('../shadow/shadow-scheduler');
+    try {
+      scheduler.startShadowAnswerScheduler(60_000);
+      // Polled: calling the pass here would start one without the delegation step.
+      for (let i = 0; i < 300 && (await records()).length === 0; i += 1) await Bun.sleep(100);
+    } finally {
+      scheduler.stopShadowAnswerScheduler();
+      if (before === undefined) delete process.env.RAPITAS_RAPI_DELEGATION_KINDS;
+      else process.env.RAPITAS_RAPI_DELEGATION_KINDS = before;
+    }
+    expect(await records()).toMatchObject([
+      { reason: 'kind_disabled', pauseTransitionId: pauseId },
+    ]);
+  });
+
   test('場面2: 同じ理由なら書き足さない', async () => {
     await seedBaseline();
     await waitingDesignTask();
