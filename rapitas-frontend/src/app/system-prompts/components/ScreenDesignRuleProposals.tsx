@@ -126,7 +126,7 @@ export function ScreenDesignRuleProposals() {
                   </ul>
                 </div>
               ))}
-              <div className="flex gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-700">
+              <div className="flex justify-end gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-700">
                 <button
                   type="button"
                   disabled={busy.includes(p.id)}

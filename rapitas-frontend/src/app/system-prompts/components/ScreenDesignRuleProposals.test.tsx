@@ -75,6 +75,16 @@ describe('ScreenDesignRuleProposals', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
+  it('承認と却下のボタンを右寄せにする', async () => {
+    stub([proposal(1)]);
+    render(<ScreenDesignRuleProposals />);
+    await waitFor(() => expect(screen.getByText('決まり-1')).toBeInTheDocument());
+    const approve = screen.getByRole('button', { name: 'approve' });
+    const reject = screen.getByRole('button', { name: 'reject' });
+    expect(approve.parentElement).toBe(reject.parentElement);
+    expect(approve.parentElement).toHaveClass('flex', 'justify-end');
+  });
+
   it('calls the approve and reject APIs as a person', async () => {
     const fetchMock = stub([proposal(1), proposal(2)]);
     render(<ScreenDesignRuleProposals />);
