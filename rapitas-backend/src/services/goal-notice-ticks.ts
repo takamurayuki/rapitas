@@ -10,8 +10,8 @@ const log = createLogger('goal-notice-ticks');
 
 /**
  * Run the due-date notices (from 9:00, so tasks added later in the day are still
- * announced) and the weekly review (it applies its own window). Never throws; a
- * failure of one does not skip the other.
+ * announced), the weekly review (it applies its own window) and the 14-day screen
+ * usage follow-up (#2285). Never throws; a failure of one does not skip the others.
  *
  * @param now - Time of the tick / 定時処理の時刻
  */
@@ -27,5 +27,10 @@ export async function runGoalMinuteTicks(now: Date): Promise<void> {
     .then(({ sendGoalWeeklyReviews }) => sendGoalWeeklyReviews(now))
     .catch((err: Error) => {
       log.error({ err }, '[BehaviorScheduler] Goal weekly review failed');
+    });
+  await import('../../services/goals/screen-usage-notice')
+    .then(({ askScreenUsageFollowups }) => askScreenUsageFollowups(now))
+    .catch((err: Error) => {
+      log.error({ err }, '[BehaviorScheduler] Screen usage follow-up failed');
     });
 }

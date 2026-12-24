@@ -7924,5 +7924,29 @@
     "reject": "Reject",
     "note": "The document does not change until you approve. If you reject, these comments are not proposed again.",
     "failed": "Could not complete that. Please try again."
+  },
+  "screenUsage": {
+    "label": "14-day follow-up",
+    "heading": "14 days since release",
+    "question": "Has this screen been used?",
+    "once": "You can answer only once. It cannot be changed later.",
+    "step1": "1 Choose",
+    "step2": "2 Give a reason",
+    "step3": "3 See the proposal",
+    "step4": "4 Approve",
+    "legend": "Choose one of three",
+    "useful": "Used it and it helped",
+    "inconvenient": "Used it but it was inconvenient",
+    "unused": "Not used",
+    "reason": "Reason",
+    "reasonHint": "(for \"inconvenient\" and \"not used\")",
+    "reasonPlaceholder": "What was inconvenient, or why it was not used",
+    "send": "Send answer",
+    "failed": "Could not send. Please try again.",
+    "proposalTitle": "Proposed redo",
+    "proposalBody": "A redo of {title} is proposed. Your reason is copied as written.",
+    "proposalNote": "No task is created until you approve. Approving files exactly one task.",
+    "approve": "Approve and file",
+    "dismiss": "Dismiss"
   }
 }

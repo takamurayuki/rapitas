@@ -85,6 +85,7 @@ export async function startSingleFromThree(
     baseHtml: mock.html,
     comments,
     history: comments,
+    usageContext: meta.usageContext,
     researchMd: (await readWorkflowFile(taskId, 'research')) ?? '',
   });
 }
@@ -124,6 +125,7 @@ async function sendComments(input: SingleAnswerInput): Promise<'asked'> {
     baseHtml: mock.html,
     comments,
     history: [...(meta.comments ?? []), ...comments],
+    usageContext: meta.usageContext,
     researchMd: (await readWorkflowFile(taskId, 'research')) ?? '',
   });
   return 'asked';
@@ -148,6 +150,7 @@ async function backToThree(input: SingleAnswerInput): Promise<'asked'> {
       questionId: screenMockQuestionId(round),
       mocks: base.mocks,
       rejections: base.rejections,
+      ...(base.usageContext ? { usageContext: base.usageContext } : {}),
     };
     await recordRound(taskId, 'awaiting_question', ready);
     await writeWorkflowFile(taskId, 'question', buildScreenMockQuestion(ready, title));
@@ -168,6 +171,7 @@ async function retry(input: SingleAnswerInput): Promise<'asked'> {
     baseHtml: meta.retry.baseHtml,
     comments: meta.retry.comments,
     history: meta.comments ?? [],
+    usageContext: meta.usageContext,
     researchMd: (await readWorkflowFile(taskId, 'research')) ?? '',
   });
   return 'asked';

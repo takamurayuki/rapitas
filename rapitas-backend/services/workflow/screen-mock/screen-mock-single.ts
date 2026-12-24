@@ -17,9 +17,12 @@ import {
   SCREEN_MOCK_KEYS,
   buildGeneratingQuestion,
   buildMockPrompt,
+  mockLines,
   operatorOption,
   render,
   screenMockQuestionId,
+  usageSection,
+  type ScreenMock,
   type ScreenMockMeta,
 } from './screen-mock-question';
 import { readMockOrAskAgain } from './screen-mock-reread';
@@ -28,6 +31,7 @@ import { readMockDesignRules } from './screen-mock-design-rules';
 import { readPastNotesSection } from './screen-mock-past-notes';
 import { MockTimeoutError, generateOne, type MockTask } from './screen-mock-settle';
 import { isCurrentRound, recordRound, withRoundLock } from './screen-mock-store';
+import type { UsageContext } from './screen-mock-usage-context';
 
 const log = createLogger('screen-mock-single');
 
@@ -48,6 +52,8 @@ export interface AskSingleInput {
   /** Every comment so far including these, for display and for the final context. */
   history: MockComment[];
   researchMd: string;
+  /** Carried over from the round being re-drawn (#2285). */
+  usageContext?: UsageContext;
 }
 
 /**
@@ -84,10 +90,13 @@ export function buildSingleQuestion(meta: ScreenMockMeta, title: string): string
     freeTextRequired: false,
   };
   const history = { comments: meta.comments ?? [] };
+  const context = meta.usageContext
+    ? `${usageSection(meta.usageContext)}${mockLines(meta)}\n\n`
+    : '';
   return render(
     title,
     `作り直した1枚の確認（${meta.round} 回目）`,
-    `選んだ案を、コメントに沿って1枚だけ作り直しました。コメントは、今回を含めて全部で${history.comments.length}件あります。`,
+    `${context}選んだ案を、コメントに沿って1枚だけ作り直しました。コメントは、今回を含めて全部で${history.comments.length}件あります。`,
     question,
     `\n\`\`\`json:screen-mocks\n${JSON.stringify(payload)}\n\`\`\`\n\n\`\`\`json:screen-mock-comments\n${JSON.stringify(history).replace(/`/g, '\\u0060')}\n\`\`\`\n`,
   );
@@ -128,6 +137,7 @@ async function buildPrompt(task: MockTask, input: AskSingleInput): Promise<strin
     researchExcerpt: input.researchMd.slice(0, RESEARCH_CHARS),
     designDoc: rules.designDoc,
     uxChecklist: rules.uxChecklist,
+    usageContext: input.usageContext,
     variant: 1,
     previous: [],
     rejections: [],
@@ -147,7 +157,7 @@ ${common}${await readPastNotesSection(task.id)}`;
 async function generateSingle(
   task: MockTask,
   input: AskSingleInput,
-): Promise<{ mock: { summary: string; html: string } } | { failure: string }> {
+): Promise<{ mock: Omit<ScreenMock, 'id'> } | { failure: string }> {
   try {
     const prompt = await buildPrompt(task, input);
     if (!prompt) return { failure: 'design_doc_unreadable' };
@@ -184,6 +194,7 @@ export async function askSingleMock(task: MockTask, input: AskSingleInput): Prom
     sourceKey: input.sourceKey,
     comments: input.history,
     retry: { baseHtml: input.baseHtml, comments: input.comments },
+    ...(input.usageContext ? { usageContext: input.usageContext } : {}),
   };
   // NOTE: The check and the save are one locked step, so two answers to the same question
   // cannot both reach the model: the second finds a newer row and is refused.

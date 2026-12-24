@@ -111,7 +111,14 @@ const sendAIMessage = mock(async (o: { messages: { content: string }[] }) => {
       '\n```',
   };
 });
-mock.module('../../../utils/ai-client', () => ({ sendAIMessage }));
+// NOTE: The usage-context call (#2285) is answered apart so it shifts no call number below;
+// screen-mock-usage-context.test.ts covers it.
+mock.module('../../../utils/ai-client', () => ({
+  sendAIMessage: (o: { messages: { content: string }[] }) =>
+    o.messages[0].content.includes('```json usage-context')
+      ? Promise.resolve({ content: '' })
+      : sendAIMessage(o),
+}));
 
 const { applyQuestionAnswerByKind } =
   await import('../../../routes/workflow/handlers/workflow-handlers-resume-dispatch');

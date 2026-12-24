@@ -6,6 +6,13 @@
  * Not responsible for touching the database or calling a model.
  */
 import { readSingleFields, type SingleMockFields } from './screen-mock-comments';
+import {
+  MOCK_FIT_MAX,
+  oneSentence,
+  readUsageContext,
+  usageLines,
+  type UsageContext,
+} from './screen-mock-usage-context';
 
 /** Transition causes the mock flow records. */
 export const SCREEN_MOCK_CAUSES = {
@@ -61,6 +68,8 @@ export interface ScreenMock {
   id: string;
   summary: string;
   html: string;
+  /** How the mock fits the usage context (#2285). */
+  fit?: string;
 }
 
 /** What the question transition's metadata carries. */
@@ -71,6 +80,8 @@ export interface ScreenMockMeta extends SingleMockFields {
   mocks: ScreenMock[];
   rejections: { round: number; reason: string }[];
   failureReason?: string;
+  /** What the round's mocks were drawn against (#2285). */
+  usageContext?: UsageContext;
 }
 
 /** The question id of a round. */
@@ -93,11 +104,13 @@ export function readScreenMockMeta(
     raw?.state === 'ready' || raw?.state === 'failed' || raw?.state === 'generating'
       ? raw.state
       : 'failed';
-  const mocks = (Array.isArray(raw?.mocks) ? raw.mocks : []).flatMap((m): ScreenMock[] =>
-    isObj(m) && typeof m.id === 'string' && typeof m.html === 'string'
-      ? [{ id: m.id, summary: typeof m.summary === 'string' ? m.summary : '', html: m.html }]
-      : [],
-  );
+  const mocks = (Array.isArray(raw?.mocks) ? raw.mocks : []).flatMap((m): ScreenMock[] => {
+    if (!isObj(m) || typeof m.id !== 'string' || typeof m.html !== 'string') return [];
+    const summary = typeof m.summary === 'string' ? m.summary : '';
+    const fit = oneSentence(m.fit, MOCK_FIT_MAX);
+    return [{ id: m.id, summary, html: m.html, ...(fit ? { fit } : {}) }];
+  });
+  const usageContext = readUsageContext(raw?.usageContext);
   const rejections = (Array.isArray(raw?.rejections) ? raw.rejections : []).flatMap(
     (r): { round: number; reason: string }[] =>
       isObj(r) && typeof r.round === 'number' && typeof r.reason === 'string'
@@ -111,6 +124,7 @@ export function readScreenMockMeta(
     mocks,
     rejections,
     ...(typeof raw?.failureReason === 'string' ? { failureReason: raw.failureReason } : {}),
+    ...(usageContext ? { usageContext } : {}),
     ...readSingleFields(raw),
   };
 }
@@ -129,6 +143,19 @@ export function render(title: string, heading: string, body: string, question: o
   return `# ${heading}\n\n対象タスク: ${title}\n\n${body}\n${extra}\n\`\`\`json:options\n${options}\n\`\`\`\n`;
 }
 
+/** The section that leads a mock question, empty without a usage context (#2285). */
+export const usageSection = (context: UsageContext | undefined): string =>
+  context ? `#### 利用状況\n\n${usageLines(context)}\n\n` : '';
+
+/** One line per mock; how it fits sits under it only when the round has a usage context. */
+export const mockLines = (meta: ScreenMockMeta): string =>
+  meta.mocks
+    .map((m, i) => {
+      const fit = meta.usageContext && m.fit ? `\n  - 利用状況への合い方: ${m.fit}` : '';
+      return `- 案${i + 1}: ${m.summary}${fit}`;
+    })
+    .join('\n');
+
 /**
  * The question that shows three mocks.
  *
@@ -145,7 +172,6 @@ export function buildScreenMockQuestion(meta: ScreenMockMeta, title: string): st
       htmlBase64: Buffer.from(m.html, 'utf-8').toString('base64'),
     })),
   };
-  const lines = meta.mocks.map((m, i) => `- 案${i + 1}: ${m.summary}`).join('\n');
   const question = {
     id: meta.questionId,
     summary: '画面のモックを選んでください',
@@ -160,7 +186,7 @@ export function buildScreenMockQuestion(meta: ScreenMockMeta, title: string): st
   return render(
     title,
     `画面モックの選択（${meta.round} 回目）`,
-    `この変更は画面の見た目か操作を変えます。計画の前に、3案から選んでください。\n\n${lines}`,
+    `${usageSection(meta.usageContext)}この変更は画面の見た目か操作を変えます。計画の前に、3案から選んでください。\n\n${mockLines(meta)}`,
     question,
     `\n\`\`\`json:screen-mocks\n${JSON.stringify(payload)}\n\`\`\`\n`,
   );
