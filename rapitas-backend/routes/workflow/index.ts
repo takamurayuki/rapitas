@@ -24,6 +24,7 @@ import planDeclarationFilesRoute from './plan-declaration-files.routes';
 import queueSlotReleaseRoute from './queue-slot-release.routes';
 import resumeConditionRoute from './resume-condition.routes';
 import reviewHoldRoute from './review-hold.routes';
+import screenDesignRuleRoute from './screen-design-rule.routes';
 import screenResultImageRoute from './screen-result-image.routes';
 import themeSlotReleaseRoute from './theme-slot-release.routes';
 
@@ -54,5 +55,6 @@ export const workflowDomainRoutes = new Elysia()
   .use(queueSlotReleaseRoute)
   .use(resumeConditionRoute)
   .use(reviewHoldRoute)
+  .use(screenDesignRuleRoute)
   .use(screenResultImageRoute)
   .use(themeSlotReleaseRoute);

@@ -7913,5 +7913,16 @@
       "decode": "The mock HTML could not be read.",
       "round_mismatch": "The question round and the check round do not match."
     }
+  },
+  "screenDesignRules": {
+    "title": "Proposed design rules",
+    "target": "Added to:",
+    "spread": "Backed by {count} separate tasks",
+    "task": "Task ({title})",
+    "pointed": "Note pointing at \"{text}\"",
+    "approve": "Approve and file the document task",
+    "reject": "Reject",
+    "note": "The document does not change until you approve. If you reject, these comments are not proposed again.",
+    "failed": "Could not complete that. Please try again."
   }
 }

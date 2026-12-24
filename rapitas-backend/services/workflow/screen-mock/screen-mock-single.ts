@@ -25,6 +25,7 @@ import {
 import { readMockOrAskAgain } from './screen-mock-reread';
 import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
 import { readMockDesignRules } from './screen-mock-design-rules';
+import { readPastNotesSection } from './screen-mock-past-notes';
 import { MockTimeoutError, generateOne, type MockTask } from './screen-mock-settle';
 import { isCurrentRound, recordRound, withRoundLock } from './screen-mock-store';
 
@@ -140,7 +141,7 @@ ${fenced(input.baseHtml, 'html')}
 ## コメント
 ${formatCommentsForPrompt(input.comments)}
 
-${common}`;
+${common}${await readPastNotesSection(task.id)}`;
 }
 
 async function generateSingle(

@@ -216,6 +216,7 @@ function parentTaskData(
         userAcceptanceChecks: JSON.stringify(data.userAcceptanceChecks),
       }),
     ...scopeFieldsForWrite(createScope(data)), // 範囲外・成果物 (#1555)
+    ...(data.originRecord && { activityLogs: { create: data.originRecord } }),
   };
 
   return taskData;

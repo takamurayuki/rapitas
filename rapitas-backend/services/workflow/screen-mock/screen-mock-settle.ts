@@ -27,6 +27,7 @@ import {
 import { readMockOrAskAgain } from './screen-mock-reread';
 import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
 import { readMockDesignRules } from './screen-mock-design-rules';
+import { readPastNotesSection } from './screen-mock-past-notes';
 import { keptPartHasScreen } from './screen-mock-split-scope';
 import {
   alreadyChosen,
@@ -104,6 +105,7 @@ async function generate(
   // NOTE: The model has no tools; without the source it draws the screen from the feature name.
   const planned = extractTaskFit(researchMd)?.plannedFiles ?? [];
   const currentScreenSection = formatCurrentScreenSection(await readCurrentScreen(planned));
+  const past = await readPastNotesSection(task.id);
   const prompts = ([1, 2, 3] as const).map((variant) =>
     buildMockPrompt({
       title: task.title,
@@ -117,7 +119,7 @@ async function generate(
       variant,
       previous: input.previous,
       rejections: input.rejections,
-    }),
+    }).concat(past),
   );
   const outputs = await Promise.allSettled(prompts.map((prompt) => generateOne(prompt)));
   const rejected = outputs.find((o) => o.status === 'rejected');
