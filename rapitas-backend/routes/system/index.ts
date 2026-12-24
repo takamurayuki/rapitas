@@ -40,6 +40,7 @@ import deployRoute from './deploy.routes';
 import embedCheckEmbedCheckRoute from './embed-check/embed-check.routes';
 import mobileLinkMobileLinkRoute from './mobile-link/mobile-link.routes';
 import outageGuidanceRoute from './outage-guidance.routes';
+import pageViewsRoute from './page-views.routes';
 import postMergeDefectsRoute from './post-merge-defects.routes';
 import rapiDelegationRoute from './rapi-delegation.routes';
 import supervisionDecisionsRoute from './supervision-decisions.routes';
@@ -108,6 +109,7 @@ export const systemDomainRoutes = new Elysia()
   .use(embedCheckEmbedCheckRoute)
   .use(mobileLinkMobileLinkRoute)
   .use(outageGuidanceRoute)
+  .use(pageViewsRoute)
   .use(postMergeDefectsRoute)
   .use(rapiDelegationRoute)
   .use(supervisionDecisionsRoute)
