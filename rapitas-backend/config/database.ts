@@ -12,6 +12,7 @@ import {
   createWorkspaceExtension,
   type BaseClientLike,
 } from '../services/tenancy/workspace-extension';
+import { createChildWorkspaceExtension } from '../services/tenancy/child-workspace-extension';
 import { createExecutionSessionIndexExtension } from './execution-session-index';
 
 const log = createLogger('database');
@@ -47,6 +48,9 @@ const baseClient = new PrismaClient();
 export const prisma = baseClient
   .$extends(requestTimingExtension)
   .$extends(createWorkspaceExtension(getOwnedModels(), baseClient as unknown as BaseClientLike))
+  // NOTE: Sessionless creates take their parent's workspace; the hook above stamps signed-in ones,
+  // so the two never both apply.
+  .$extends(createChildWorkspaceExtension(baseClient))
   // AgentExecution reads filtered through their session go through the sessionId index
   // (config/execution-session-index.ts). The session ids are read through this same scoped client.
   .$extends(
