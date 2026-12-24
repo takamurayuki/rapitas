@@ -336,6 +336,69 @@ describe('GoalStudyPanel', () => {
     expect(within(panel).getByRole('button', { name: 'study.configure' })).toBeInTheDocument();
   });
 
+  const passed = kindSummary({
+    recent: [attempt(1, 70)],
+    status: 'pass',
+    weakestField: { id: 'f1', name: 'ネットワーク', count: 3 },
+  });
+  const change = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+  /** The first summary shows `passed`; the one read after a save is `reload`. */
+  function serveThenReload(reload: () => Promise<unknown>) {
+    serve({ summary: [passed] });
+    const base = apiFetch.getMockImplementation()!;
+    let reads = 0;
+    apiFetch.mockImplementation((url: string, init?: unknown) =>
+      url === SUMMARY_URL && ++reads > 1 ? reload() : base(url, init),
+    );
+  }
+
+  it.each([
+    ['a removed kind', () => press('study.settings.removeKind')],
+    ['a raised pass line', () => change('study.settings.passingScore', '80')],
+    ['a removed weakest field', () => press('study.settings.removeField')],
+    [
+      'renamed kind and field',
+      () => {
+        change('study.settings.kindName', '科目B');
+        change('study.settings.fieldName', 'LAN');
+      },
+    ],
+    [
+      'every kind removed',
+      () => {
+        press('study.settings.removeKind');
+        press('study.settings.removeField');
+      },
+    ],
+  ])('shows no old result when the reload after %s fails', async (_name, edit) => {
+    serveThenReload(async () => {
+      throw new Error('network down');
+    });
+    render(<GoalStudyPanel goalId={7} />);
+    await screen.findByText('study.status.pass');
+    await openSettings();
+    edit();
+    fireEvent.click(saveButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent('study.loadFailed');
+    expect(screen.queryByRole('article')).toBeNull();
+    expect(
+      screen.getAllByRole('listitem').filter((li) => li.hasAttribute('aria-current')),
+    ).toHaveLength(0);
+  });
+
+  it('hides the old result while the reload after a save is pending', async () => {
+    serveThenReload(() => new Promise(() => {}));
+    render(<GoalStudyPanel goalId={7} />);
+    await screen.findByText('study.status.pass');
+    await openSettings();
+    change('study.settings.passingScore', '80');
+    await act(async () => void fireEvent.click(saveButton()));
+    expect(screen.queryByRole('article')).toBeNull();
+  });
+
   it('ignores a late summary response', async () => {
     let releaseFirst: (value: unknown) => void = () => {};
     let calls = 0;

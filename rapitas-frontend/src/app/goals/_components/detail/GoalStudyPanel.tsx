@@ -47,7 +47,16 @@ export function GoalStudyPanel({ goalId }: { goalId: number }) {
     void load();
   }, [load]);
 
-  const step = !kinds?.length ? 0 : kinds.every((k) => k.status === 'none') ? 1 : 2;
+  // NOTE: A saved config makes the shown summary obsolete (removed kinds, old pass
+  // line), so it is dropped before reading again and stays gone if that fails.
+  const reload = () => {
+    setKinds(null);
+    void load();
+  };
+
+  // No step is marked while the summary is unknown.
+  const step =
+    kinds === null ? -1 : !kinds.length ? 0 : kinds.every((k) => k.status === 'none') ? 1 : 2;
   const toggle = () => setOpen((value) => !value);
 
   return (
@@ -127,7 +136,7 @@ export function GoalStudyPanel({ goalId }: { goalId: number }) {
         </summary>
         {open && (
           <div className={`mt-2 ${box}`}>
-            <GoalStudySettingsForm goalId={goalId} onSaved={() => void load()} />
+            <GoalStudySettingsForm goalId={goalId} onSaved={reload} />
           </div>
         )}
       </details>
