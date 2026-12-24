@@ -17,6 +17,7 @@ import {
 import { readMockOrAskAgain } from './screen-mock-reread';
 import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
 import { readMockDesignRules } from './screen-mock-design-rules';
+import { readPastNotesSection } from './screen-mock-past-notes';
 import { askUsageContext, type UsageContext } from './screen-mock-usage-context';
 import type { MockTask } from './screen-mock-settle';
 
@@ -90,6 +91,7 @@ export async function generate(
     rejections: input.rejections,
   };
   const usageContext = await askUsageContext(taskInput, generateOne, task.id);
+  const past = await readPastNotesSection(task.id);
   const prompts = ([1, 2, 3] as const).map((variant) =>
     buildMockPrompt({
       ...taskInput,
@@ -99,7 +101,7 @@ export async function generate(
       usageContext,
       variant,
       previous: input.previous,
-    }),
+    }).concat(past),
   );
   const outputs = await Promise.allSettled(prompts.map((prompt) => generateOne(prompt)));
   const rejected = outputs.find((o) => o.status === 'rejected');

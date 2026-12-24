@@ -60,6 +60,13 @@ mock.module('../../communication/notification-service', () => ({
 const prompts: string[] = [];
 mock.module('../../../utils/ai-client', () => ({
   sendAIMessage: async (o: { messages: { content: string }[] }) => {
+    // NOTE: The usage-context call (#2285) is answered apart so `prompts` holds the mock
+    // instructions only; screen-mock-usage-context.test.ts covers that call.
+    if (o.messages[0].content.includes('```json usage-context')) {
+      return {
+        content: '```json usage-context\n{"who":"w","situation":"s","goal":"g"}\n```',
+      };
+    }
     prompts.push(o.messages[0].content);
     return {
       content: `\`\`\`json screen-mock\n${JSON.stringify({
