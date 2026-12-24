@@ -18,13 +18,15 @@ const OPEN_COUNT = 1100;
 const CHILD_TIMEOUT_MS = 20_000;
 const MARKER = '__KEYRING_GUARD_RESULT__';
 
-// NOTE: Constant source text on purpose — paths, count and marker arrive as
-// process.argv[1..4], never interpolated into the code (CodeQL js/shell-command-injection-from-environment).
+// NOTE: Constant source text on purpose — count and marker arrive as process.argv[1..2], and the
+// module paths are fixed, relative to the child's cwd. No file-location value reaches the
+// `bash -c` call (CodeQL js/shell-command-injection-from-environment).
 const CHILD_SCRIPT = `
 const fs = require('fs');
-const [secretStorePath, resolverPath, openCountArg, marker] = process.argv.slice(1);
-const { resolveStoredSecret } = await import(secretStorePath);
-const resolver = await import(resolverPath);
+const path = require('path');
+const [openCountArg, marker] = process.argv.slice(1);
+const { resolveStoredSecret } = await import(path.resolve('utils/common/secret-store.ts'));
+const resolver = await import(path.resolve('utils/common/encryption-key-resolver.ts'));
 let maxFd = 0;
 for (let i = 0; i < Number(openCountArg); i += 1) maxFd = Math.max(maxFd, fs.openSync('/dev/null', 'r'));
 const secret = resolveStoredSecret('keychain:x');
@@ -50,6 +52,30 @@ describe('child script source (runs on every platform)', () => {
     // NOTE: The marker is assembled from two parts so this check never matches its own text.
     expect(source.slice(start, end)).not.toContain('$' + '{');
   });
+
+  it('passes no file-location value to the bash -c invocation', () => {
+    const source = readFileSync(import.meta.path, 'utf8');
+    // NOTE: Needles are assembled from parts so they never match this test's own text.
+    const start = source.indexOf('const child = ' + 'spawnSync(');
+    const end = source.indexOf('cwd: ' + 'BACKEND_DIR', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const argv = source.slice(start, end);
+    expect(argv).toContain("'-c'");
+    expect(argv).not.toContain('import.' + 'meta');
+    expect(argv).not.toContain('BACKEND_' + 'DIR');
+  });
+
+  it('loads both modules by fixed paths relative to the backend directory', () => {
+    const paths = [...CHILD_SCRIPT.matchAll(/path\.resolve\('([^']+)'\)/g)].map((m) =>
+      String(m[1]),
+    );
+    expect(paths).toEqual([
+      'utils/common/secret-store.ts',
+      'utils/common/encryption-key-resolver.ts',
+    ]);
+    for (const p of paths) expect(existsSync(join(BACKEND_DIR, p))).toBe(true);
+  });
 });
 
 describe.skipIf(process.platform !== 'linux')('keyring paths with 1100 open descriptors', () => {
@@ -69,8 +95,6 @@ describe.skipIf(process.platform !== 'linux')('keyring paths with 1100 open desc
           process.execPath,
           '-e',
           CHILD_SCRIPT,
-          join(import.meta.dir, 'secret-store.ts'),
-          join(import.meta.dir, 'encryption-key-resolver.ts'),
           String(OPEN_COUNT),
           MARKER,
         ],
