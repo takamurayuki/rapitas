@@ -2682,6 +2682,8 @@
     "rejectPlan": "Reject plan",
     "planApprovalRequired": "Plan approval required",
     "reviewPlanToApprove": "Review the plan and approve to proceed to implementation",
+    "schemaApprovalBanner": "This plan changes the shape of the database. Check the target files and give a reason in the approval dialog.",
+    "openApprovalDialog": "Open approval dialog",
     "nextPhase": "Next: {phase}",
     "executing": "Executing...",
     "execute": "Execute",
@@ -2745,7 +2747,19 @@
       "confirmPrompt": "Review this plan and decide whether to start implementation",
       "rejectExecute": "Confirm rejection",
       "reject": "Reject",
-      "approve": "Approve & start implementation"
+      "approve": "Approve & start implementation",
+      "schemaGuard": {
+        "title": "This plan includes changes that need your approval",
+        "stepCheck": "1 Check targets",
+        "stepReason": "2 Write a reason",
+        "stepApprove": "3 Approve",
+        "filesLabel": "Target files",
+        "reasonLabel": "Reason for approval (required)",
+        "reasonPlaceholder": "Write in your own words why you approve this change",
+        "reasonNote": "Approval cannot be sent while the reason is empty. No reason is filled in for you.",
+        "loading": "Loading",
+        "fetchFailed": "Could not load the target files"
+      }
     },
     "viewer": {
       "advanceFailed": "Failed to run the phase"

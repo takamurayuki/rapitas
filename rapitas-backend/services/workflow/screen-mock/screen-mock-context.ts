@@ -9,6 +9,7 @@
  */
 import { MOCK_HTML_MAX_BYTES, RESULT_SCREENSHOT_PATH } from './screen-mock-question';
 import { formatCommentsForPrompt } from './screen-mock-comments';
+import { buildUxChecklistSection } from './ux-checklist';
 import { readChosenMock, readLatestFixReason, type ChosenMock } from './screen-mock-store';
 
 /** Roles that read the chosen mock. */
@@ -92,7 +93,8 @@ export function formatChosenMockSection(
  * @param role - Which role reads it / 読む役
  * @param language - Output language / 出力言語
  * @returns The chosen mock and fix reason, the capture instruction for a verifier of a screen diff
- *   without a mock, or '' / 案と直しの指摘。案の無い画面変更の検証役には撮影の指示。該当が無ければ空文字
+ *   without a mock, or ''; a non-empty verifier section also carries the UX checklist /
+ *   案と直しの指摘。案の無い画面変更の検証役には撮影の指示。検証役の節には点検項目も付く。該当が無ければ空文字
  * @throws When a chosen mock cannot be read, so the role does not start without it / 選ばれた案を読めないとき（案なしで役を始めない）
  */
 export async function buildChosenMockSection(
@@ -104,9 +106,15 @@ export async function buildChosenMockSection(
   if (!mock && role === 'verifier') {
     // Loaded on demand: only this case needs git.
     const { checkScreenDiff } = await import('./screen-diff-check');
-    return (await checkScreenDiff(taskId)).kind === 'none' ? '' : CAPTURE[language];
+    if ((await checkScreenDiff(taskId)).kind === 'none') return '';
+    return [CAPTURE[language], await buildUxChecklistSection(language)]
+      .filter(Boolean)
+      .join('\n\n');
   }
   const section = mock ? formatChosenMockSection(mock, role, language) : '';
+  if (role === 'verifier') {
+    return [section, await buildUxChecklistSection(language)].filter(Boolean).join('\n\n');
+  }
   if (role !== 'implementer') return section;
   // #1919: the person's reason for 「直してほしい」 reaches the implementer through the one
   // section it always reads, not through the answer text it has no reason to open.

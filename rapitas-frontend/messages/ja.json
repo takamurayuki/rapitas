@@ -2682,6 +2682,8 @@
     "rejectPlan": "計画を却下",
     "planApprovalRequired": "計画の承認が必要です",
     "reviewPlanToApprove": "計画タブで内容を確認し、承認すると実装フェーズに移行します",
+    "schemaApprovalBanner": "この計画にはデータベースの形の変更が含まれます。承認の画面で対象と理由を確認してください。",
+    "openApprovalDialog": "承認の画面を開く",
     "nextPhase": "次: {phase}",
     "executing": "実行中...",
     "execute": "実行",
@@ -2745,7 +2747,19 @@
       "confirmPrompt": "この計画内容を確認して、実装を開始するか判断してください",
       "rejectExecute": "却下実行",
       "reject": "却下",
-      "approve": "承認・実装開始"
+      "approve": "承認・実装開始",
+      "schemaGuard": {
+        "title": "人の承認が要る変更が含まれます",
+        "stepCheck": "1 対象を確認",
+        "stepReason": "2 理由を書く",
+        "stepApprove": "3 承認する",
+        "filesLabel": "対象のファイル",
+        "reasonLabel": "承認の理由（必須）",
+        "reasonPlaceholder": "なぜこの変更を承認するのか、自分の言葉で書く",
+        "reasonNote": "理由が空のあいだは承認を送れません。理由は自動では入りません。",
+        "loading": "読み込み中",
+        "fetchFailed": "対象のファイルを取得できませんでした"
+      }
     },
     "viewer": {
       "advanceFailed": "フェーズの実行に失敗しました"

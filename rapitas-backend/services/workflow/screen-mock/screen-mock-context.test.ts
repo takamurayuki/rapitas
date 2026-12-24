@@ -62,6 +62,8 @@ const { buildRoleContext } = await import('../workflow-context-builder');
 const { PromptSections } = await import('../resume-prompt/prompt-sections');
 const { MOCK_HTML_MAX_BYTES } = await import('./screen-mock-question');
 const { formatChosenMockSection } = await import('./screen-mock-context');
+const { buildUxChecklistSection } = await import('./ux-checklist');
+const { buildVerifierContext } = await import('../workflow-verifier-context');
 
 const ID = 191401;
 const TASK = { title: 'Screen task', description: 'change the screen' };
@@ -145,12 +147,28 @@ describe('screen mock hand-off', () => {
       );
       const withMock = await build(role);
       state.rows = [];
-      expect(withMock.replace(`\n\n${section}`, '')).toBe(none);
+      // A verifier with a mock also gets the shared checklist right after it (#2284).
+      const added =
+        roleOf(role) === 'verifier'
+          ? `${section}\n\n${await buildUxChecklistSection('ja')}`
+          : section;
+      if (roleOf(role) === 'verifier') expect(withMock).toContain('# 共通の点検項目');
+      expect(withMock.replace(`\n\n${added}`, '')).toBe(none);
       expect(withMock).not.toBe(none);
     }
     // A question row alone is not a choice.
     state.rows.push({ cause: 'screen_mock_question', id: 99, metadata: chosen() });
     expect(await build('implementer')).not.toContain(HTML);
+  });
+
+  test('buildVerifierContext carries the shared checklist after the chosen mock', async () => {
+    choose(chosen());
+    const texts = { instruction: 'INSTRUCTION' } as Parameters<typeof buildVerifierContext>[6];
+    for (const role of ['verifier', 'auto_verifier'] as const) {
+      const ctx = await buildVerifierContext(ID, role, TASK, 'ja', 'standard', 'info', texts, '');
+      expect(ctx).toContain(await buildUxChecklistSection('ja'));
+      expect(ctx.indexOf('# 共通の点検項目')).toBeGreaterThan(ctx.indexOf(SUMMARY));
+    }
   });
 
   test('この計画の範囲では出来上がり質問を起票しない', async () => {
