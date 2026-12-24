@@ -126,6 +126,7 @@ async function buildPrompt(task: MockTask, input: AskSingleInput): Promise<strin
     currentScreenSection: formatCurrentScreenSection(await readCurrentScreen(planned)),
     researchExcerpt: input.researchMd.slice(0, RESEARCH_CHARS),
     designDoc: rules.designDoc,
+    uxChecklist: rules.uxChecklist,
     variant: 1,
     previous: [],
     rejections: [],
