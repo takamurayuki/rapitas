@@ -61,6 +61,8 @@ function serve(opts: { draft?: unknown; refuse?: string; loadFails?: boolean } =
         progress: { reached: 0, total: 0, rate: 0 },
       };
     }
+    if (url === '/goals/7/study-summary') return { projectId: 7, kinds: [] };
+    if (url === '/goals/7/study-config') return { projectId: 7, kinds: [], fields: [] };
     if (url.startsWith('/tasks?projectId=')) return [];
     throw new Error(`unexpected ${url}`);
   });
