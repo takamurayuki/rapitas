@@ -1,14 +1,17 @@
 /**
  * task-retry-handler non-convergence tests (task 2290)
  *
- * Drives retryTask with the rows a repair-loop cutoff leaves behind and reads back the written
- * workflowStatus and the verify content the implementer prompt is built from. The new module is
- * not imported here, so the same file fails on the old handler for the right reason.
+ * Drives POST /:id/retry with the rows a repair-loop cutoff leaves behind and reads back the
+ * written workflowStatus and verify row, then builds the implementer prompt through
+ * workflow-context-builder. The new module is not imported here, so the same file fails on the
+ * old handler for the right reason. The DB mocks answer only for the retried task's id.
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { Elysia } from 'elysia';
 
 type Row = { cause: string; metadata: string | null };
 
+const TASK_ID = 2282;
 const REASON = '受入基準3が未達です。高さの小さい画面でボタンが枠外に出ます';
 const FALLBACK = '打ち切りの理由の記録が読めません。直前の verify.md の指摘を確認して直すこと。';
 
@@ -21,22 +24,39 @@ let conflict: { baseBranch: string; files: string[] } | null = null;
 let failSave = false;
 let failRead = false;
 
-const taskUpdate = mock((args: { data: { workflowStatus?: string } }) => {
+type WhereKey = { where: { taskId_fileType: { taskId: number; fileType: string } } };
+type FileRow = { taskId: number; fileType: string; content: string };
+
+const isVerifyKey = ({ where }: WhereKey) =>
+  where.taskId_fileType.taskId === TASK_ID && where.taskId_fileType.fileType === 'verify';
+/** Which side of the upsert stored the row, as Prisma would pick it. */
+let written: 'create' | 'update' | null = null;
+
+const taskUpdate = mock((args: { where: { id: number }; data: { workflowStatus?: string } }) => {
+  if (args.where.id !== TASK_ID) return Promise.reject(new Error('wrong task updated'));
   if (args.data.workflowStatus) task.workflowStatus = args.data.workflowStatus;
-  return Promise.resolve({ id: 2282, status: 'todo' });
+  return Promise.resolve({ id: TASK_ID, status: 'todo' });
 });
-const findRows = mock(() =>
-  failRead ? Promise.reject(new Error('read failed')) : Promise.resolve(rows),
-);
+const findRows = mock(({ where }: { where: { taskId: number } }) => {
+  if (failRead) return Promise.reject(new Error('read failed'));
+  return Promise.resolve(where.taskId === TASK_ID ? rows : []);
+});
 
 const tx = {
   task: { findFirst: async () => null },
   workflowFile: {
-    findUnique: async () =>
-      verify === null ? null : { content: verify, sha256: 'x', sizeBytes: verify.length },
-    upsert: async (args: { update: { content: string } }) => {
+    findUnique: async (args: WhereKey) =>
+      !isVerifyKey(args) || verify === null
+        ? null
+        : { content: verify, sha256: 'x', sizeBytes: verify.length },
+    upsert: async (args: WhereKey & { create: FileRow; update: { content: string } }) => {
       if (failSave) throw new Error('save failed');
-      verify = args.update.content;
+      if (!isVerifyKey(args)) throw new Error('wrong row written');
+      written = verify === null ? 'create' : 'update';
+      if (written === 'update') verify = args.update.content;
+      else if (args.create.taskId === TASK_ID && args.create.fileType === 'verify') {
+        verify = args.create.content;
+      } else throw new Error('wrong row created');
       return { id: 1 };
     },
   },
@@ -45,13 +65,37 @@ const tx = {
 
 mock.module('../../config/database', () => ({
   prisma: {
-    task: { findUnique: () => Promise.resolve({ ...task }), update: taskUpdate },
+    task: {
+      findUnique: ({ where }: { where: { id: number } }) =>
+        Promise.resolve(where.id === TASK_ID ? { ...task } : null),
+      update: taskUpdate,
+    },
     activityLog: { create: () => Promise.resolve({}) },
     notification: { updateMany: () => Promise.resolve({ count: 0 }) },
     workflowTransition: { findMany: findRows, findFirst: async () => null },
     $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx),
   },
   ensureDatabaseConnection: async () => {},
+}));
+// The router's create / update / delete collaborators are not on the retry path.
+mock.module('./task-create-route', () => ({ taskCreateRoute: new Elysia(), HUMAN_SOURCES: [] }));
+mock.module('../../services/task/task-deletion', () => ({ deleteTaskWithTrash: async () => ({}) }));
+mock.module('../../services/task/task-service', () => ({ updateTask: async () => ({}) }));
+mock.module('../../services/task/task-goal-link', () => ({
+  resolveTaskGoalLink: async () => ({}),
+}));
+mock.module('../../services/task/task-filing-origin', () => ({
+  recordTaskFiling: async () => {},
+}));
+// The builder's other roles are not on the implementer path.
+mock.module('../../services/workflow/workflow-researcher-context', () => ({
+  buildResearcherContext: async () => '',
+}));
+mock.module('../../services/workflow/workflow-planner-context', () => ({
+  buildPlannerContext: async () => '',
+}));
+mock.module('../../services/workflow/workflow-verifier-context', () => ({
+  buildVerifierContext: async () => '',
 }));
 mock.module('../../services/workflow/verify-self-repair', () => ({
   resolveImplementEntryStatus: () => Promise.resolve(entry),
@@ -67,8 +111,8 @@ mock.module('../../services/workflow/requirement-review-claim', () => ({
   recordRequirementReviewRetryRequest: () => Promise.resolve('created'),
 }));
 mock.module('../../services/workflow/workflow-file-utils', () => ({
-  readWorkflowFile: async (_taskId: number, fileType: string) =>
-    fileType === 'verify' ? verify : null,
+  readWorkflowFile: async (taskId: number, fileType: string) =>
+    taskId === TASK_ID && fileType === 'verify' ? verify : null,
 }));
 mock.module('../../services/workflow/workflow-context-snapshot', () => ({
   invalidateContextSnapshots: async () => 0,
@@ -111,9 +155,11 @@ mock.module('../../services/self-improvement/review-viewpoints', () => ({
   withReviewViewpoints: async (_t: number, constraints: string) => constraints,
 }));
 
-const { retryTask } = await import('./task-retry-handler');
-const { buildImplementerContext } =
-  await import('../../services/workflow/workflow-implementer-context');
+const { taskMutationRoutes } = await import('./core/task-mutation-routes');
+const { buildRoleContext } = await import('../../services/workflow/workflow-context-builder');
+
+const postRetry = (id: number) =>
+  taskMutationRoutes.handle(new Request(`http://localhost/${id}/retry`, { method: 'POST' }));
 
 const row = (cause: string, metadata: unknown): Row => ({
   cause,
@@ -129,7 +175,8 @@ const history = (cause?: string): Row[] => [cutoff(cause), notice];
 async function retryFrom(workflowStatus: string | null) {
   task = { status: 'blocked', workflowStatus };
   taskUpdate.mockClear();
-  await retryTask(2282, () => {});
+  const response = await postRetry(TASK_ID);
+  if (!response.ok) throw new Error(await response.text());
   return task.workflowStatus;
 }
 
@@ -142,6 +189,7 @@ beforeEach(() => {
   conflict = null;
   failSave = false;
   failRead = false;
+  written = null;
   findRows.mockClear();
 });
 
@@ -153,28 +201,26 @@ describe('retryTask after a non-convergence stop', () => {
   });
 
   test('scene 1: the implementer prompt carries the last rejection reason', async () => {
+    const build = () =>
+      buildRoleContext(TASK_ID, 'implementer', { title: 'feature', description: null }, 'ja');
+    expect(await build()).not.toContain(REASON);
+
     await retryFrom('in_progress');
-    const texts = {
-      leadWithPlan: 'LEAD',
-      leadNoPlan: 'LEAD',
-      constraints: 'CONSTRAINTS',
-      researchHeader: 'R',
-      planHeader: 'P',
-      reviewHeader: 'Q',
-    };
 
-    const prompt = await buildImplementerContext(
-      2282,
-      { title: 'feature', description: null },
-      'ja',
-      'standard',
-      'TASK_INFO',
-      texts as never,
-      'QF',
-      'STYLE',
-    );
-
+    const prompt = await build();
+    expect(prompt).toContain('# 検証 / CI からの差し戻し');
     expect(prompt).toContain(REASON);
+  });
+
+  test('a retry of another task id touches nothing', async () => {
+    task = { status: 'blocked', workflowStatus: 'in_progress' };
+    taskUpdate.mockClear();
+
+    const response = await postRetry(TASK_ID + 1);
+
+    expect(response.status).toBe(404);
+    expect(taskUpdate).not.toHaveBeenCalled();
+    expect(written).toBeNull();
   });
 
   test('scene 2: non-convergence stop at verify_done records the finding', async () => {
@@ -216,6 +262,7 @@ describe('retryTask after a non-convergence stop', () => {
   test('a missing verify file gets the feedback block only', async () => {
     verify = null;
     await retryFrom('in_progress');
+    expect(String(written)).toBe('create');
     expect(String(verify).startsWith('<!-- repair-feedback:start -->')).toBe(true);
     expect(verify).toContain(REASON);
   });
