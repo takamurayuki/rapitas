@@ -641,6 +641,8 @@ services/workflow/screen-mock/screen-mock-backstop.test.ts
 services/workflow/plan-auto-approve.screen-mock.test.ts
 services/workflow/screen-mock/screen-diff-check.test.ts
 services/workflow/screen-mock/screen-mock-result-nomock.test.ts
+services/workflow/screen-mock/screen-mock-result-deletion.test.ts
+services/workflow/screen-mock/screen-deletion-rules.test.ts
 services/workflow/visual-direction/visual-direction-answer.test.ts
 services/workflow/visual-direction/visual-direction-context.test.ts
 services/workflow/visual-direction/visual-direction-document.test.ts
