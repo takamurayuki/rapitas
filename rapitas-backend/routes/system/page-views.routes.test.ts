@@ -8,7 +8,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { Elysia } from 'elysia';
 import { createPageViewRoutes, type PageViewStore } from './page-views.routes';
-import { systemDomainRoutes } from './index';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-12-24T12:00:00.000Z');
@@ -158,10 +157,21 @@ describe('page view routes', () => {
   });
 
   test('is mounted on systemDomainRoutes', async () => {
-    // days is validated before the database is read, so no database is needed.
-    const res = await systemDomainRoutes.handle(
-      new Request('http://localhost/behavior/page-views?days=0'),
-    );
-    expect(res.status).toBe(400);
-  });
+    // NOTE: the whole barrel resolves the encryption key while loading. In CI that
+    // throws (the keyring is skipped once descriptors reach 1024), so a dummy key
+    // is supplied, and the barrel is imported here rather than at the top.
+    const previousKey = process.env.ENCRYPTION_KEY;
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    try {
+      const { systemDomainRoutes } = await import('./index');
+      // days is validated before the database is read, so no database is needed.
+      const res = await systemDomainRoutes.handle(
+        new Request('http://localhost/behavior/page-views?days=0'),
+      );
+      expect(res.status).toBe(400);
+    } finally {
+      if (previousKey === undefined) delete process.env.ENCRYPTION_KEY;
+      else process.env.ENCRYPTION_KEY = previousKey;
+    }
+  }, 30_000);
 });
