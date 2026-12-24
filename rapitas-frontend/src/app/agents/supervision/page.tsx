@@ -12,6 +12,7 @@ import {
   useSupervisionAcceptance,
   type SupervisionAcceptanceStatus,
 } from './_hooks/useSupervisionAcceptance';
+import { DelegationSkipReasons } from './_components/DelegationSkipReasons';
 
 /** One label/value row in a definition grid. */
 function Row({ label, value }: { label: string; value: string }) {
@@ -235,6 +236,8 @@ export default function AgentSupervisionPage() {
         ) : (
           status && <StatusDetails status={status} />
         )}
+
+        <DelegationSkipReasons />
       </div>
     </div>
   );

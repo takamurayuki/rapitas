@@ -22,6 +22,10 @@ vi.mock('../_hooks/useSupervisionAcceptance', () => ({
   useSupervisionAcceptance: () => hookValue,
 }));
 
+vi.mock('../_hooks/useDelegationSkipReasons', () => ({
+  useDelegationSkipReasons: () => ({ skippedByReason: {}, loading: false, error: false }),
+}));
+
 import AgentSupervisionPage from '../page';
 
 const STATUS = {
@@ -87,5 +91,12 @@ describe('AgentSupervisionPage', () => {
     hookValue = { status: STATUS, loading: false, error: false };
     render(<AgentSupervisionPage />);
     expect(screen.queryByTestId('supervision-landing')).toBeNull();
+  });
+
+  it('keeps the skip-reason section when the acceptance status could not be loaded', () => {
+    hookValue = { status: null, loading: false, error: true };
+    render(<AgentSupervisionPage />);
+    const sections = screen.getAllByTestId('delegation-skip-reasons');
+    expect(sections.at(-1)?.textContent).toContain('empty');
   });
 });
