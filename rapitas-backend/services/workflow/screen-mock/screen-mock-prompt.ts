@@ -5,6 +5,7 @@
  * Not responsible for reading the design rules or for calling the model.
  */
 import type { ScreenMock } from './screen-mock-question';
+import { MOCK_FIT_MAX, usageLines, type UsageContext } from './screen-mock-usage-context';
 
 /** Largest html of one mock, in UTF-8 bytes. */
 export const MOCK_HTML_MAX_BYTES = 24576;
@@ -25,6 +26,8 @@ export interface MockPromptInput {
   designDoc: string | null;
   /** The shared UX checklist (#2284); omitted or null leaves the prompt without it. */
   uxChecklist?: string | null;
+  /** What the mock must serve (#2285); omitted or null leaves the prompt without it. */
+  usageContext?: UsageContext | null;
   variant: 1 | 2 | 3;
   previous: ScreenMock[];
   rejections: { round: number; reason: string }[];
@@ -62,6 +65,12 @@ export function buildMockPrompt(input: MockPromptInput): string {
   const checklist = input.uxChecklist
     ? `\n\n## 共通の点検項目\nタスクの制約、上の「守ること」、このリポジトリのデザインの文書（無ければ既存の画面のスタイル）を優先する。食い違う項目は適用しない。\n${input.uxChecklist}`
     : '';
+  const [fitField, usageSection] = input.usageContext
+    ? [
+        `,"fit":"この案が下の利用状況にどう合うかを1文（${MOCK_FIT_MAX}字以内）"`,
+        `\n\n## 利用状況（この人がこの場面で目的を果たせる案にする）\n${usageLines(input.usageContext)}`,
+      ]
+    : ['', ''];
   return `画面の変更の「モック」を1つ作ってください。この案の狙い: ${AIMS[input.variant]}。
 
 ## 守ること
@@ -77,7 +86,7 @@ export function buildMockPrompt(input: MockPromptInput): string {
 - ${MOCK_HTML_MAX_BYTES} バイト以下。${ruleLine}。
 - 出力は、次の形のフェンス1つだけ（JSON は1つ、html は文字列として書く）:
 \`\`\`json screen-mock
-{"summary":"案の狙いを1行（${MOCK_SUMMARY_MAX}字以内）","html":"<!doctype html>..."}
+{"summary":"案の狙いを1行（${MOCK_SUMMARY_MAX}字以内）"${fitField},"html":"<!doctype html>..."}
 \`\`\`
 
 ## タスク
@@ -86,7 +95,7 @@ export function buildMockPrompt(input: MockPromptInput): string {
 完了条件:
 ${input.criteria.map((c) => `- ${c}`).join('\n')}
 制約:
-${input.constraints.map((c) => `- ${c}`).join('\n') || '- （なし）'}
+${input.constraints.map((c) => `- ${c}`).join('\n') || '- （なし）'}${usageSection}
 
 ${input.currentScreenSection}
 

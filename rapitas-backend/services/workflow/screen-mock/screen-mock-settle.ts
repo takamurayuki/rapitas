@@ -11,22 +11,16 @@ import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import { writeWorkflowFile } from '../workflow-file-utils';
 import { notifyIntakeQuestionPending } from '../../communication/notification-service';
-import { parseSpecArray } from '../../intake/spec-quality-checker';
 import { extractTaskFit } from '../task-fit/task-fit';
 import {
-  MOCK_COUNT,
-  MOCK_GENERATION_TIMEOUT_MS,
   buildFailureQuestion,
   buildGeneratingQuestion,
-  buildMockPrompt,
   buildScreenMockQuestion,
   screenMockQuestionId,
   type ScreenMock,
   type ScreenMockMeta,
 } from './screen-mock-question';
-import { readMockOrAskAgain } from './screen-mock-reread';
-import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
-import { readMockDesignRules } from './screen-mock-design-rules';
+import { generate } from './screen-mock-generate';
 import { keptPartHasScreen } from './screen-mock-split-scope';
 import {
   alreadyChosen,
@@ -38,7 +32,8 @@ import {
 
 const log = createLogger('screen-mock-settle');
 
-const RESEARCH_CHARS = 6_000;
+// NOTE: Moved to screen-mock-generate.ts (#2285) for the line budget; re-exported for callers.
+export { MockTimeoutError, generateOne } from './screen-mock-generate';
 
 /** The task fields the mock flow reads. */
 export interface MockTask {
@@ -62,89 +57,11 @@ export interface AskScreenMockInput {
   researchMd?: string;
 }
 
-export class MockTimeoutError extends Error {}
-
 // NOTE: Imported on use — many tests mock workflow-file-utils with only the
 // writer, and a static import of the reader would stop all of them.
 async function readResearch(taskId: number): Promise<string | null> {
   const { readWorkflowFile } = await import('../workflow-file-utils');
   return readWorkflowFile(taskId, 'research');
-}
-
-export async function generateOne(prompt: string): Promise<ScreenMock['html'] | null> {
-  const { sendAIMessage } = await import('../../../utils/ai-client');
-  const { DEFAULT_MODELS } = await import('../../../utils/ai-client/types');
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new MockTimeoutError('timeout')), MOCK_GENERATION_TIMEOUT_MS);
-  });
-  try {
-    const res = await Promise.race([
-      sendAIMessage({
-        provider: 'claude',
-        model: DEFAULT_MODELS.claude,
-        maxTokens: 12_000,
-        messages: [{ role: 'user', content: prompt }],
-      }),
-      timeout,
-    ]);
-    return res.content;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-async function generate(
-  task: MockTask,
-  input: AskScreenMockInput,
-  researchMd: string,
-): Promise<{ mocks: ScreenMock[] } | { failure: string }> {
-  const rules = await readMockDesignRules(task.id);
-  if (!rules.ok) return { failure: 'design_doc_unreadable' };
-  // NOTE: The model has no tools; without the source it draws the screen from the feature name.
-  const planned = extractTaskFit(researchMd)?.plannedFiles ?? [];
-  const currentScreenSection = formatCurrentScreenSection(await readCurrentScreen(planned));
-  const prompts = ([1, 2, 3] as const).map((variant) =>
-    buildMockPrompt({
-      title: task.title,
-      description: task.description ?? '',
-      criteria: parseSpecArray(task.acceptanceCriteria),
-      constraints: parseSpecArray(task.constraints),
-      currentScreenSection,
-      researchExcerpt: researchMd.slice(0, RESEARCH_CHARS),
-      designDoc: rules.designDoc,
-      uxChecklist: rules.uxChecklist,
-      variant,
-      previous: input.previous,
-      rejections: input.rejections,
-    }),
-  );
-  const outputs = await Promise.allSettled(prompts.map((prompt) => generateOne(prompt)));
-  const rejected = outputs.find((o) => o.status === 'rejected');
-  if (rejected && rejected.status === 'rejected') {
-    log.warn({ err: rejected.reason, taskId: task.id }, '[screen-mock] generation failed');
-    return {
-      failure: rejected.reason instanceof MockTimeoutError ? 'timeout' : 'generation_failed',
-    };
-  }
-  const reads = await Promise.all(
-    outputs.map((o, i) =>
-      readMockOrAskAgain(prompts[i], o.status === 'fulfilled' ? (o.value ?? '') : '', generateOne),
-    ),
-  );
-  const parsed = reads.map((r) => (r.ok ? r.mock : null));
-  if (parsed.length !== MOCK_COUNT || parsed.some((p) => p === null)) {
-    // NOTE: Without the reason a refused mock could not be told from a broken model answer:
-    // every real generation failed on `<html lang>` and nothing recorded why (task 1938).
-    log.warn(
-      { taskId: task.id, reasons: reads.map((r) => (r.ok ? 'ok' : r.reason)) },
-      '[screen-mock] generated mock refused',
-    );
-    return { failure: 'invalid_mock' };
-  }
-  return {
-    mocks: parsed.map((p, i) => ({ id: `mock-${i + 1}`, summary: p!.summary, html: p!.html })),
-  };
 }
 
 /**
@@ -188,7 +105,13 @@ export async function askScreenMock(task: MockTask, input: AskScreenMockInput): 
       // The row is saved before the question file, so a failed save leaves the earlier
       // generating question, which a person can regenerate from.
       if ('mocks' in outcome) {
-        const ready: ScreenMockMeta = { ...base, state: 'ready', mocks: outcome.mocks };
+        const { mocks, usageContext } = outcome;
+        const ready: ScreenMockMeta = {
+          ...base,
+          state: 'ready',
+          mocks,
+          ...(usageContext ? { usageContext } : {}),
+        };
         await recordRound(task.id, 'awaiting_question', ready);
         await writeWorkflowFile(task.id, 'question', buildScreenMockQuestion(ready, task.title));
       } else {
