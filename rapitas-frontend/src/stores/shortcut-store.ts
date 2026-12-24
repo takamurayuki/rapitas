@@ -18,7 +18,7 @@ export type ShortcutId =
   | 'triageReject'
   | 'triageNext';
 
-/** Triage-screen ids: plain single keys, handled only by the /triage page, never by the global handler. */
+/** Triage ids: plain single keys that the global handler never fires. Their screen was removed. */
 export const TRIAGE_SHORTCUT_IDS = [
   'triageApprove',
   'triageDefer',
