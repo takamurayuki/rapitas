@@ -26,6 +26,19 @@ export interface OwnerReader {
   agentSession?: { findFirst: unknown };
 }
 
+/**
+ * The unextended client. `_createItxClient` is Prisma's own way to bind its
+ * delegates to a running interactive transaction.
+ */
+export interface OwnerBase extends OwnerReader {
+  _createItxClient?: (transaction: ItxTransaction) => OwnerReader;
+}
+
+interface ItxTransaction {
+  kind: string;
+  id?: string;
+}
+
 /** One parent to consult: which delegate, which row, and how to read its owner. */
 interface ParentRef {
   delegate: keyof OwnerReader;
@@ -55,8 +68,8 @@ const PARENTS: Record<string, (row: Row) => ParentRef[]> = {
   AgentExecution: (row) => [{ delegate: 'agentSession', id: row.sessionId }],
 };
 
-/** Read one parent's owner; a failed read yields `{}` so the create still happens. */
-async function readOwner(client: OwnerReader, { delegate, id }: ParentRef): Promise<Owner> {
+/** Read one parent's owner; `null` means the read failed, which is not "has no workspace". */
+async function readOwner(client: OwnerReader, { delegate, id }: ParentRef): Promise<Owner | null> {
   if (typeof id !== 'number') return {};
   try {
     const reader = client[delegate] as { findFirst: FindFirst };
@@ -67,7 +80,7 @@ async function readOwner(client: OwnerReader, { delegate, id }: ParentRef): Prom
     return own.workspaceId === undefined ? inheritWorkspace(config?.task) : own;
   } catch (err) {
     log.warn({ err, delegate, id }, '[tenancy] parent workspace lookup failed — left unowned');
-    return {};
+    return null;
   }
 }
 
@@ -79,8 +92,11 @@ async function readOwner(client: OwnerReader, { delegate, id }: ParentRef): Prom
  * @param sessionId - The execution's session / 実行が属するセッション
  * @returns `{ workspaceId }` when the session or its task has one, otherwise `{}` / 持ち主の断片
  */
-export function readSessionWorkspace(client: OwnerReader, sessionId: unknown): Promise<Owner> {
-  return readOwner(client, { delegate: 'agentSession', id: sessionId });
+export async function readSessionWorkspace(
+  client: OwnerReader,
+  sessionId: unknown,
+): Promise<Owner> {
+  return (await readOwner(client, { delegate: 'agentSession', id: sessionId })) ?? {};
 }
 
 /** Add the owner to one create payload, leaving an explicit workspaceId (null too) alone. */
@@ -88,7 +104,7 @@ async function stamp(
   base: OwnerReader,
   parentsOf: (row: Row) => ParentRef[],
   row: unknown,
-  cache: Map<string, Promise<Owner>>,
+  cache: Map<string, Promise<Owner | null>>,
 ): Promise<unknown> {
   if (typeof row !== 'object' || row === null) return row;
   const data = row as Row;
@@ -99,6 +115,8 @@ async function stamp(
     const owner = cache.get(key) ?? readOwner(base, parent);
     cache.set(key, owner);
     const found = await owner;
+    // A lower-priority parent must not stand in for one that could not be read.
+    if (found === null) return row;
     if (found.workspaceId !== undefined) return { ...data, ...found };
   }
   return row;
@@ -112,7 +130,7 @@ async function stamp(
  * @param base - The unextended client used to read parents / 親を読む未拡張クライアント
  * @returns A Prisma client extension / Prisma クライアント拡張
  */
-export function createChildWorkspaceExtension(base: OwnerReader) {
+export function createChildWorkspaceExtension(base: OwnerBase) {
   return {
     name: 'child-workspace',
     query: {
@@ -122,14 +140,21 @@ export function createChildWorkspaceExtension(base: OwnerReader) {
           operation: string;
           args: unknown;
           query: (args: unknown) => Promise<unknown>;
+          __internalParams?: { transaction?: ItxTransaction };
         }) {
           const { model, operation, args, query } = call;
           const parentsOf = model === undefined ? undefined : PARENTS[model];
           // Signed-in requests are stamped by workspace-extension.
           if (!parentsOf || currentWorkspaceId() !== null) return query(args);
           const input = args as { data?: unknown; create?: unknown };
-          const cache = new Map<string, Promise<Owner>>();
-          const fill = (row: unknown) => stamp(base, parentsOf, row, cache);
+          // HACK(agent): a query hook is not handed the caller's transaction, so a parent
+          // written there would be invisible to `base`. `__internalParams` is Prisma
+          // internal; workflow-workspace-inherit.test.ts fails if an upgrade changes it.
+          const tx = call.__internalParams?.transaction;
+          const reader =
+            tx?.kind === 'itx' && base._createItxClient ? base._createItxClient(tx) : base;
+          const cache = new Map<string, Promise<Owner | null>>();
+          const fill = (row: unknown) => stamp(reader, parentsOf, row, cache);
 
           if (operation === 'upsert') {
             return query({ ...input, create: await fill(input.create) });

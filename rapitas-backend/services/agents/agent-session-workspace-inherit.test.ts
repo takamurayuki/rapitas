@@ -38,6 +38,52 @@ mock.module('./execution-file-logger', () => ({
   },
 }));
 
+// Only the process and git edges are faked; executeSetup and executeTask run for real.
+mock.module('./agent-worker-manager', () => ({
+  AgentWorkerManager: {
+    getInstance: () => ({ createWorktree: async () => '/fake/worktree' }),
+  },
+}));
+mock.module('./orchestrator/git-operations/worktree/worktree-guard', () => ({
+  ensureNotPrimaryWorkTree: async () => {},
+}));
+mock.module('../../utils/common/branch-name-generator', () => ({
+  generateBranchName: async () => 'feature/t1-test',
+}));
+mock.module('./agent-factory', () => ({
+  agentFactory: {
+    createAgent: () => ({
+      id: 'fake-agent',
+      execute: async () => ({ success: true, output: 'done', executionTimeMs: 1 }),
+    }),
+    removeAgent: async () => true,
+  },
+}));
+mock.module('./orchestrator/task-agent-config', () => ({
+  resolveAgentConfig: async () => ({
+    agentConfig: { type: 'claude-code', name: 'a' },
+    resolvedAgentConfigId: undefined,
+  }),
+}));
+mock.module('./orchestrator/execution-helpers', () => ({
+  createLogChunkManager: () => ({ cleanup: async () => {} }),
+  setupQuestionDetectedHandler: () => {},
+  setupOutputHandler: () => {},
+  saveExecutionResult: async () => {},
+  emitResultEvent: () => {},
+  handleExecutionError: async () => {},
+}));
+mock.module('./orchestrator/fallback-decision', () => ({
+  checkNeedsFallback: async () => ({ needsFallback: false, errorBlob: '' }),
+}));
+mock.module('./orchestrator/task-executor-completion', () => ({
+  mergeFallbackSegmentTime: (result: unknown) => result,
+  handleExecutionSuccess: () => {},
+  autoCompleteTaskDurable: async () => {},
+}));
+mock.module('../memory/rag/context-builder', () => ({ buildTaskRAGContext: async () => '' }));
+mock.module('./cli-availability', () => ({ getAgentCliContext: async () => '' }));
+
 const workDir = mkdtempSync(join(tmpdir(), 'session-ws-inherit-'));
 const dbPath = join(workDir, 'test.db');
 const schema = new Database(dbPath);
@@ -55,6 +101,8 @@ const { runInWorkspace } = await import('../tenancy/workspace-context');
 const { resolvePrismaClientCtor } = await import('../../config/prisma-client-resolver');
 const { createExecutionResources, releaseExecutionResources } =
   await import('./orchestrator/task-executor-setup');
+const { executeTask } = await import('./orchestrator/task-executor');
+const { executeSetup } = await import('../../routes/agents/execution/shared/execute-setup');
 
 // The worker's client: no extensions.
 const PrismaClient = resolvePrismaClientCtor();
@@ -114,6 +162,29 @@ describe('sessions and executions inherit the owning workspace', () => {
     const session = await prisma.agentSession.create({ data: { configId } });
     expect(session.workspaceId).toBe(1);
     expect(await executionWorkspace(plain, taskId, session.id)).toBe(1);
+  });
+
+  it('executeSetup then executeTask on the worker client stamp both rows', async () => {
+    const { taskId } = await seedConfig(1);
+    const { session } = await executeSetup({
+      taskIdNum: taskId,
+      taskTitle: 't',
+      existingConfig: null,
+      workDir: '/fake/repo',
+    });
+    const stored = await plain.agentSession.findFirstOrThrow({ where: { id: session.id } });
+    expect(stored.workspaceId).toBe(1);
+
+    const ctx = {
+      prisma: plain,
+      activeExecutions: new Map(),
+      activeAgents: new Map(),
+      isShuttingDown: false,
+      emitEvent: () => {},
+    } as unknown as OrchestratorContext;
+    await executeTask(ctx, { id: taskId, title: 't' }, { taskId, sessionId: session.id });
+    const row = await plain.agentExecution.findFirstOrThrow({ where: { sessionId: session.id } });
+    expect(row.workspaceId).toBe(1);
   });
 
   it('shared client execution takes the session workspace', async () => {

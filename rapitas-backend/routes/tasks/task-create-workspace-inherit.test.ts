@@ -36,6 +36,9 @@ const { prisma } = await import('../../config/database');
 const { taskCreateRoute } = await import('./task-create-route');
 const { runInWorkspace } = await import('../../services/tenancy/workspace-context');
 
+const { createChildWorkspaceExtension } =
+  await import('../../services/tenancy/child-workspace-extension');
+
 const app = new Elysia().use(taskCreateRoute);
 
 for (const id of [1, 2]) {
@@ -97,6 +100,24 @@ describe('POST /tasks workspace inheritance', () => {
       data: { title: 'e', themeId: owned.id, workspaceId: null },
     });
     expect(row.workspaceId).toBeNull();
+  });
+
+  it('failed parent task lookup does not fall back to the theme', async () => {
+    const extension = createChildWorkspaceExtension({
+      task: {
+        findFirst: async () => {
+          throw new Error('boom');
+        },
+      },
+      theme: { findFirst: async () => ({ workspaceId: 1 }) },
+    });
+    const written = await extension.query.$allModels.$allOperations({
+      model: 'Task',
+      operation: 'create',
+      args: { data: { title: 'h', parentId: 1, themeId: 1 } },
+      query: async (args) => args,
+    });
+    expect(written).toEqual({ data: { title: 'h', parentId: 1, themeId: 1 } });
   });
 
   it('a signed-in request keeps its own workspace over the theme', async () => {

@@ -111,6 +111,23 @@ describe('workflow rows inherit the task workspace', () => {
     expect(row.workspaceId).toBe(1);
   }, 60_000);
 
+  it('reads a workspace changed earlier in the same transaction', async () => {
+    const taskId = await seedTask(1);
+    const row = await prisma.$transaction(async (tx) => {
+      await tx.task.update({ where: { id: taskId }, data: { workspaceId: 2 } });
+      return tx.workflowTransition.create({ data: transition(taskId) });
+    });
+    expect(row.workspaceId).toBe(2);
+  }, 60_000);
+
+  it('reads a parent created earlier in the same transaction', async () => {
+    const row = await prisma.$transaction(async (tx) => {
+      const task = await tx.task.create({ data: { title: 'new', workspaceId: 2 } });
+      return tx.workflowTransition.create({ data: transition(task.id) });
+    });
+    expect(row.workspaceId).toBe(2);
+  }, 60_000);
+
   it('five concurrent transactions complete', async () => {
     const owners = [1, 2, 1, 2, 1];
     const ids: number[] = [];
