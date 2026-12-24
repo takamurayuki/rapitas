@@ -16,7 +16,7 @@ const STEPS = [1, 2, 3, 4] as const;
 const PRIMARY =
   'rounded-md border border-indigo-600 bg-indigo-600 px-3.5 py-1.5 text-sm text-white hover:bg-indigo-700 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600';
 const PLAIN =
-  'rounded-md border border-zinc-300 bg-white px-3.5 py-1.5 text-sm text-zinc-900 hover:bg-zinc-50 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700';
+  'rounded-md border border-zinc-500 bg-white px-3.5 py-1.5 text-sm text-zinc-900 hover:bg-zinc-50 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:border-zinc-500 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700';
 const MUTED = 'text-xs text-zinc-600 dark:text-zinc-400';
 
 /**
@@ -48,7 +48,7 @@ export default function ScreenUsageCheck({ taskId }: { taskId: number }) {
     <section
       id="td-usage-followup"
       aria-label={t('label')}
-      className="mb-6 scroll-mt-16 rounded-lg border border-l-4 border-zinc-200 border-l-indigo-600 bg-white p-4 text-zinc-900 dark:border-zinc-700 dark:border-l-indigo-500 dark:bg-zinc-900 dark:text-zinc-100"
+      className="mb-6 scroll-mt-16 rounded-lg border border-l-[3px] border-zinc-200 border-l-indigo-600 bg-white p-4 text-zinc-900 dark:border-zinc-700 dark:border-l-indigo-500 dark:bg-zinc-900 dark:text-zinc-100"
     >
       <h2 className="mb-2 text-sm font-semibold tracking-wide text-zinc-600 dark:text-zinc-400">
         {t('heading')}
@@ -107,7 +107,7 @@ export default function ScreenUsageCheck({ taskId }: { taskId: number }) {
             disabled={proposal || busy}
             placeholder={t('reasonPlaceholder')}
             onChange={(e) => setTyped(e.target.value)}
-            className="w-full rounded-md border border-zinc-300 bg-white p-2 text-sm disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:border-zinc-600 dark:bg-zinc-800"
+            className="w-full rounded-md border border-zinc-500 bg-white p-2 text-sm disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:border-zinc-500 dark:bg-zinc-800"
           />
         </div>
       )}

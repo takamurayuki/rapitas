@@ -118,6 +118,22 @@ describe('ScreenUsageCheck', () => {
     expect((screen.getAllByRole('radio')[2] as HTMLInputElement).checked).toBe(true);
   });
 
+  // WCAG 1.4.11 asks 3:1 for the edge of an input or button. zinc-500 is 4.8:1 on white and
+  // about 3.1:1 on zinc-800; zinc-300 and zinc-600 measured 1.48:1 and 1.93:1.
+  it('draws the reason field and the dismiss button with a visible edge', async () => {
+    view = proposal;
+    render(<ScreenUsageCheck taskId={1} />);
+    await shown();
+    const edged = [
+      document.querySelector('textarea')!,
+      screen.getByText('screenUsage.dismiss').closest('button')!,
+    ];
+    for (const element of edged) {
+      expect(element.classList).toContain('border-zinc-500');
+      expect(element.classList).toContain('dark:border-zinc-500');
+    }
+  });
+
   it.each(['approve', 'dismiss'])('sends %s and closes the panel', async (action) => {
     view = proposal;
     render(<ScreenUsageCheck taskId={1} />);
