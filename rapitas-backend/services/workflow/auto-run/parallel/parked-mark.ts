@@ -11,13 +11,7 @@
 
 /** Why a task was parked. */
 export type ParkKind =
-  | 'overlap'
-  | 'recheck'
-  | 'dependency'
-  | 'operator'
-  | 'approval'
-  | 'decision'
-  | 'visual_direction';
+  'overlap' | 'recheck' | 'dependency' | 'operator' | 'approval' | 'decision' | 'visual_direction';
 
 // NOTE: 'approval' (task 1736) — a plan waiting for a human gives its slot back and waits here.
 const PARK_KINDS: ReadonlyArray<ParkKind> = [
