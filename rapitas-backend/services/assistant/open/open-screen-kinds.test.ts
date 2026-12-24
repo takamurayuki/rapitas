@@ -8,9 +8,13 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
 let reply = '{}';
+let sentPrompts: string[] = [];
 
 mock.module('../../../utils/ai-client', () => ({
-  sendAIMessage: async () => ({ content: reply, tokensUsed: 0 }),
+  sendAIMessage: async (o: { systemPrompt?: string }) => {
+    sentPrompts.push(o.systemPrompt ?? '');
+    return { content: reply, tokensUsed: 0 };
+  },
 }));
 
 mock.module('../../../config/database', () => ({
@@ -32,6 +36,7 @@ const NUMBERLESS = ['calendar', 'knowledge', 'concerns', 'ideas'] as const;
 beforeEach(() => {
   // Bun loads .env: a developer's opt-in must not make this file call a real local model.
   delete process.env.RAPITAS_AUX_SHADOW_LOCAL;
+  sentPrompts = [];
 });
 
 describe('番号の要らない画面', () => {
@@ -80,5 +85,20 @@ describe('番号の要らない画面', () => {
       const out = await routeIntent('それを開いて', false, ['status', 'open']);
       expect(out).toMatchObject({ intent: 'open', open: { screen, path: `/${screen}` } });
     }
+  });
+
+  // The answer above is given in advance, so what the model was sent is checked apart.
+  test.each([
+    ['カレンダーを開いて', 'calendar', '- calendar: カレンダーの画面。id は null'],
+    ['知識を開いて', 'knowledge', '- knowledge: 知識の画面。id は null'],
+    ['懸念を開いて', 'concerns', '- concerns: 懸念の画面。id は null'],
+    ['アイデアを開いて', 'ideas', '- ideas: アイデアの画面。id は null'],
+  ])('入口からモデルへ説明が渡る (%s)', async (sentence, screen, line) => {
+    reply = JSON.stringify({ intent: 'open', screen, id: null, reason: '開く依頼のため' });
+    await routeIntent(sentence, false, ['status', 'open']);
+    expect(sentPrompts).toHaveLength(1);
+    expect(sentPrompts[0]).toContain(OPEN_ROUTE_PROMPT);
+    expect(sentPrompts[0]).toContain(line);
+    expect(sentPrompts[0]).toContain(`| "${screen}"`);
   });
 });
