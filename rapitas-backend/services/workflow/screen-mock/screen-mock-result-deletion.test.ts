@@ -53,10 +53,13 @@ mock.module('node:fs', () => ({
 const runner = { ...(await import('../../agents/verification/verify-command-runner')) };
 let gitWarning = '';
 let warnedCommand = 'ls-files -z --cached';
+let listingOptions: Parameters<typeof runner.runCmd>[2];
 mock.module('../../agents/verification/verify-command-runner', () => ({
   ...runner,
-  runCmd: async (command: string, cwd: string) => {
-    const result = await runner.runCmd(command, cwd);
+  runCmd: async (...args: Parameters<typeof runner.runCmd>) => {
+    const [command, , options] = args;
+    if (command.includes('ls-files -z --cached')) listingOptions = options;
+    const result = await runner.runCmd(...args);
     return command.includes(warnedCommand)
       ? { ...result, stderr: result.stderr + gitWarning }
       : result;
@@ -199,15 +202,40 @@ describe('gateScreenMockResult for a diff that only removes screens', () => {
     await expectAsked();
   });
 
+  const rule = (source: string, destination = '/elsewhere') =>
+    `redirects: async () => [{ source: '${source}', destination: '${destination}' }]`;
+  const page = (route: string) => `${APP}${route}/page.tsx`;
+
+  it('scene 7a: the routing rapitas has today does not stop', async () => {
+    const api = "source: '/__rapitas_api/:path*', destination: 'http://127.0.0.1:3001/:path*'";
+    const spec = "source: '/claude-md-generator', destination: '/spec-generator'";
+    inBase({
+      [CONFIG]: nextConfig(
+        `rewrites: async () => [{ ${api} }], redirects: async () => [{ ${spec} }]`,
+      ),
+    });
+    removeTriage();
+    await expectPass(['/triage']);
+  });
+
   it.each([
-    ["redirects: async () => [{ source: '/demo/:path*', destination: '/', permanent: false }]"],
-    ["rewrites: async () => [{ source: '/demo/today-progress', destination: '/x' }]"],
-    [
-      "async rewrites() { return { beforeFiles: [{ source: '/old', destination: '/demo/today-progress?a=1' }] }; }",
-    ],
-  ])('scene 7: a redirect or rewrite of the route still asks: %s', async (entry) => {
-    inBase({ [CONFIG]: nextConfig(entry) });
-    remove(DEMO);
+    ['7b', '/triage', rule('/old', '/triage/:id?')],
+    ['7c', '/demo/today-progress', rule('/:locale?/x')],
+    ['7d', '/%5Fdemo', rule('/_demo')],
+    ['7e', '/triage', "pageExtensions: ['tsx', 'md']"],
+    ['7f', '/triage', 'redirects: async () => [{ source: from, destination: "/x" }]'],
+    ['optional tab', '/demo/today-progress', rule('/old', '/demo/today-progress/:tab?')],
+    ['optional locale', '', rule('/old', '/:locale?')],
+    ['optional inner', '/docs/index', rule('/old', '/docs/:lang?/index')],
+    ['source of the route', '/demo/today-progress', rule('/demo/:path*')],
+    ['query', '/demo/today-progress', rule('/old', '/demo/today-progress?a=1')],
+    ['fragment', '/triage', rule('/old', '/Triage#top')],
+    ['encoded underscore', '/%5Fdemo', rule('/%5fdemo')],
+    ['pattern first', '/triage', rule('/(.*)')],
+    ['partly variable', '/triage', rule('/tri:rest')],
+  ])('scene %s: a config that may serve the route asks', async (_name, route, entry) => {
+    inBase({ [CONFIG]: nextConfig(entry), [page(route)]: 'x' });
+    remove(page(route));
     await expectAsked();
   });
 
@@ -229,13 +257,15 @@ describe('gateScreenMockResult for a diff that only removes screens', () => {
 });
 
 describe('boundaries of the deletion-only check', () => {
-  it('deleting only the root page passes', async () => {
+  it('asks when the root page is deleted', async () => {
     remove(`${APP}/page.tsx`);
-    await expectPass(['/']);
+    await expectAsked();
   });
 
   it('asks when a layout goes and a child page stays', async () => {
-    remove(`${APP}/page.tsx`, `${APP}/layout.tsx`);
+    const parent = [`${APP}/demo/page.tsx`, `${APP}/demo/layout.tsx`];
+    inBase(Object.fromEntries(parent.map((file) => [file, 'x'])));
+    remove(...parent);
     await expectAsked();
   });
 
@@ -351,14 +381,16 @@ describe('a file that cannot be checked is not a missing file', () => {
   });
 
   it('asks when the child pages under a removed layout cannot be read', async () => {
-    remove(`${APP}/page.tsx`, `${APP}/layout.tsx`);
-    denied = [`${APP}/demo`, `${APP}/triage`, `${APP}/tasks`];
+    const parent = [`${APP}/demo/page.tsx`, `${APP}/demo/layout.tsx`];
+    inBase(Object.fromEntries(parent.map((file) => [file, 'x'])));
+    remove(...parent);
+    denied = [`${APP}/demo/today-progress`];
     await expectAsked();
   });
 
   it('asks when next.config cannot be checked', async () => {
-    const all = "redirects: async () => [{ source: '/:x*', destination: '/' }]";
-    inBase({ [CONFIG]: nextConfig(all) });
+    const harmless = "redirects: async () => [{ source: '/a', destination: '/b' }]";
+    inBase({ [CONFIG]: nextConfig(harmless) });
     remove(DEMO);
     failure = 'EPERM';
     denied = [CONFIG];
@@ -399,6 +431,14 @@ describe('a warning from git in any language means the list may be incomplete', 
     await expectAsked();
   });
 
+  it('lists the files with the C locale', async () => {
+    remove(DEMO);
+    await expectPass(['/demo/today-progress']);
+    const print = 'node -p "process.env.LC_ALL + process.env.LANG"';
+    const result = await runner.runCmd(print, dir, listingOptions);
+    expect(result.stdout.trim()).toBe('CC');
+  });
+
   it('passes when only the diff warns about line endings', async () => {
     remove(DEMO);
     warnedCommand = '--name-status';
@@ -414,16 +454,5 @@ describe('a folder spelled %5F serves a URL that starts with an underscore', () 
     inBase({ [encoded]: 'x' });
     remove(encoded);
     await expectPass(['/_demo']);
-  });
-
-  it.each([
-    "redirects: async () => [{ source: '/_demo', destination: '/', permanent: false }]",
-    "rewrites: async () => [{ source: '/old', destination: '/_demo' }]",
-    "redirects: async () => [{ source: '/%5Fdemo', destination: '/', permanent: false }]",
-    "redirects: async () => [{ source: '/%5fdemo', destination: '/', permanent: false }]",
-  ])('asks when next.config names the route: %s', async (entry) => {
-    inBase({ [encoded]: 'x', [CONFIG]: nextConfig(entry) });
-    remove(encoded);
-    await expectAsked();
   });
 });

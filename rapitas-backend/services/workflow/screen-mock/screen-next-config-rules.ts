@@ -1,10 +1,10 @@
 /**
  * screen-next-config-rules
  *
- * Reads the paths that `redirects` and `rewrites` of a next.config name, from its syntax tree and
- * without running it (#2299). Anything outside the plain forms is unreadable, and so is a config
- * that sets `pageExtensions`. `headers` is not read: its `/:path*` would match every route. Not
- * responsible for matching the paths.
+ * Reads the values that `redirects` and `rewrites` of a next.config name, from its syntax tree
+ * and without running it, and tells whether one may serve a removed route (#2299). Anything
+ * outside the plain forms is unreadable, and so is a config that sets `pageExtensions`.
+ * `headers` is not read: its `/:path*` would match every route.
  */
 import ts from 'typescript';
 
@@ -40,7 +40,7 @@ function plainEntries(node: ts.Expression): Array<[string, ts.Expression]> {
   );
 }
 
-/** `source` and the same-origin `destination` of every element of one array literal. */
+/** `source` and `destination` of every element of one array literal, external URLs left out. */
 function arrayPaths(node: ts.Expression): string[] {
   const array = unwrap(node);
   if (!ts.isArrayLiteralExpression(array)) return fail();
@@ -51,9 +51,8 @@ function arrayPaths(node: ts.Expression): string[] {
       if (key !== 'source' && key !== 'destination') continue;
       if (!ts.isStringLiteralLike(value)) return fail();
       keys.add(key);
-      if (key === 'source') paths.push(value.text);
       // An external URL is not one of this app's routes.
-      else if (value.text.startsWith('/')) paths.push(value.text.split(/[?#]/)[0]!);
+      if (!/^https?:\/\//i.test(value.text)) paths.push(value.text);
     }
     return keys.size === 2 ? paths : fail();
   });
@@ -129,12 +128,12 @@ function exportedConfig(source: ts.SourceFile): ts.Expression {
 }
 
 /**
- * The paths named by the routing functions of a next.config.
+ * The values named by the routing functions of a next.config.
  *
  * @param fileName - Name with its extension / 拡張子つきのファイル名
  * @param text - File content / 本文
- * @returns Every `source` and every `destination` starting with `/`, or null when the file cannot
- *   be read / 照合するパス。読めなければ null
+ * @returns Every `source` and `destination` that is not an `http(s)` URL, as written, or null
+ *   when the file cannot be read / 書かれたままの値。読めなければ null
  */
 export function readRoutingSources(fileName: string, text: string): string[] | null {
   const { diagnostics } = ts.transpileModule(text, {
@@ -150,4 +149,27 @@ export function readRoutingSources(fileName: string, text: string): string[] | n
     if (err instanceof Unreadable) return null;
     throw err;
   }
+}
+
+/** Syntax of a pattern, or an encoding: the first segment then does not name one folder. */
+const NOT_LITERAL = /[:*?+()[\]{}\\%]/;
+
+/**
+ * Whether a `source` or `destination` may serve one of the removed routes. Coarse on purpose:
+ * only the first segment is compared, because copying how Next.js matches paths kept missing
+ * cases (`pageExtensions`, `%5F`, `:x?`). Whatever cannot be told counts as yes.
+ *
+ * @param value - Value as written in next.config / next.config に書かれた値
+ * @param routes - Removed routes, each starting with `/` / 消した道筋
+ * @returns True when a person should still check / 当たりうるなら true
+ */
+export function mayServeRoute(value: string, routes: readonly string[]): boolean {
+  if (!value.startsWith('/')) return true;
+  const first = value.slice(1).split(/[/#]/)[0]!.replace(/%5F/gi, '_');
+  if (NOT_LITERAL.test(first)) return true;
+  return routes.some((route) => {
+    const removed = route.split('/')[1] ?? '';
+    // A removed route whose first segment is dynamic is served under any name.
+    return removed.includes('[') || removed.toLowerCase() === first.toLowerCase();
+  });
 }

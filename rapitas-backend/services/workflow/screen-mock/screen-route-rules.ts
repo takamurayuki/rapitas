@@ -1,21 +1,18 @@
 /**
  * screen-route-rules
  *
- * Turns an app-router folder or a next.config pattern into one token list and tells whether two
- * of them can serve the same URL (#2299). Pure functions; an input it cannot interpret is `null`.
- * Not responsible for reading files or for deciding whether a question is asked.
+ * Turns an app-router folder into a token list and tells whether two folders can serve the same
+ * URL (#2299). Pure functions; a folder it cannot interpret is `null`. Not responsible for
+ * next.config (screen-next-config-rules.ts) or for deciding whether a question is asked.
  */
 
 /** One token of a route: `value: null` stands for any segment. */
-type Token = { value: string | null; repeat: 'once' | 'optional' | 'star' };
+type Token = { value: string | null; repeat: 'once' | 'star' };
 
 export type RoutePattern = Token[];
 
 const ONE: Token = { value: null, repeat: 'once' };
-const OPTIONAL: Token = { value: null, repeat: 'optional' };
 const STAR: Token = { value: null, repeat: 'star' };
-const MANY = [ONE, STAR];
-
 /** A segment with any of these is syntax this module does not read. */
 const SYNTAX = /[(){}\\[\]:*?+]/;
 
@@ -26,7 +23,7 @@ const literal = (segment: string): Token => ({ value: segment.toLowerCase(), rep
  * The URL spelling of a literal segment. Next.js serves a folder's `%5F` as `_`, which is how a
  * URL starting with an underscore is written without making the folder private.
  *
- * @param segment - Folder name or source segment / フォルダ名かパターンの1区画
+ * @param segment - Folder name / フォルダ名
  * @returns The segment with `%5F` decoded / `%5F` を戻した区画
  */
 export const urlSegmentOf = (segment: string): string => segment.replace(/%5F/g, '_');
@@ -34,7 +31,7 @@ export const urlSegmentOf = (segment: string): string => segment.replace(/%5F/g,
 /** `[x]`, `[...x]`, `[[...x]]` or a literal folder name. */
 function folderTokens(segment: string): Token[] | null {
   if (/^\[\[\.\.\.[^[\]]+\]\]$/.test(segment)) return [STAR];
-  if (/^\[\.\.\.[^[\]]+\]$/.test(segment)) return MANY;
+  if (/^\[\.\.\.[^[\]]+\]$/.test(segment)) return [ONE, STAR];
   if (/^\[[^[\].]+\]$/.test(segment)) return [ONE];
   const name = urlSegmentOf(segment);
   // Any other percent-encoding is not compared, since its decoded form may name the same URL.
@@ -64,30 +61,6 @@ export function appRouteOf(
       return null;
     }
     const tokens = folderTokens(segment);
-    if (!tokens) return null;
-    pattern.push(...tokens);
-  }
-  return pattern;
-}
-
-/**
- * The pattern of a `source` or a same-origin `destination` of next.config.
- *
- * @param text - Path starting with `/` / `/` で始まるパス
- * @returns The pattern, or null when it uses syntax this module does not read / 読めなければ null
- */
-export function sourcePatternOf(text: string): RoutePattern | null {
-  if (!text.startsWith('/')) return null;
-  const pattern: RoutePattern = [];
-  for (const segment of text.split('/').filter(Boolean)) {
-    const param = /^:\w+([*+?])?$/.exec(segment);
-    const tokens = !param
-      ? folderTokens(segment)
-      : param[1] === '*'
-        ? [STAR]
-        : param[1] === '+'
-          ? MANY
-          : [param[1] === '?' ? OPTIONAL : ONE];
     if (!tokens) return null;
     pattern.push(...tokens);
   }

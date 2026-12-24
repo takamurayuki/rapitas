@@ -10,16 +10,11 @@ import { lstatSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { createLogger } from '../../../config/logger';
-import { runCmd } from '../../agents/verification/verify-command-runner';
+import { spawnQuiet } from '../../agents/verification/quiet-verification';
+import { runCmd, type RunCmdOptions } from '../../agents/verification/verify-command-runner';
 import { isRapitasRepository } from './screen-mock-design-rules';
-import { readRoutingSources } from './screen-next-config-rules';
-import {
-  appRouteOf,
-  patternsOverlap,
-  sourcePatternOf,
-  urlSegmentOf,
-  type RoutePattern,
-} from './screen-route-rules';
+import { mayServeRoute, readRoutingSources } from './screen-next-config-rules';
+import { appRouteOf, patternsOverlap, urlSegmentOf, type RoutePattern } from './screen-route-rules';
 
 const log = createLogger('screen-deletion-check');
 
@@ -31,12 +26,18 @@ const UNREAD_ROUTING =
   /^rapitas-frontend\/((src\/)?pages\/|app\/|(src\/)?(middleware|proxy)\.[cm]?[jt]sx?$)/;
 const NEXT_CONFIG = /^rapitas-frontend\/next\.config\.[cm]?[jt]s$/;
 
+// So that git words its warnings and errors the same way on every machine.
+const C_LOCALE: RunCmdOptions = {
+  spawn: (command, options) =>
+    spawnQuiet(command, { ...options, env: { ...process.env, LC_ALL: 'C', LANG: 'C' } }),
+};
+
 /**
  * Output of one git command. `wholeList` refuses any warning: git exits 0 after skipping a folder
- * it cannot open, and words that warning in the user's language, so no text can be searched for.
+ * it cannot open, and no text of that warning is relied on.
  */
 async function git(dir: string, args: string, wholeList = false): Promise<string> {
-  const result = await runCmd(`git -c core.quotepath=off ${args}`, dir);
+  const result = await runCmd(`git -c core.quotepath=off ${args}`, dir, C_LOCALE);
   if (result.code !== 0 || (wholeList && result.stderr.trim() !== ''))
     throw new Error(`git ${args} failed: ${result.stderr.slice(0, 300)}`);
   return result.stdout;
@@ -76,15 +77,11 @@ async function deletedPaths(dir: string, base: string): Promise<Set<string>> {
   return deleted;
 }
 
-/** Whether next.config sends any URL from or to one of the routes; unreadable counts as yes. */
-async function configTouches(dir: string, configs: string[], routes: RoutePattern[]) {
+/** Whether next.config may send a URL from or to one of the routes; unreadable counts as yes. */
+async function configMayServe(dir: string, configs: string[], routes: string[]) {
   for (const config of configs) {
-    const paths = readRoutingSources(config, await readFile(join(dir, config), 'utf8'));
-    if (!paths) return true;
-    for (const path of paths) {
-      const pattern = sourcePatternOf(path);
-      if (!pattern || routes.some((route) => patternsOverlap(route, pattern))) return true;
-    }
+    const values = readRoutingSources(config, await readFile(join(dir, config), 'utf8'));
+    if (!values || values.some((value) => mayServeRoute(value, routes))) return true;
   }
   return false;
 }
@@ -126,9 +123,11 @@ async function removedRoutes(dir: string, base: string, files: string[]): Promis
     if (other === 'private') continue;
     if (!other || routes.some((route) => patternsOverlap(route, other))) return null;
   }
+  const urls = [...new Set(pages.map((p) => urlOf(foldersOf(p))))].sort();
+  // The top page is always shown to a person: too much can lead to it to tell from the files.
+  if (urls.includes('/')) return null;
   const configs = remaining.filter((f) => NEXT_CONFIG.test(f));
-  if (await configTouches(dir, configs, routes)) return null;
-  return [...new Set(pages.map((p) => urlOf(foldersOf(p))))].sort();
+  return (await configMayServe(dir, configs, urls)) ? null : urls;
 }
 
 /**

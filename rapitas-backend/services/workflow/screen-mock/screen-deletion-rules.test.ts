@@ -8,8 +8,8 @@ import { describe, it, expect, mock } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createResultDb } from './screen-mock-result.test-helpers';
-import { appRouteOf, patternsOverlap, sourcePatternOf } from './screen-route-rules';
-import { readRoutingSources } from './screen-next-config-rules';
+import { appRouteOf, patternsOverlap } from './screen-route-rules';
+import { mayServeRoute, readRoutingSources } from './screen-next-config-rules';
 
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 const db = createResultDb({ chosenMock: false });
@@ -34,50 +34,28 @@ mock.module('./screen-diff-check', () => ({
 
 const { gateScreenMockResult } = await import('./screen-mock-result-question');
 
-const overlaps = (folders: string, source: string) => {
+const routeOf = (folders: string) => {
   const route = appRouteOf(folders.split('/').filter(Boolean), 'remaining');
-  const pattern = sourcePatternOf(source);
-  if (!route || route === 'private' || !pattern)
-    throw new Error(`unreadable: ${folders} ${source}`);
-  return patternsOverlap(route, pattern);
+  if (!route || route === 'private') throw new Error(`unreadable: ${folders}`);
+  return route;
 };
+const overlaps = (a: string, b: string) => patternsOverlap(routeOf(a), routeOf(b));
 
-describe('route matching', () => {
+describe('matching the folders of two routes', () => {
   it.each([
-    ['tasks/[id]', '/tasks/new', true],
-    ['tasks/new', '/tasks/:id', true],
-    ['tasks/[id]', '/tasks', false],
-    ['docs/[...slug]', '/docs', false],
-    ['docs/[[...slug]]', '/docs', true],
-    ['docs/a/b', '/docs/:path+', true],
-    ['docs', '/docs/:path+', false],
-    ['docs', '/docs/:path*', true],
-    ['docs', '/docs/:page?', true],
-    ['[...slug]', '/demo/today-progress', true],
-    ['demo', '/demo/', true],
-    ['', '/', true],
-    ['', '/:x', false],
-  ])('overlaps dynamic and static segments: %s with %s', (folders, source, expected) => {
-    expect(overlaps(folders, source)).toBe(expected);
-  });
-
-  it.each([
-    ['%5Fdemo', '/_demo', true],
-    ['%5F%5Fdemo', '/__demo', true],
-    ['%5Fdemo', '/demo', false],
-    ['[x]', '/%5Fdemo', true],
-  ])('reads %%5F as an underscore: %s with %s', (folders, source, expected) => {
-    expect(overlaps(folders, source)).toBe(expected);
-  });
-
-  it.each(['a%20b', '%5fdemo', '%2F', '100%'])('cannot interpret the encoding in %s', (name) => {
-    expect(appRouteOf([name], 'deleted')).toBeNull();
-    expect(appRouteOf([name], 'remaining')).toBeNull();
-    expect(sourcePatternOf(`/${name}`)).toBeNull();
-  });
-
-  it('matches routes case-insensitively', () => {
-    expect(overlaps('Demo/Page', '/demo/PAGE')).toBe(true);
+    ['tasks/[id]', 'tasks/new', true],
+    ['tasks/new', 'tasks/[id]', true],
+    ['tasks/[id]', 'tasks', false],
+    ['docs/[...slug]', 'docs', false],
+    ['docs/[[...slug]]', 'docs', true],
+    ['docs/a/b', 'docs/[...slug]', true],
+    ['[...slug]', 'demo/today-progress', true],
+    ['', '[x]', false],
+    ['Demo/Page', 'demo/PAGE', true],
+    ['%5Fdemo', '%5Fdemo', true],
+    ['%5Fdemo', 'demo', false],
+  ])('overlaps dynamic and static segments: %s with %s', (a, b, expected) => {
+    expect(overlaps(a, b)).toBe(expected);
   });
 
   it('drops groups and slots, and reads private folders by side', () => {
@@ -87,18 +65,39 @@ describe('route matching', () => {
     expect(appRouteOf(['_c'], 'deleted')).toBeNull();
   });
 
-  it.each(['(.)photo', '(..)photo', 'a[id]', 'a{b}'])(
+  it.each(['(.)photo', '(..)photo', 'a[id]', 'a{b}', 'a%20b', '%5fdemo', '%2F', '100%'])(
     'cannot interpret the folder %s',
     (folder) => {
       expect(appRouteOf([folder], 'deleted')).toBeNull();
       expect(appRouteOf([folder], 'remaining')).toBeNull();
     },
   );
+});
 
-  it.each(['/a(.*)', '/a/:id(\\d+)', '/post-:id', 'relative'])(
-    'cannot interpret the source %s',
-    (source) => expect(sourcePatternOf(source)).toBeNull(),
-  );
+describe('whether a value of next.config may serve a removed route', () => {
+  it.each([
+    ['/triage', ['/triage'], true],
+    ['/Triage/x', ['/triage'], true],
+    ['/%5fdemo', ['/_demo'], true],
+    ['/anything', ['/[slug]'], true],
+    ['/:path*', ['/triage'], true],
+    ['/(.*)', ['/triage'], true],
+    ['/post-:id', ['/triage'], true],
+    ['/a*', ['/triage'], true],
+    ['/a+', ['/triage'], true],
+    ['/a?x=1', ['/triage'], true],
+    ['/[x]', ['/triage'], true],
+    ['/{triage}', ['/triage'], true],
+    ['/tri%61ge', ['/triage'], true],
+    ['relative', ['/triage'], true],
+    ['/spec-generator', ['/triage'], false],
+    ['/__rapitas_api/:path*', ['/triage'], false],
+    ['/old/:id?', ['/triage'], false],
+    ['/triage-old', ['/triage'], false],
+    ['/', ['/triage'], false],
+  ])('%s against %p is %p', (value, routes, expected) => {
+    expect(mayServeRoute(value, routes)).toBe(expected);
+  });
 });
 
 describe('reading next.config', () => {
