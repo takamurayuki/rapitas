@@ -58,6 +58,8 @@ afterEach(() => {
 
 const opened = (open: unknown) => ({ routed: true, intent: 'open', reason: 'r', open });
 const goal = { screen: 'goal', path: '/goals/detail?id=3', name: '応用情報' };
+const calendar = { screen: 'calendar', path: '/calendar' };
+const calendarLine = '本体の画面をカレンダーの画面へ移しました';
 
 let talk: RapiConversation;
 
@@ -105,32 +107,40 @@ async function say(sentence: string) {
 }
 
 describe('opening a screen', () => {
-  it('デスクトップは本体へ送る', async () => {
-    routeAnswer = opened(goal);
+  it.each([
+    [goal, '本体の画面を応用情報の詳しい画面へ移しました'],
+    [calendar, calendarLine],
+  ])('デスクトップは本体へ送る (%o)', async (open, line) => {
+    routeAnswer = opened(open);
     render(tree(true));
-    await say('応用情報のゴールを開いて');
+    await say('開いて');
     expect(await screen.findByText('開きました')).toBeInTheDocument();
-    expect(screen.getByText('本体の画面を応用情報の詳しい画面へ移しました')).toBeInTheDocument();
-    expect(emitted).toEqual([
-      { target: 'main', event: NAVIGATE_EVENT, payload: '/goals/detail?id=3' },
-    ]);
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(emitted).toEqual([{ target: 'main', event: NAVIGATE_EVENT, payload: open.path }]);
     expect(push).not.toHaveBeenCalled();
     expect(screen.queryByText('計画として考える')).not.toBeInTheDocument();
   });
 
-  it('ブラウザは同じ画面で移る', async () => {
-    routeAnswer = opened({ screen: 'task', path: '/tasks/2262?showHeader=true', name: '直す' });
-    render(tree(false));
-    await say('2262 を開いて');
-    expect(await screen.findByText('開きました')).toBeInTheDocument();
-    expect(push.mock.calls).toEqual([['/tasks/2262?showHeader=true']]);
-    expect(emitted).toEqual([]);
-  });
+  it.each([{ screen: 'task', path: '/tasks/2262?showHeader=true', name: '直す' }, calendar])(
+    'ブラウザは同じ画面で移る (%o)',
+    async (open) => {
+      routeAnswer = opened(open);
+      render(tree(false));
+      await say('開いて');
+      expect(await screen.findByText('開きました')).toBeInTheDocument();
+      expect(push.mock.calls).toEqual([[open.path]]);
+      expect(emitted).toEqual([]);
+    },
+  );
 
   it.each([
     [{ screen: 'notes', path: '/notes' }, '本体の画面をノートの画面へ移しました'],
     [{ screen: 'goals', path: '/goals' }, '本体の画面をゴールの一覧へ移しました'],
-  ])('ノートとゴール一覧は行き先を言う (%o)', async (open, line) => {
+    [calendar, calendarLine],
+    [{ screen: 'knowledge', path: '/knowledge' }, '本体の画面を知識の画面へ移しました'],
+    [{ screen: 'concerns', path: '/concerns' }, '本体の画面を懸念の画面へ移しました'],
+    [{ screen: 'ideas', path: '/ideas' }, '本体の画面をアイデアの画面へ移しました'],
+  ])('番号なしの画面は行き先を言う (%o)', async (open, line) => {
     routeAnswer = opened(open);
     render(tree(false));
     await say('開いて');
@@ -138,10 +148,10 @@ describe('opening a screen', () => {
     expect(push.mock.calls).toEqual([[open.path]]);
   });
 
-  it('同じ行は一度だけ移動する', async () => {
-    routeAnswer = opened(goal);
+  it.each([goal, calendar])('同じ行は一度だけ移動する (%o)', async (open) => {
+    routeAnswer = opened(open);
     const view = render(tree(false));
-    await say('応用情報のゴールを開いて');
+    await say('開いて');
     await screen.findByText('開きました');
     view.rerender(tree(false, false));
     view.rerender(tree(false));

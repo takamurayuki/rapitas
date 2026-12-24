@@ -736,6 +736,7 @@ services/goals/goal-task-notice.completion.test.ts
 src/services/behavior-scheduler.goal-task-notice.test.ts
 services/agents/preview/preview-ownership.test.ts
 services/assistant/note/note-proposal.test.ts
+services/assistant/open/open-screen-kinds.test.ts
 routes/ai/assistant-note.routes.test.ts
 routes/ai/assistant-note.placement.routes.test.ts
 

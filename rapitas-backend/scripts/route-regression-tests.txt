@@ -123,3 +123,6 @@ routes/tasks/task-goal-link-routes.test.ts
 routes/organization/theme-goal-link.routes.test.ts
 services/task/theme-goal-writers.services.test.ts
 services/task/theme-goal-writers.routes.test.ts
+
+# "〜を開いて" through POST /assistant/route (task 2294).
+routes/ai/assistant-query.open.routes.test.ts

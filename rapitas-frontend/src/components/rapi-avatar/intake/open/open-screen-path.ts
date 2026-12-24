@@ -1,13 +1,13 @@
 /**
  * open-screen-path
  *
- * The screen an `open` answer asks for, and the check that lets only the four
+ * The screen an `open` answer asks for, and the check that lets only the eight
  * listed shapes move a window.
  */
 
 /** The router's `open` field. / 開く画面 */
 export interface OpenTarget {
-  screen: 'goal' | 'task' | 'notes' | 'goals';
+  screen: 'goal' | 'task' | 'notes' | 'goals' | 'calendar' | 'knowledge' | 'concerns' | 'ideas';
   path: string;
   /** The goal's or task's name, for the card. / 名前 */
   name?: string;
@@ -20,6 +20,10 @@ const SHAPES: Record<OpenTarget['screen'], RegExp> = {
   task: /^\/tasks\/[1-9]\d*\?showHeader=true$/,
   notes: /^\/notes$/,
   goals: /^\/goals$/,
+  calendar: /^\/calendar$/,
+  knowledge: /^\/knowledge$/,
+  concerns: /^\/concerns$/,
+  ideas: /^\/ideas$/,
 };
 
 /**
