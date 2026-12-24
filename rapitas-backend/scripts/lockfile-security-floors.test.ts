@@ -3,7 +3,9 @@
  *
  * Fails when one of the three npm lockfiles resolves semver, glob, terser,
  * minimatch, parse5, es-toolkit or postcss-selector-parser below the release that
- * fixes its advisory (tasks 2033, 2030, 2188, 2229 and 2231). It does not scan for new advisories; osv-scanner does that.
+ * fixes its advisory (tasks 2033, 2030, 2188, 2229 and 2231). It also holds tao in the
+ * desktop Cargo.lock at its fixed release (task 2291). It does not scan for new advisories;
+ * osv-scanner does that.
  */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -32,6 +34,9 @@ const FRONTEND_FLOORS: Floors = {
   'postcss-selector-parser': { '6': '6.1.6' },
 };
 const SEMVER_FLOORS: Floors = { semver: { '7': '7.8.6' } };
+
+// RUSTSEC-2026-0717; pulled into the desktop app through tauri-runtime-wry.
+const CARGO_FLOORS: Floors = { tao: { '0': '0.37.2' } };
 
 // terser is absent here: it is only an optional peer of vite, so zero entries is legitimate.
 const FRONTEND_REQUIRED = [
@@ -145,6 +150,19 @@ function fromPackageLock(text: string): Resolved[] {
   );
 }
 
+/**
+ * Reads the resolved versions of one crate from a Cargo.lock.
+ *
+ * @param text - Lockfile content / ロックファイルの内容
+ * @param name - Crate name without regex metacharacters / 正規表現の特殊文字を含まないクレート名
+ * @returns Resolved entries / 解決済みの項目
+ */
+function fromCargoLock(text: string, name: string): Resolved[] {
+  // The closing quote keeps similarly named crates (tao-macros) out.
+  const entry = new RegExp(String.raw`^name = "${name}"\nversion = "([^"]+)"`, 'gm');
+  return [...text.replace(/\r\n/g, '\n').matchAll(entry)].map((m) => ({ name, version: m[1] }));
+}
+
 /** Numeric comparison against a floor; a prerelease of the floor itself counts as below it. */
 function isBelow(version: string, floor: string): boolean {
   const [core, ...prerelease] = version.split('-');
@@ -176,6 +194,8 @@ function violations(entries: Resolved[], floors: Floors, required: string[]): st
 
 const judgePnpm = (text: string): string[] =>
   violations(fromPnpmLock(text), FRONTEND_FLOORS, FRONTEND_REQUIRED);
+const judgeCargo = (text: string): string[] =>
+  violations(fromCargoLock(text, 'tao'), CARGO_FLOORS, ['tao']);
 
 describe('lockfile security floors', () => {
   it('frontend のロックに下限未満の版が無い', () => {
@@ -341,5 +361,32 @@ describe('lockfile security floors', () => {
     expect(cssescMismatches('  cssesc@3.0.0: {}')).toEqual(['cssesc@3.0.0 is orphaned']);
     expect(cssescMismatches('      cssesc: 3.0.0')).toEqual(['cssesc: 3.0.0 has no entry']);
     expect(cssescMismatches('  cssesc@3.0.0: {}\r\n      cssesc: 3.0.0')).toEqual([]);
+  });
+
+  it('Cargo.lock の tao に下限未満の版が無い', () => {
+    expect(judgeCargo(read('rapitas-desktop/src-tauri/Cargo.lock'))).toEqual([]);
+  });
+
+  it('tao の項目が無い Cargo.lock は不合格', () => {
+    expect(judgeCargo('')).toEqual(['tao: no entry found']);
+    expect(judgeCargo('[[package]]\nname = "wry"\nversion = "0.55.0"\n')).toEqual([
+      'tao: no entry found',
+    ]);
+  });
+
+  it('tao は 0.37.2 ちょうどは合格し 0.37.1 は不合格', () => {
+    expect(judgeCargo('name = "tao"\nversion = "0.37.2"\n')).toEqual([]);
+    expect(judgeCargo('name = "tao"\nversion = "0.37.1"\n')).toEqual(['tao@0.37.1 < 0.37.2']);
+  });
+
+  it('CRLF の Cargo.lock を読み tao-macros を拾わない', () => {
+    const lock = [
+      'name = "tao"',
+      'version = "0.37.1"',
+      '',
+      'name = "tao-macros"',
+      'version = "0.1.4"',
+    ].join('\r\n');
+    expect(fromCargoLock(lock, 'tao')).toEqual([{ name: 'tao', version: '0.37.1' }]);
   });
 });

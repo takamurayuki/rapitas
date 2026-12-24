@@ -55,6 +55,19 @@ export async function isRapitasRepository(
 }
 
 /**
+ * The repository a working directory belongs to, by the same decision the design
+ * rules use, so notes and rules never disagree about what "the same repository" is.
+ *
+ * @param dir - Working directory; empty means rapitas itself / 作業場所。無指定は rapitas
+ * @returns `rapitas`, the shared git dir, or the directory itself when git cannot tell / リポジトリのキー
+ */
+export async function mockRepositoryKey(dir: string | null | undefined): Promise<string> {
+  const trimmed = dir?.trim();
+  if (!trimmed || (await isRapitasRepository(trimmed))) return 'rapitas';
+  return canonical((await gitCommonDir(trimmed)) ?? trimmed);
+}
+
+/**
  * Read the design rules for a task's mocks.
  *
  * @param taskId - The task / タスク

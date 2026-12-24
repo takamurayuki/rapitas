@@ -33,4 +33,5 @@ export type NotificationType =
   | 'goal_task_next'
   | 'goal_weekly_review'
   | 'milestone_confirm_requested'
+  | 'screen_design_rule_proposal'
   | 'system';

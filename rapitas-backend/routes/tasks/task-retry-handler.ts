@@ -12,6 +12,7 @@ import { resolveImplementEntryStatus } from '../../services/workflow/verify-self
 import { recordTransition } from '../../services/workflow/transition-recorder';
 import { recordRequirementReviewRetryRequest } from '../../services/workflow/requirement-review-claim';
 import { detectConflictReentry } from '../../services/workflow/conflict-resolution/conflict-reentry';
+import { resumeFromNonConvergence } from './task-retry-nonconvergence';
 
 /** Statuses a retry is allowed to act on. */
 const RETRYABLE_STATUSES = new Set(['blocked', 'failed']);
@@ -99,8 +100,10 @@ export async function retryTask(
   }
 
   const conflict = await resolveConflictResume(id, task.workflowStatus);
-  const rolledBackTo = conflict
-    ? conflict.rollbackTo
+  // A conflict resume wins: the verifier's finding cannot be worked on before the merge.
+  const resume = conflict ?? (await resumeFromNonConvergence(id, task.workflowStatus));
+  const rolledBackTo = resume
+    ? resume.rollbackTo
     : await resolveRollbackTarget(id, task.workflowStatus);
   const updated = await prisma.task.update({
     where: { id },

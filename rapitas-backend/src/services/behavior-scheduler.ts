@@ -170,6 +170,15 @@ export class BehaviorScheduler {
           });
       }
 
+      // Monday 7:05: group repeated screen notes into design-rule proposals.
+      if (h === 7 && m === 5 && dow === 1) {
+        await import('../../services/workflow/screen-mock/screen-design-rule-proposal')
+          .then(({ runScreenDesignRuleProposals }) => runScreenDesignRuleProposals())
+          .catch((err: Error) => {
+            log.error({ err }, '[BehaviorScheduler] Design rule proposal failed');
+          });
+      }
+
       // 7:05 daily: close the prompt-evolution loop unattended. Auto-approval
       // runs FIRST so an addendum approved today starts accruing its
       // post-approval window immediately. Daily (not weekly) because

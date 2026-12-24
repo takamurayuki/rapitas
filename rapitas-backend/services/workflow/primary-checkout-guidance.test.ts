@@ -302,3 +302,29 @@ describe('PRIMARY_CHECKOUT_GUIDANCE no cd back (task 2264)', () => {
     }
   });
 });
+
+// Task 2289: jq's `..` in the verifier's task 2282 command was read as a parent directory.
+describe('PRIMARY_CHECKOUT_GUIDANCE jq recursive descent (task 2289)', () => {
+  test.each([
+    ['ja', 'パスの `../` を別の書き方にして通そうとしないでください'],
+    ['en', 'never respell a `../` path to get it through'],
+  ] as const)('jq の .. を recurse と書く案内がある (%s)', (lang, limit) => {
+    const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+    expect(text).toContain('jq');
+    expect(text).toContain('`recurse`');
+    expect(text).toContain(limit);
+  });
+
+  test('.. は拒否され recurse は通る', () => {
+    const { classify } = require('../../../scripts/primary-guard-hook.cjs') as {
+      classify: (command: string, ctx: Record<string, string>) => string | null;
+    };
+    const ctx = {
+      primaryRoot: 'C:/Projects/rapitas',
+      cwd: 'C:/Projects/rapitas/.worktrees/task-1',
+      guardRepoRoot: 'c:/projects/rapitas',
+    };
+    expect(classify("jq '.. | objects' a.json > b.json", ctx)).toBe('primary_mutation');
+    expect(classify("jq 'recurse | objects' a.json > b.json", ctx)).toBeNull();
+  });
+});

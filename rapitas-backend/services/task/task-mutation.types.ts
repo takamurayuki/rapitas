@@ -36,6 +36,12 @@ export interface CreateTaskInput {
   outOfScope?: string[];
   deliverable?: string;
   startConditions?: string[];
+  /**
+   * An activity record written in the same insert as the task, so the code that
+   * filed it can find it again by the record instead of by its text (task 2283).
+   * Server-side only: the HTTP body schema does not declare it. Top-level only.
+   */
+  originRecord?: { action: string; metadata: string; workspaceId?: number };
   /** SearchMiss ID to link on creation — bridges gap resolution flow. */
   searchMissId?: number;
   /**

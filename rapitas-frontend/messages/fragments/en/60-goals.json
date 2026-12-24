@@ -145,6 +145,68 @@
         "note": "Open includes milestones not yet due. Counts and last updates show the current state regardless of the period."
       },
       "limits": "There is no history table, so stalls and resumes are estimated from each row's last update time. Milestones undone before the undo record began are not counted in outcome quality."
+    },
+    "study": {
+      "title": "Results and pass line",
+      "steps": {
+        "setup": "1 Set up",
+        "record": "2 Record on a task",
+        "check": "3 Check here"
+      },
+      "loadFailed": "Could not load the results",
+      "status": {
+        "none": "No results yet",
+        "pass": "At or above the pass line",
+        "below": "The latest score is below the pass line"
+      },
+      "nextStep": "Next: open a task and record your first result",
+      "recent": "Last 3 attempts (newest solved first) / pass line {score}",
+      "weakest": "Most missed field: {name}",
+      "configure": "Set up kinds and fields",
+      "settings": {
+        "summary": "Settings (kinds, pass line, maximum, fields)",
+        "kindName": "Kind name",
+        "passingScore": "Pass line",
+        "maxScore": "Maximum",
+        "fieldName": "Field name",
+        "removeKind": "Remove this kind",
+        "addKind": "Add kind",
+        "removeField": "Remove",
+        "addField": "Add field",
+        "removedNote": "Removed kinds and fields are left out of the totals. Records are kept.",
+        "save": "Save settings",
+        "saveFailed": "Could not save the settings",
+        "loadFailed": "Could not load the settings. Saving is disabled."
+      },
+      "entry": {
+        "title": "Record a result",
+        "steps": {
+          "kind": "Kind",
+          "score": "Score",
+          "mistakes": "Mistakes per field",
+          "solvedOn": "Solved on"
+        },
+        "kind": "Kind",
+        "pickKind": "(Choose a kind)",
+        "score": "Score (0 to maximum)",
+        "required": "Required",
+        "solvedOn": "Solved on",
+        "defaultDay": "Defaults to today on this device",
+        "mistakes": "Mistakes per field (blank is 0)",
+        "save": "Save result",
+        "saving": "Saving…",
+        "saveHint": "Saving needs a kind and a score. It cannot be resent while sending.",
+        "saved": "Saved.",
+        "savedHint": "Score and mistake counts are cleared so you can record the next attempt. Kind and date stay.",
+        "checkGoal": "Check on the goal",
+        "failed": "Could not save ({reason}). Your input is kept.",
+        "unknownReason": "unknown reason",
+        "loadFailed": "Could not load the settings"
+      },
+      "queued": {
+        "title": "Waiting to send (offline)",
+        "entry": "Score and mistake counts are cleared so the same result is not entered again."
+      }
     }
   }
 }
