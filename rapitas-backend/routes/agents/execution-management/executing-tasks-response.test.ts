@@ -28,7 +28,8 @@ function makeRow(overrides: Partial<ExecutingResponseSource> = {}): ExecutingRes
   };
 }
 
-const respond = (row: ExecutingResponseSource) => toExecutingTaskResponse(row, new Map(), new Map());
+const respond = (row: ExecutingResponseSource) =>
+  toExecutingTaskResponse(row, new Map(), new Map());
 
 describe('toExecutingTaskResponse() — questionDetails', () => {
   test('waiting_for_input の行は JSON 文字列をオブジェクトに戻して返す', () => {
