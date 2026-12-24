@@ -311,6 +311,20 @@ describe('pairs that must not run together (same theme)', () => {
     expect(rejectedReasons()).toEqual([]);
   });
 
+  // Excluding the bundles must not switch off the rules for the files beside them.
+  test.each([
+    ['the same fragment', 'fragments/zz-test/a.json', 'fragments/zz-test/a.json', 'file_overlap'],
+    ['one folder', 'fragments/zz-test/a.json', 'fragments/zz-test/b.json', 'same_directory'],
+    ['hand-written messages', 'fr.json', 'de.json', 'same_directory'],
+  ])('generated messages plus %s → not selected', async (_name, running, candidate, reason) => {
+    const dir = 'rapitas-frontend/messages';
+    plans[10] = plan(`${dir}/en.json`, `${dir}/ja.json`, `${dir}/${running}`);
+    plans[20] = plan(`${dir}/en.json`, `${dir}/ja.json`, `${dir}/${candidate}`);
+    expect(await select()).toMatchObject({ selected: null, reason: 'parallel_conflict' });
+    expect(rejectedReasons()).toEqual([reason]);
+    expect(enqueued).toEqual([]);
+  });
+
   // 2026-11-27 user request: a schema task next to one that does not touch the schema.
   test('a schema task next to a task that does not touch the schema is selected', async () => {
     plans[20] = plan('rapitas-backend/prisma/schema/core.prisma');

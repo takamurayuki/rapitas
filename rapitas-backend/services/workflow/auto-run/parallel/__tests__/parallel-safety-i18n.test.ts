@@ -155,25 +155,43 @@ describe('generated message bundles in the import relation', () => {
     });
   });
 
-  test('the filter admits a test that imports ja.json', async () => {
+  /**
+   * Run the production filter with its default import check: the candidate plans
+   * a test importing `imported`, the running task plans that file.
+   */
+  async function filterImporterOf(imported: string) {
     const cwd = await mkdtemp(path.join(tmpdir(), 'parallel-i18n-'));
     try {
       const testFile = 'rapitas-frontend/tests/a.test.ts';
-      await mkdir(path.join(cwd, 'rapitas-frontend/messages'), { recursive: true });
+      await mkdir(path.dirname(path.join(cwd, imported)), { recursive: true });
       await mkdir(path.join(cwd, 'rapitas-frontend/tests'), { recursive: true });
-      await writeFile(path.join(cwd, JA), '{}');
-      await writeFile(path.join(cwd, testFile), "import ja from '../messages/ja.json';\n");
-      const plans: Record<number, string> = { 20: plan(testFile), 10: plan(JA) };
+      await writeFile(path.join(cwd, imported), '{}');
+      const spec = path.posix.relative(path.posix.dirname(testFile), imported);
+      await writeFile(path.join(cwd, testFile), `import data from '${spec}';\n`);
+      const plans: Record<number, string> = { 20: plan(testFile), 10: plan(imported) };
       const prisma = {
         task: { findUnique: async () => null, findMany: async () => [] },
       } as unknown as PrismaClient;
       const filter = buildParallelFilter(prisma, [{ taskId: 10, sameTheme: true }], cwd, {
         readPlan: async (id) => plans[id] ?? null,
       });
-      const candidate = { id: 20 } as Parameters<typeof filter>[0];
-      expect(await filter(candidate)).toEqual({ ok: true });
+      return await filter({ id: 20 } as Parameters<typeof filter>[0]);
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
+  }
+
+  test('the filter admits a test that imports ja.json', async () => {
+    expect(await filterImporterOf(JA)).toEqual({ ok: true });
   });
+
+  test.each([FRAG_A, 'rapitas-frontend/messages/fr.json'])(
+    'the filter still refuses a test that imports %s',
+    async (imported) => {
+      expect(await filterImporterOf(imported)).toMatchObject({
+        ok: false,
+        reason: 'import_relation',
+      });
+    },
+  );
 });
