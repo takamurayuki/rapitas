@@ -611,6 +611,8 @@
       "snapshotAgeValue": "{minutes} 分前",
       "snapshotNone": "未作成",
       "blockingTasks": "未解決の失敗・中断タスク",
+      "blockingTasksMore": "＋{count}件",
+      "blockingTasksLess": "閉じる",
       "none": "なし",
       "knowledgeTitle": "知識再利用の比較評価",
       "evalSetVersion": "評価セットバージョン",

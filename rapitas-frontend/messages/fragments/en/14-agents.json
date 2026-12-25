@@ -611,6 +611,8 @@
       "snapshotAgeValue": "{minutes} min ago",
       "snapshotNone": "not created",
       "blockingTasks": "Unresolved failed/interrupted tasks",
+      "blockingTasksMore": "+{count} more",
+      "blockingTasksLess": "Close",
       "none": "none",
       "knowledgeTitle": "Knowledge-reuse comparison",
       "evalSetVersion": "Eval set version",

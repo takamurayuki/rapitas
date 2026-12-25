@@ -8,6 +8,7 @@
  */
 
 import { useTranslations } from 'next-intl';
+import { BlockingTasksRow } from './_components/BlockingTasksRow';
 import {
   useSupervisionAcceptance,
   type SupervisionAcceptanceStatus,
@@ -172,14 +173,7 @@ function StatusDetails({ status }: { status: SupervisionAcceptanceStatus }) {
                 : t('snapshotAgeValue', { minutes: status.snapshotAgeMinutes })
             }
           />
-          <Row
-            label={t('blockingTasks')}
-            value={
-              status.blockingTaskIds.length > 0
-                ? status.blockingTaskIds.map((id) => `#${id}`).join(', ')
-                : none
-            }
-          />
+          <BlockingTasksRow taskIds={status.blockingTaskIds} />
         </dl>
       </section>
 
