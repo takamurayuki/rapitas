@@ -76,6 +76,7 @@ mock.module('../../../services/workflow/research-criteria-review', () => ({
 }));
 
 const { handleSaveFile } = await import('./workflow-handlers-files');
+const { saveGuardedFile } = await import('./file-save/save-pipeline');
 
 const save = (fileType: string) =>
   handleSaveFile({
@@ -114,7 +115,14 @@ describe('handleSaveFile critique reservation', () => {
 describe('handleSaveFile deferred research critic', () => {
   it('reports a deferred rejection in the save response', async () => {
     deferredRejection = { phase: 'research', rolledBackTo: 'draft', reasons: ['thin'] };
-    const response = await save('research');
+    const response = await saveGuardedFile(
+      TASK_ID,
+      'research',
+      { content: 'P' },
+      { status: 200 },
+      { task: { workflowStatus: 'draft', workflowMode: null }, categoryId: 1, themeId: 1 } as never,
+      { ok: true, status: 'draft' } as never,
+    );
     expect(response).toMatchObject({
       workflowStatus: 'draft',
       criticGateRejected: true,

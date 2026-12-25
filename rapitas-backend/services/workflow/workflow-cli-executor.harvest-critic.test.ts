@@ -41,6 +41,7 @@ mock.module('./research-criteria-review', () => ({
 }));
 
 const { executeCLIAgent } = await import('./workflow-cli-executor');
+const { runPhaseEpilogue } = await import('./workflow-cli-executor-epilogue');
 
 const advanceWorkflow = (): Promise<WorkflowAdvanceResult> =>
   Promise.resolve({ success: true, role: 'implementer', status: 'verify_done' });
@@ -97,12 +98,16 @@ describe('harvested research/plan go through the phase critic (#1303)', () => {
   test('reports a deferred rejection as the phase status', async () => {
     wf.readWorkflowFileImpl = async () => '# Research';
     deferredRejection = { rolledBackTo: 'draft' };
-    const result = await run({
-      role: 'researcher',
-      outputFile: 'research',
-      nextStatus: 'research_done',
+    const result = await runPhaseEpilogue({
+      taskId: 1,
+      transition: { role: 'researcher', outputFile: 'research', nextStatus: 'research_done' },
+      session: { id: 42 },
+      result: { success: true, output: '' },
+      resolvedWorktreePath: null,
+      language: 'ja',
+      phaseStartedAt: new Date(),
     });
-    expect(result.status).toBe('draft');
+    expect(result.phaseStatus).toBe('draft');
   });
 
   test('a status the HTTP save already advanced is not judged twice', async () => {
