@@ -43,6 +43,25 @@ describe('isScreenFile', () => {
     ).toEqual([]);
   });
 
+  // Task 2307: a test-only helper beside its tests raised a screen mock for a test-only change.
+  it('test helper files stay quiet', () => {
+    expect(
+      screenFilesOf([
+        'rapitas-frontend/src/components/workflow/screen-mock-comment-test-helpers.tsx',
+        'src/a-test-helper.tsx',
+        'src/a-test-utils.tsx',
+        'src/a-test-util.jsx',
+        'src/A-TEST-HELPERS.TSX',
+      ]),
+    ).toEqual([]);
+  });
+
+  it('a name that only contains the words stays a screen file', () => {
+    expect(isScreenFile('src/TestHelpersPanel.tsx')).toBe(true);
+    expect(isScreenFile('src/latest-helpers.tsx')).toBe(true);
+    expect(isScreenFile('src/contest-utils-page.tsx')).toBe(true);
+  });
+
   it('keeps only the screen files, in order', () => {
     expect(screenFilesOf(['a.ts', 'b.tsx', 'docs/c.html'])).toEqual(['b.tsx', 'docs/c.html']);
     expect(screenFilesOf([])).toEqual([]);

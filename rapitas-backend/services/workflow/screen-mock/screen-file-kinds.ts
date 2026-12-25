@@ -18,6 +18,9 @@ export const SCREEN_FILE_EXTENSIONS: readonly string[] = [
   '.html',
 ];
 
+/** A base name ending in `-test-helper(s)` or `-test-util(s)` before the extension. */
+const TEST_HELPER_NAME = /-test-(helpers?|utils?)\.[a-z]+$/;
+
 /**
  * Whether the path is a screen file. Tests and the workflow's own directories are not.
  *
@@ -29,6 +32,9 @@ export function isScreenFile(file: string): boolean {
   const name = (segments[segments.length - 1] ?? '').toLowerCase();
   if (!SCREEN_FILE_EXTENSIONS.some((ext) => name.endsWith(ext))) return false;
   if (name.includes('.test.') || name.includes('.spec.')) return false;
+  // NOTE: Test-only helpers kept beside their tests (`*-test-helpers.tsx`) draw nothing users
+  // see; counting them raised a mock for a test-only change (task 2307).
+  if (TEST_HELPER_NAME.test(name)) return false;
   // `.wf-*` holds the flow's own screenshots and transport files, `.worktrees` other tasks.
   return !segments.some((s) => s === '__tests__' || s === '.worktrees' || s.startsWith('.wf-'));
 }
