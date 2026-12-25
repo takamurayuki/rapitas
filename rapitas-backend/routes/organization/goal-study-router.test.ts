@@ -73,6 +73,7 @@ const fakePrisma = {
     findMany: async ({ where }: { where: { projectId: number } }) =>
       state.results.filter((r) => r.projectId === where.projectId),
   },
+  pomodoroSession: { findMany: async () => [] },
 };
 
 mock.module('../../config/database', () => ({

@@ -44,6 +44,13 @@ export interface StudyKindSummary extends StudyKind {
   weakestField: { id: string; name: string; count: number } | null;
 }
 
+export interface StudySummary {
+  projectId: number;
+  kinds: StudyKindSummary[];
+  /** Minutes of completed work pomodoros. Absent from an older backend's response. */
+  studyTime?: { last7DaysMinutes: number; totalMinutes: number };
+}
+
 /** What a write answers when the browser was offline and the request was stored for later. */
 export interface QueuedWrite {
   queued: true;
@@ -88,9 +95,5 @@ export const goalStudyApi = {
     apiFetch<StudyConfig | QueuedWrite>(`/goals/${goalId}/study-config`, send('PUT', config)),
   saveResult: (taskId: number, result: StudyResultInput) =>
     apiFetch<{ id: number } | QueuedWrite>(`/tasks/${taskId}/study-results`, send('POST', result)),
-  summary: (goalId: number) =>
-    apiFetch<{ projectId: number; kinds: StudyKindSummary[] }>(
-      `/goals/${goalId}/study-summary`,
-      fresh,
-    ),
+  summary: (goalId: number) => apiFetch<StudySummary>(`/goals/${goalId}/study-summary`, fresh),
 };

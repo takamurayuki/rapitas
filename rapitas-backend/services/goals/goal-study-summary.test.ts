@@ -150,7 +150,8 @@ describe('loadStudySummary', () => {
         upsert: async () => ({ kindsJson: '[]', fieldsJson: '[]' }),
       },
       goalStudyResult: { findMany: async () => [] },
+      pomodoroSession: { findMany: async () => [] },
     };
-    await expect(loadStudySummary(db, 1)).rejects.toThrow();
+    await expect(loadStudySummary(db, 1, new Date())).rejects.toThrow();
   });
 });

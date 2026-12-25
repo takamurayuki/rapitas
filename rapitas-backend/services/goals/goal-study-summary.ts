@@ -3,7 +3,8 @@
  *
  * Fixed aggregation of a goal's results per kind: the newest three scores, the
  * pass line judged on the latest one, and the field missed most across those
- * three. No model is involved, and nothing here reaches a milestone.
+ * three. Study time is the sum of the pomodoros completed on the goal's tasks.
+ * No model is involved, and nothing here reaches a milestone.
  */
 import {
   loadStoredConfig,
@@ -12,10 +13,14 @@ import {
   type StudyConfig,
   type StudyConfigDb,
 } from './goal-study-config';
+import { COUNTED_POMODORO_WHERE } from './goal-pomodoro';
 import type { StudyMistake } from './goal-study-result';
 
 /** How many of the newest results each kind shows. */
 const RECENT_COUNT = 3;
+
+/** Width of the recent study time window. */
+const RECENT_STUDY_MS = 7 * 24 * 60 * 60 * 1000;
 
 const STATUS_TEXT = {
   none: 'まだ結果がありません',
@@ -40,6 +45,12 @@ export interface StudySummaryDb extends StudyConfigDb {
     findMany(args: {
       where: { projectId: number };
     }): Promise<(Omit<StudyResultRow, 'mistakes'> & { mistakesJson: string })[]>;
+  };
+  pomodoroSession: {
+    findMany(args: {
+      where: typeof COUNTED_POMODORO_WHERE & { task: { projectId: number } };
+      select: { duration: true; completedAt: true };
+    }): Promise<{ duration: number; completedAt: Date | null }[]>;
   };
 }
 
@@ -82,15 +93,33 @@ export function summarizeStudy(config: StudyConfig, results: StudyResultRow[]) {
   });
 }
 
+/** Seconds are added up before rounding down, so partial minutes accumulate. */
+async function loadStudyTime(db: StudySummaryDb, projectId: number, now: Date) {
+  const sessions = await db.pomodoroSession.findMany({
+    where: { ...COUNTED_POMODORO_WHERE, task: { projectId } },
+    select: { duration: true, completedAt: true },
+  });
+  const since = now.getTime() - RECENT_STUDY_MS;
+  let recent = 0;
+  let total = 0;
+  for (const { duration, completedAt } of sessions) {
+    total += duration;
+    const at = completedAt?.getTime();
+    if (at !== undefined && at > since && at <= now.getTime()) recent += duration;
+  }
+  return { last7DaysMinutes: Math.floor(recent / 60), totalMinutes: Math.floor(total / 60) };
+}
+
 /**
- * Read a goal's config and results and summarize them.
+ * Read a goal's config, results and study time and summarize them.
  *
  * @param db - Prisma slice / DB
  * @param projectId - Goal id / ゴールID
- * @returns The goal id and one summary per kind / ゴールIDと種類ごとの集計
+ * @param now - End of the recent study time window / 直近の学習時間の基準時刻
+ * @returns The goal id, one summary per kind and the study time / ゴールID、種類ごとの集計、学習時間
  * @throws {NotFoundError} When the goal does not exist / ゴールが無い場合
  */
-export async function loadStudySummary(db: StudySummaryDb, projectId: number) {
+export async function loadStudySummary(db: StudySummaryDb, projectId: number, now: Date) {
   await requireGoal(db, projectId);
   const config = await loadStoredConfig(db, projectId);
   const rows = await db.goalStudyResult.findMany({ where: { projectId } });
@@ -98,5 +127,6 @@ export async function loadStudySummary(db: StudySummaryDb, projectId: number) {
     ...row,
     mistakes: parseStoredList<StudyMistake>(row.mistakesJson),
   }));
-  return { projectId, kinds: summarizeStudy(config, results) };
+  const studyTime = await loadStudyTime(db, projectId, now);
+  return { projectId, kinds: summarizeStudy(config, results), studyTime };
 }

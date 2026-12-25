@@ -159,6 +159,8 @@
         "pass": "At or above the pass line",
         "below": "The latest score is below the pass line"
       },
+      "studyTime": "Study time, last 7 days: {recent} min (total {total} min)",
+      "studyTimeNote": "Total of work pomodoros completed on this goal's tasks",
       "nextStep": "Next: open a task and record your first result",
       "recent": "Last 3 attempts (newest solved first) / pass line {score}",
       "weakest": "Most missed field: {name}",
