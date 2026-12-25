@@ -6,6 +6,19 @@
  * commit/PR are doubled.
  */
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setModelOverridesDirForTest } from '../../services/ai/model-tier-table/model-overrides-store';
+
+// NOTE: The verifier-eligibility check reads the operator's model overrides; an empty directory
+// keeps this wiring test independent of what the machine running it has configured (task 2311).
+const overridesDir = mkdtempSync(join(tmpdir(), 'override-wiring-'));
+setModelOverridesDirForTest(overridesDir);
+afterAll(() => {
+  setModelOverridesDirForTest(null);
+  rmSync(overridesDir, { recursive: true, force: true });
+});
 
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../config/logger', () => ({ createLogger: () => noop, logger: noop }));
