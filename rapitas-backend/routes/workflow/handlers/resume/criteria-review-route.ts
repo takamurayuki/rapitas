@@ -55,7 +55,8 @@ export async function applyCriteriaReviewAnswer(
   if (meta?.criticPending === true) {
     const { critiqueAnsweredResearch } =
       await import('../../../../services/workflow/criteria-critic-deferral');
-    if (await critiqueAnsweredResearch(taskId)) {
+    const { judgeSettledResearch } = await import('../file-save/critic-gate');
+    if (await critiqueAnsweredResearch(taskId, judgeSettledResearch(taskId))) {
       await recordRejectedAnswer(input, resolvedMetadata);
       return 'draft';
     }

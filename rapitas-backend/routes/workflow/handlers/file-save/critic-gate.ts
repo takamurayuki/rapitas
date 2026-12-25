@@ -29,6 +29,26 @@ export interface CriticGateOutcome {
 }
 
 /**
+ * The gate as it runs on research held back for a criteria rewrite.
+ *
+ * @param taskId - Task whose research is judged / 調査を批評するタスク
+ * @returns Judge of one report; resolves to its rejection or null / 不合格の内容か null を返す関数
+ */
+export function judgeSettledResearch(taskId: number) {
+  return async (savedContent: string, workflowMode: string | null) => {
+    const gate = await runPhaseCriticGate({
+      taskId,
+      fileType: 'research',
+      newStatus: 'research_done',
+      savedContent,
+      workflowMode,
+      criteriaSettled: true,
+    });
+    return gate.criticRejection;
+  };
+}
+
+/**
  * Applies the research/plan critic gate when the save advanced those phases.
  *
  * Research/plan critic gate (judge panel). After the artifact is saved and
@@ -85,7 +105,10 @@ export async function runPhaseCriticGate(params: {
     ) {
       const { deferResearchCritic } =
         await import('../../../../services/workflow/criteria-critic-deferral');
-      if (await deferResearchCritic(taskId, savedContent)) return { newStatus, criticRejection };
+      const judge = judgeSettledResearch(taskId);
+      if (await deferResearchCritic(taskId, savedContent, judge)) {
+        return { newStatus, criticRejection };
+      }
     }
     const { applyPhaseCriticGate } = await import('../../../../services/workflow/phase-critic');
     // NOTE: The critic runs LLM judges SYNCHRONOUSLY inside this request.

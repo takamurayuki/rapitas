@@ -13,12 +13,25 @@ import { createLogger } from '../../config/logger';
 import { parseSpecArray } from '../intake/spec-quality-checker';
 import { extractResearchCriteriaReview } from './criteria-review';
 import { reserveCritique } from './phase-critic/critic-inflight';
-import type { CriticGateOutcome } from '../../routes/workflow/handlers/file-save/critic-gate';
 
 const log = createLogger('criteria-critic-deferral');
 
 /** A research rejection by the critic gate. */
-export type CriticRejection = NonNullable<CriticGateOutcome['criticRejection']>;
+export interface CriticRejection {
+  phase: 'research' | 'plan';
+  rolledBackTo: string;
+  reasons: string[];
+  severity?: number;
+}
+
+/**
+ * Runs the save-time critic gate on a research report. Passed in by the caller:
+ * the gate lives under routes/, which services must not import.
+ */
+export type ResearchJudge = (
+  researchMd: string,
+  workflowMode: string | null,
+) => Promise<CriticRejection | null>;
 
 /** A critique taken over by the criteria settlement. */
 export interface DeferredCritic {
@@ -32,27 +45,8 @@ export interface DeferredCritic {
 // A restart in between leaves research_done, as a restart mid-critique already does.
 const pending = new Map<
   number,
-  { researchMd: string; workflowMode: string | null; release: () => void }
+  { researchMd: string; judge: () => Promise<CriticRejection | null>; release: () => void }
 >();
-
-async function critique(
-  taskId: number,
-  researchMd: string,
-  workflowMode: string | null,
-): Promise<CriticRejection | null> {
-  // NOTE: The gate is reused for its time limit and fail-open behaviour.
-  const { runPhaseCriticGate } =
-    await import('../../routes/workflow/handlers/file-save/critic-gate');
-  const gate = await runPhaseCriticGate({
-    taskId,
-    fileType: 'research',
-    newStatus: 'research_done',
-    savedContent: researchMd,
-    workflowMode,
-    criteriaSettled: true,
-  });
-  return gate.criticRejection;
-}
 
 /**
  * Hold the critic back when the saved report asks to rewrite the criteria of a
@@ -60,9 +54,14 @@ async function critique(
  *
  * @param taskId - Task whose research.md was saved / research.md を保存したタスク
  * @param researchMd - The saved report / 保存した調査結果
+ * @param judge - The critic gate to run later / 後で実行する批評ゲート
  * @returns True when the critique was held back / 批評を後回しにした場合 true
  */
-export async function deferResearchCritic(taskId: number, researchMd: string): Promise<boolean> {
+export async function deferResearchCritic(
+  taskId: number,
+  researchMd: string,
+  judge: ResearchJudge,
+): Promise<boolean> {
   try {
     const row = (await prisma.task.findUnique({
       where: { id: taskId },
@@ -81,7 +80,7 @@ export async function deferResearchCritic(taskId: number, researchMd: string): P
     pending.get(taskId)?.release();
     pending.set(taskId, {
       researchMd,
-      workflowMode: row.workflowMode ?? null,
+      judge: () => judge(researchMd, row.workflowMode ?? null),
       release: reserveCritique(taskId),
     });
     return true;
@@ -104,7 +103,7 @@ export function takeDeferredCritic(taskId: number, researchMd: string): Deferred
   pending.delete(taskId);
   let result: Promise<CriticRejection | null> | undefined;
   return {
-    run: () => (result ??= critique(taskId, entry.researchMd, entry.workflowMode)),
+    run: () => (result ??= entry.judge()),
     release: entry.release,
   };
 }
@@ -115,9 +114,13 @@ export function takeDeferredCritic(taskId: number, researchMd: string): Deferred
  * rolls back as it does on a save. The caller holds the task lifecycle lock.
  *
  * @param taskId - Task whose question was answered / 回答を受けたタスク
+ * @param judge - The critic gate / 批評ゲート
  * @returns The rejection, or null when the report passes or is not judged / 不合格の内容。それ以外は null
  */
-export async function critiqueAnsweredResearch(taskId: number): Promise<CriticRejection | null> {
+export async function critiqueAnsweredResearch(
+  taskId: number,
+  judge: ResearchJudge,
+): Promise<CriticRejection | null> {
   const release = reserveCritique(taskId);
   try {
     // NOTE: Lazy — many tests stub workflow-file-utils without readWorkflowFile, and a
@@ -139,7 +142,7 @@ export async function critiqueAnsweredResearch(taskId: number): Promise<CriticRe
     if (moved.count === 0) return null;
     let rejection: CriticRejection | null = null;
     try {
-      rejection = await critique(taskId, research, row?.workflowMode ?? null);
+      rejection = await judge(research, row?.workflowMode ?? null);
     } catch (err) {
       log.warn({ err, taskId }, '[criteria-critic] the critic failed — going on');
     }
