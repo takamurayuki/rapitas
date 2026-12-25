@@ -46,7 +46,7 @@ mock.module('./file-save', () => ({
   }),
   computeAndApplyStatusTransition: async () => {
     stage('transition');
-    return { newStatus: 'plan_created' };
+    return { newStatus: deferredRejection ? 'research_done' : 'plan_created' };
   },
   runPhaseCriticGate: async ({ newStatus }: { newStatus: string }) => {
     stage('critic');
@@ -62,8 +62,17 @@ mock.module('./file-save', () => ({
     autoCommitPRResult: {},
   }),
 }));
+// The critique held back for a criteria rewrite reports through this callback.
+let deferredRejection: { phase: 'research'; rolledBackTo: string; reasons: string[] } | null = null;
 mock.module('../../../services/workflow/research-criteria-review', () => ({
-  settleCriteriaFromResearch: async () => false,
+  settleCriteriaFromResearch: async (
+    _taskId: number,
+    _md: string,
+    onCriticRejected?: (r: NonNullable<typeof deferredRejection>) => void,
+  ) => {
+    if (deferredRejection) onCriticRejected?.(deferredRejection);
+    return false;
+  },
 }));
 
 const { handleSaveFile } = await import('./workflow-handlers-files');
@@ -78,6 +87,7 @@ const save = (fileType: string) =>
 beforeEach(() => {
   for (const key of Object.keys(seen)) delete seen[key];
   failAt = null;
+  deferredRejection = null;
 });
 
 describe('handleSaveFile critique reservation', () => {
@@ -98,5 +108,17 @@ describe('handleSaveFile critique reservation', () => {
   it('does not reserve for a non-plan save', async () => {
     await save('research');
     expect(seen.transition).toBe(false);
+  });
+});
+
+describe('handleSaveFile deferred research critic', () => {
+  it('reports a deferred rejection in the save response', async () => {
+    deferredRejection = { phase: 'research', rolledBackTo: 'draft', reasons: ['thin'] };
+    const response = await save('research');
+    expect(response).toMatchObject({
+      workflowStatus: 'draft',
+      criticGateRejected: true,
+      criticReasons: ['thin'],
+    });
   });
 });

@@ -197,9 +197,10 @@ export async function runPhaseEpilogue(params: {
       // research.md arrives by. A no-op when the HTTP save already asked.
       if (transition.outputFile === 'research' && !criticRejected) {
         const { settleCriteriaFromResearch } = await import('./research-criteria-review');
-        if (await settleCriteriaFromResearch(taskId, fileContent)) {
-          phaseStatus = 'awaiting_question' as WorkflowAdvanceResult['status'];
-        }
+        const stopped = await settleCriteriaFromResearch(taskId, fileContent, (rejection) => {
+          phaseStatus = rejection.rolledBackTo as WorkflowAdvanceResult['status'];
+        });
+        if (stopped) phaseStatus = 'awaiting_question' as WorkflowAdvanceResult['status'];
       }
 
       // Auto-approve plan when the user's settings allow it. Without
