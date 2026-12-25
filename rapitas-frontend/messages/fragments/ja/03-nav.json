@@ -27,6 +27,8 @@
     "paretoFrontier": "効率フロンティア",
     "failureLineage": "失敗の系譜図",
     "missSignatures": "検出漏れ学習",
+    "supervisionAcceptance": "監督の合格",
+    "testFailureCorrelation": "試験の失敗の相関",
     "memoryAdmin": "メモリ管理",
     "growthReport": "デイリーレポート",
     "settings": "設定",

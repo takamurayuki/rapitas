@@ -4,14 +4,21 @@
  * The page renders unmet reasons and denominators, and never shows "met" when
  * the status could not be loaded.
  */
-import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { UseSupervisionAcceptanceReturn } from '../_hooks/useSupervisionAcceptance';
+import ja from '../../../../../messages/ja.json';
 
 vi.mock('next-intl', () => ({
   useTranslations: () => {
-    const t = (key: string, values?: Record<string, unknown>) =>
-      values ? `${key}:${JSON.stringify(values)}` : key;
+    const t = (key: string, values?: Record<string, unknown>) => {
+      // The blocking-list chips are checked against the real Japanese copy.
+      if (key === 'blockingTasksMore' || key === 'blockingTasksLess') {
+        const copy: string | undefined = ja.agents.supervision[key];
+        return (copy ?? key).replace('{count}', String(values?.count));
+      }
+      return values ? `${key}:${JSON.stringify(values)}` : key;
+    };
     t.has = (key: string) => key !== 'reasons.unknown_future_code';
     return t;
   },
@@ -98,5 +105,78 @@ describe('AgentSupervisionPage', () => {
     render(<AgentSupervisionPage />);
     const sections = screen.getAllByTestId('delegation-skip-reasons');
     expect(sections.at(-1)?.textContent).toContain('empty');
+  });
+});
+
+describe('AgentSupervisionPage blocking tasks', () => {
+  afterEach(cleanup);
+
+  const ids = (count: number) => Array.from({ length: count }, (_, i) => 1001 + i);
+  const load = (count: number) => {
+    hookValue = {
+      status: { ...STATUS, blockingTaskIds: ids(count) },
+      loading: false,
+      error: false,
+    };
+  };
+  const shown = () =>
+    Array.from(screen.getByTestId('supervision-blocking').querySelectorAll('li')).map(
+      (li) => li.textContent,
+    );
+  const labels = (count: number) => ids(count).map((id) => `#${id}`);
+
+  it('shows the first 10 of 25, opens all 25 and closes back to 10', () => {
+    load(25);
+    render(<AgentSupervisionPage />);
+    expect(shown()).toEqual([...labels(10), '＋15件']);
+
+    const open = screen.getByRole('button', { name: '＋15件' });
+    expect(open.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(open);
+    expect(shown()).toEqual([...labels(25), '閉じる']);
+
+    const close = screen.getByRole('button', { name: '閉じる' });
+    expect(close.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(close);
+    expect(shown()).toEqual([...labels(10), '＋15件']);
+  });
+
+  it('gives the expand button an indigo focus-visible ring', () => {
+    load(25);
+    render(<AgentSupervisionPage />);
+    const classes = screen.getByRole('button').className.split(' ');
+    expect(classes).toEqual(
+      expect.arrayContaining(['focus-visible:ring-2', 'focus-visible:ring-indigo-500']),
+    );
+  });
+
+  it('shows all of exactly 10 without a button', () => {
+    load(10);
+    render(<AgentSupervisionPage />);
+    expect(shown()).toEqual(labels(10));
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('offers to open the single hidden task of 11', () => {
+    load(11);
+    render(<AgentSupervisionPage />);
+    expect(shown()).toEqual([...labels(10), '＋1件']);
+  });
+
+  it('keeps the none placeholder for no blocking tasks', () => {
+    load(0);
+    render(<AgentSupervisionPage />);
+    expect(screen.getByTestId('supervision-blocking').textContent).toBe('blockingTasksnone');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('stays open when a later poll brings a new list', () => {
+    load(25);
+    const { rerender } = render(<AgentSupervisionPage />);
+    fireEvent.click(screen.getByRole('button'));
+
+    load(26);
+    rerender(<AgentSupervisionPage />);
+    expect(shown()).toEqual([...labels(26), '閉じる']);
   });
 });

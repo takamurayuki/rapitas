@@ -27,6 +27,8 @@
     "paretoFrontier": "Efficiency Frontier",
     "failureLineage": "Failure Lineage",
     "missSignatures": "Miss Learning",
+    "supervisionAcceptance": "Supervision Acceptance",
+    "testFailureCorrelation": "Test Failure Correlation",
     "memoryAdmin": "Memory Admin",
     "growthReport": "Daily Report",
     "settings": "Settings",
