@@ -129,3 +129,5 @@ routes/ai/assistant-query.open.routes.test.ts
 
 # Knowledge comparison counts bounce-free completions through GET (task 2305).
 routes/agents/supervision/acceptance-status.knowledge-bounce-free.test.ts
+# Workflow-mode stratified knowledge difference through GET (task 2310).
+routes/agents/supervision/acceptance-status.knowledge-stratified.test.ts

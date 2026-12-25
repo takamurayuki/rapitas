@@ -26,6 +26,8 @@
  * on/off trial (the kind task 894 built for prompt evolution);
  * sufficientEvidence stays conservative (a real minimum per-group N)
  * precisely because of that limitation, not as a formality.
+ * The workflow-mode stratified difference (knowledge-reuse-stratified.ts) is
+ * recorded alongside to take the largest ease confound out.
  *
  * Not responsible for judging sufficiency (see knowledge-reuse-comparison.ts,
  * which this module writes through) or scheduling (backlog-scheduler.ts).
@@ -34,6 +36,10 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { gatherTaskLandingEvidence } from './task-landing-evidence';
 import { recordKnowledgeReuseEval } from './knowledge-reuse-comparison';
+import {
+  computeStratifiedKnowledgeEffect,
+  gatherTaskWorkflowModes,
+} from './knowledge-reuse-stratified';
 
 const log = createLogger('supervision:knowledge-reuse-evaluator');
 
@@ -270,7 +276,11 @@ export async function evaluateAndRecordKnowledgeReuse(
   );
   try {
     const { outcomes, treatments } = await gatherKnowledgeReuseEvidence(lookbackStart);
-    const result = computeKnowledgeReuseComparison(outcomes, treatments);
+    const modes = await gatherTaskWorkflowModes([...treatments.keys()]);
+    const result = {
+      ...computeKnowledgeReuseComparison(outcomes, treatments),
+      ...computeStratifiedKnowledgeEffect(outcomes, treatments, modes),
+    };
     await recordKnowledgeReuseEval({
       evalSetVersion: EVAL_SET_VERSION,
       methodVersion: METHOD_VERSION,
