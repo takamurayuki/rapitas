@@ -131,4 +131,5 @@ routes/ai/assistant-query.open.routes.test.ts
 routes/agents/supervision/acceptance-status.knowledge-bounce-free.test.ts
 # Workflow-mode stratified knowledge difference through GET (task 2310).
 routes/agents/supervision/acceptance-status.knowledge-stratified.test.ts
+routes/ai/assistant-status.notices.routes.test.ts
 routes/workflow/screen-result-diff.routes.test.ts

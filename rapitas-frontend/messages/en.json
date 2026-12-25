@@ -7731,7 +7731,9 @@
         "questions": "Waiting questions",
         "ci": "CI results",
         "bounces": "Recent bounces",
-        "bounceRate": "Bounces per phase"
+        "bounceRate": "Bounces per phase",
+        "unreadNotices": "Unread notifications",
+        "dailyReport": "Today's daily report"
       }
     },
     "reply": {

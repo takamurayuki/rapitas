@@ -270,3 +270,4 @@ routes/workflow/workflow-workspace-inherit.test.ts
 services/agents/agent-session-workspace-inherit.test.ts
 # Task 2304: a non-development goal from creation to a reached milestone (real SQLite).
 services/goals/goal-companion-exam.sqlite.test.ts
+services/assistant/status/status-prisma-source.notices.sqlite.test.ts

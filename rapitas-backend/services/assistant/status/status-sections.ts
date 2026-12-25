@@ -20,7 +20,9 @@ export type StatusSectionKey =
   | 'questions'
   | 'ci'
   | 'bounces'
-  | 'bounceRate';
+  | 'bounceRate'
+  | 'unreadNotices'
+  | 'dailyReport';
 
 export interface StatusSection {
   key: StatusSectionKey;

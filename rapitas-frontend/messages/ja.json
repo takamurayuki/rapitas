@@ -7731,7 +7731,9 @@
         "questions": "回答待ちの質問",
         "ci": "CI の結果",
         "bounces": "最近の差し戻し",
-        "bounceRate": "段階1つあたりの差し戻し"
+        "bounceRate": "段階1つあたりの差し戻し",
+        "unreadNotices": "未読の知らせ",
+        "dailyReport": "今日の日報"
       }
     },
     "reply": {

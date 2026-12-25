@@ -95,6 +95,8 @@ export function source(f: Fixture = {}): StatusSource {
     isOverlapHeld: async (id) => (f.overlapHeld ?? []).includes(id),
     listOpenTasksSince: async () => [],
     readRunningAgent: async (id) => f.runningAgents?.[id] ?? null,
+    readUnreadNotices: async () => ({ total: 0, titles: [] }),
+    readDailyReport: async () => null,
     recordStatusInquiry: async (record) => {
       if (f.failRecordInquiry) throw new Error('db down');
       f.inquiries?.push(record);
