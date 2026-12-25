@@ -21,6 +21,10 @@ class ExecutingTask {
   /// （タイムアウト由来など）・question を返さない古いバックエンドでは null。
   final String? question;
 
+  /// 質問の選択肢など（バックエンドの questionDetails）。question と同じく入力待ちの行だけに入る。
+  /// 返さない古いバックエンド・選択肢の無い質問では null。
+  final QuestionDetails? questionDetails;
+
   const ExecutingTask({
     required this.executionId,
     required this.sessionId,
@@ -31,6 +35,7 @@ class ExecutingTask {
     this.sessionStartedAt,
     this.activeTimeMs = 0,
     this.question,
+    this.questionDetails,
   });
 
   factory ExecutingTask.fromJson(Map<String, dynamic> json) {
@@ -44,6 +49,7 @@ class ExecutingTask {
       sessionStartedAt: _parseDate(json['sessionStartedAt']),
       activeTimeMs: (json['activeTimeMs'] as num?)?.toInt() ?? 0,
       question: _nonBlank(json['question']),
+      questionDetails: QuestionDetails.tryParse(json['questionDetails']),
     );
   }
 
@@ -53,6 +59,43 @@ class ExecutingTask {
   }
 
   bool get isWaitingForInput => executionStatus == 'waiting_for_input';
+}
+
+/// 質問の選択肢1つ。バックエンドの選択肢に value は無く、回答として送るのは [label]。
+class QuestionOption {
+  final String label;
+  final String? description;
+
+  const QuestionOption({required this.label, this.description});
+}
+
+/// GET /tasks/executing の questionDetails のうち、モバイルが使う部分（選択肢と multiSelect）。
+///
+/// NOTE: headers / questions（複数の小質問）は読まない。モバイルは質問文1つに対して
+/// 選択肢を出すだけで、デスクトップの承認系 UI（WorkflowQuestionPanel）と同じ範囲に留める。
+class QuestionDetails {
+  final List<QuestionOption> options;
+
+  /// エージェントが複数選択を求めたか。UI はデスクトップに合わせて単一選択として扱う。
+  final bool multiSelect;
+
+  const QuestionDetails({this.options = const [], this.multiSelect = false});
+
+  /// 応答の値を読む。オブジェクトでなければ null、壊れた選択肢は落とす（例外は投げない）。
+  static QuestionDetails? tryParse(dynamic value) {
+    if (value is! Map) return null;
+    final raw = value['options'];
+    final options = <QuestionOption>[
+      if (raw is List)
+        for (final item in raw)
+          if (item is Map && item['label'] is String && (item['label'] as String).isNotEmpty)
+            QuestionOption(
+              label: item['label'] as String,
+              description: ExecutingTask._nonBlank(item['description'] is String ? item['description'] : null),
+            ),
+    ];
+    return QuestionDetails(options: options, multiSelect: value['multiSelect'] == true);
+  }
 }
 
 /// GET /agents/resumable-executions の1行。

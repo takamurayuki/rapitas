@@ -3,10 +3,11 @@
  *
  * Producer for `supervision_knowledge_reuse_eval` — the comparison
  * knowledge-reuse-comparison.ts reads but nothing ever wrote. Compares the
- * qualified-landing rate (task-landing-evidence.ts's own "success" bar) for
- * tasks whose planner context carried a CBR case (context_section_metrics,
- * key 'case' — the nearest SOLVED similar task's plan-that-worked) against
- * tasks whose planner context did not.
+ * bounce-free completion rate (completed with no send-back transition in the
+ * window) for tasks whose planner context carried a CBR case
+ * (context_section_metrics, key 'case' — the nearest SOLVED similar task's
+ * plan-that-worked) against tasks whose planner context did not. The population
+ * is the one task-landing-evidence.ts collects.
  *
  * 'case' was chosen over the more general 'memory' section after checking the
  * actual data (2026-09-17): 'memory' (design-decision/lesson recall) and
@@ -37,7 +38,7 @@ import { recordKnowledgeReuseEval } from './knowledge-reuse-comparison';
 const log = createLogger('supervision:knowledge-reuse-evaluator');
 
 /** Bump when the comparison's outcome/treatment definitions change. */
-export const EVAL_SET_VERSION = 'landing-qualified-vs-planner-case-v1';
+export const EVAL_SET_VERSION = 'bounce-free-vs-planner-case-v1';
 /** Bump when the statistical method itself changes. */
 export const METHOD_VERSION = 'two-proportion-wald-ci-v1';
 /** Per-group minimum before the normal approximation (and the comparison's
@@ -48,10 +49,27 @@ const Z_95 = 1.959963985;
 /** Evidence window: long enough to accumulate both groups, short enough to
  * track the current planner/memory pipeline rather than stale history. */
 const DEFAULT_LOOKBACK_DAYS = 45;
+/** Transition causes recording that a task really finished. `verify_passed`
+ * alone is deliberately absent: it does not show the work landed. */
+const COMPLETION_CAUSES: readonly string[] = [
+  'auto_merged',
+  'auto_merge_recovered',
+  'pr_ci_completed',
+  'verify_no_change_confirmed',
+];
+/** Transition causes recording that a task was sent back. */
+const BOUNCE_CAUSES: readonly string[] = [
+  'verify_repair',
+  'ci_repair',
+  'research_critic_failed',
+  'self_check_hold',
+  'verify_repair_non_convergence',
+  'blocked_escalated',
+];
 
 export interface TaskOutcome {
   taskId: number;
-  /** true only for a confirmed qualified landing (task-landing-classifier.ts). */
+  /** true only for a recorded completion with no send-back in the window. */
   success: boolean;
   /** True when retained despite an unresolved landing (pending/unobservable)
    * rather than a confirmed qualified/failed verdict — intention-to-treat:
@@ -150,8 +168,40 @@ function payloadHadCase(parsed: ContextMetricsRow): boolean {
 }
 
 /**
- * Gathers this evaluation's two inputs from the DB: task outcomes
- * (task-landing-evidence.ts, the same "success" bar the streak uses) and
+ * Overrides the outcome of every task that has a completion record: success iff
+ * it was never sent back. The landing class is ignored for these on purpose —
+ * a no-change or CI-awaited completion classifies as pending/unverified.
+ *
+ * Unbounded read: a truncated result would drop bounces and turn failures into
+ * successes.
+ */
+async function applyBounceFreeOutcomes(
+  outcomeByTask: Map<number, TaskOutcome>,
+  lookbackStart: Date,
+): Promise<void> {
+  if (outcomeByTask.size === 0) return;
+  const rows = await prisma.workflowTransition.findMany({
+    where: {
+      taskId: { in: [...outcomeByTask.keys()] },
+      createdAt: { gte: lookbackStart },
+      cause: { in: [...COMPLETION_CAUSES, ...BOUNCE_CAUSES] },
+    },
+    select: { taskId: true, cause: true },
+  });
+  const bounced = new Set(rows.filter((r) => BOUNCE_CAUSES.includes(r.cause)).map((r) => r.taskId));
+  for (const r of rows) {
+    if (!COMPLETION_CAUSES.includes(r.cause)) continue;
+    outcomeByTask.set(r.taskId, {
+      taskId: r.taskId,
+      success: !bounced.has(r.taskId),
+      uncertain: false,
+    });
+  }
+}
+
+/**
+ * Gathers this evaluation's two inputs from the DB: task outcomes (bounce-free
+ * completion over the tasks task-landing-evidence.ts collects) and
  * per-task treatment (earliest planner context_section_metrics in the
  * window — later re-plans/repairs don't change what the FIRST plan saw).
  *
@@ -166,10 +216,12 @@ export async function gatherKnowledgeReuseEvidence(
   for (const l of landing.landings) {
     outcomeByTask.set(l.taskId, {
       taskId: l.taskId,
-      success: l.landingClass === 'qualified',
+      success: false,
       uncertain: l.landingClass === 'landing_pending' || l.landingClass === 'policy_unreadable',
     });
   }
+  // Runs before failures are added: only completed tasks can become successes.
+  await applyBounceFreeOutcomes(outcomeByTask, lookbackStart);
   for (const f of landing.failures) {
     if (f.taskId == null || outcomeByTask.has(f.taskId)) continue;
     outcomeByTask.set(f.taskId, { taskId: f.taskId, success: false, uncertain: false });

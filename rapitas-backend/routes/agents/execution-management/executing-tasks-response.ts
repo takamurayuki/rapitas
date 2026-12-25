@@ -12,7 +12,32 @@ export interface ExecutingResponseSource {
   status: string;
   startedAt: Date | null;
   question: string | null;
+  /** AskUserQuestion options etc.; stored as a JSON string in the DB. */
+  questionDetails?: unknown;
   session: { id: number; createdAt: Date; config: { taskId: number } };
+}
+
+/**
+ * Turns the stored questionDetails back into an object for the response.
+ *
+ * @param raw - DB value (JSON string, or an already-parsed object) / DB の値
+ * @returns The parsed object, or null when absent / unparsable / not an object / 解析結果または null
+ */
+function parseQuestionDetails(raw: unknown): Record<string, unknown> | null {
+  if (raw == null || raw === '') return null;
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    // NOTE: Same try/catch parse as status-route.ts — a malformed row must not
+    // break the whole list (polled every 5 s by the mobile approvals page).
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 /**
@@ -29,6 +54,7 @@ export function toExecutingTaskResponse(
   activeMsByTask: Map<number, number>,
 ) {
   const taskId = execution.session.config.taskId;
+  const waiting = execution.status === 'waiting_for_input';
   return {
     executionId: execution.id,
     sessionId: execution.session.id,
@@ -48,6 +74,9 @@ export function toExecutingTaskResponse(
     // A running row may still carry the previous turn's text until the
     // continuation clears it, so it is never surfaced. The key is always
     // present; null also covers timeout-handler waits that have no question.
-    question: execution.status === 'waiting_for_input' ? (execution.question ?? null) : null,
+    question: waiting ? (execution.question ?? null) : null,
+    // Options for answering from the list (mobile approvals page); gated the
+    // same way as question so a running row never shows a stale turn's choices.
+    questionDetails: waiting ? parseQuestionDetails(execution.questionDetails) : null,
   };
 }

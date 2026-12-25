@@ -608,6 +608,7 @@ services/workflow/auto-merge-steps/conflict-resolved.test.ts
 services/workflow/auto-merge/__tests__/watcher-tick-conflict-resolved.test.ts
 services/workflow/auto-merge-steps/index.barrel.test.ts
 services/workflow/workflow-role-prompts.spec-block.test.ts
+services/workflow/workflow-role-prompts.test.ts
 services/workflow/screen-mock/screen-mock-result-image.test.ts
 services/workflow/review-hold-resolve.screen-result.test.ts
 services/workflow/implement-entry-status.test.ts
@@ -641,6 +642,8 @@ services/workflow/screen-mock/screen-mock-backstop.test.ts
 services/workflow/plan-auto-approve.screen-mock.test.ts
 services/workflow/screen-mock/screen-diff-check.test.ts
 services/workflow/screen-mock/screen-mock-result-nomock.test.ts
+services/workflow/screen-mock/screen-mock-result-deletion.test.ts
+services/workflow/screen-mock/screen-deletion-rules.test.ts
 services/workflow/visual-direction/visual-direction-answer.test.ts
 services/workflow/visual-direction/visual-direction-context.test.ts
 services/workflow/visual-direction/visual-direction-document.test.ts
@@ -734,6 +737,7 @@ services/goals/goal-task-notice.completion.test.ts
 src/services/behavior-scheduler.goal-task-notice.test.ts
 services/agents/preview/preview-ownership.test.ts
 services/assistant/note/note-proposal.test.ts
+services/assistant/open/open-screen-kinds.test.ts
 routes/ai/assistant-note.routes.test.ts
 routes/ai/assistant-note.placement.routes.test.ts
 
@@ -756,3 +760,10 @@ routes/workflow/screen-usage.routes.test.ts
 src/services/goal-notice-ticks.test.ts
 # Supervisor 2026-12-24: a concern already titled with its type tag keeps a single tag
 services/memory/concern-task-title.test.ts
+# ログの見張りは作業用フォルダのコードのエラーを起票しない（監督、2300/2301）
+services/system/log-health-check.worktree-origin.test.ts
+# ログの見張りは1バイトずつ読まれた UTF-8 を元に戻して起票する（監督、2300/2301 の文字化け）
+services/system/log-health-check.mojibake.test.ts
+routes/tasks/core/task-mutation-routes.cancel-stops-agents.test.ts
+services/workflow/workflow-runner-plan-approval.cancelled.test.ts
+routes/agents/crud/agent-session-router.cancelled.test.ts

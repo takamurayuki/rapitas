@@ -1905,7 +1905,7 @@ services/workflow/workflow-repair-risk-injection.test.ts
 services/workflow/workflow-role-prompts.plan-declaration.test.ts
 services/workflow/workflow-role-prompts.plan-size.test.ts
 services/workflow/workflow-role-prompts.test-scope.test.ts
-services/workflow/workflow-role-prompts.test.ts
+-services/workflow/workflow-role-prompts.test.ts
 services/workflow/workflow-role-prompts.verify-claim.test.ts
 services/workflow/workflow-runner-events.test.ts
 services/workflow/workflow-runner-hold-park.sqlite.test.ts

@@ -264,3 +264,9 @@ services/goals/goal-reschedule-confirm.sqlite.test.ts
 services/workflow/screen-mock/screen-design-rule-review.sqlite.test.ts
 # Task 2292: the reason ラピ left a question is recorded by the delegation pass (real SQLite).
 services/supervision/delegation/delegation-skip-record.test.ts
+# Task 2306: sessionless creates take the parent's workspace (real SQLite).
+routes/tasks/task-create-workspace-inherit.test.ts
+routes/workflow/workflow-workspace-inherit.test.ts
+services/agents/agent-session-workspace-inherit.test.ts
+# Task 2304: a non-development goal from creation to a reached milestone (real SQLite).
+services/goals/goal-companion-exam.sqlite.test.ts

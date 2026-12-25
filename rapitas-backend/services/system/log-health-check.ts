@@ -15,6 +15,8 @@ import { readFile } from 'fs/promises';
 import { readLogTail } from './log-tail-reader';
 import { markEventLoopSection } from './event-loop-lag-watchdog';
 import { classifyLogSignature } from './log-health-suppressions';
+import { isFromTaskWorktree } from './log-health-worktree-origin';
+import { repairByteWiseUtf8 } from './log-health-mojibake';
 import { readdirSync, statSync, existsSync } from 'fs';
 import { join } from 'path';
 import { createLogger, getBackendLogFilePath } from '../../config/logger';
@@ -216,7 +218,10 @@ export function groupEntries(entries: ParsedLogEntry[]): Grouped[] {
   const groups = new Map<string, Grouped>();
   for (const entry of entries) {
     if (entry.level < 40) continue;
-    const normalizedMsg = normalizeMessage(entry.msg || '(メッセージなし)');
+    // Unmerged branch code under verification shares this log (2300/2301, 2026-12-24).
+    if (isFromTaskWorktree(entry.stack)) continue;
+    const msg = repairByteWiseUtf8(entry.msg || '(メッセージなし)');
+    const normalizedMsg = normalizeMessage(msg);
     const name = entry.name || 'app';
     const bucket = entry.level >= 50 ? 'error' : 'warn';
     const signature = `${name}|${bucket}|${normalizedMsg}`;
@@ -235,7 +240,8 @@ export function groupEntries(entries: ParsedLogEntry[]): Grouped[] {
     if (existing) {
       existing.count++;
       existing.level = Math.max(existing.level, entry.level);
-      if (!existing.sampleStack && entry.stack) existing.sampleStack = entry.stack;
+      if (!existing.sampleStack && entry.stack)
+        existing.sampleStack = repairByteWiseUtf8(entry.stack);
       if (entry.time !== undefined) {
         existing.firstSeenMs = Math.min(existing.firstSeenMs ?? entry.time, entry.time);
         existing.lastSeenMs = Math.max(existing.lastSeenMs ?? entry.time, entry.time);
@@ -246,9 +252,9 @@ export function groupEntries(entries: ParsedLogEntry[]): Grouped[] {
         level: entry.level,
         name,
         normalizedMsg,
-        sampleStack: entry.stack,
+        sampleStack: entry.stack && repairByteWiseUtf8(entry.stack),
         count: 1,
-        sampleMsg: entry.msg || '(メッセージなし)',
+        sampleMsg: msg,
         firstSeenMs: entry.time,
         lastSeenMs: entry.time,
       });

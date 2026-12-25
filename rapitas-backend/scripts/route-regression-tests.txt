@@ -91,6 +91,8 @@ routes/workflow/handlers/workflow-handlers-dry-run.id-validation.test.ts
 routes/workflow/core/workflow.read-http-contract.test.ts
 # Task 1843: /agents/executing-tasks reads executions by session ids
 routes/agents/execution-management/agent-resume-router.executing.test.ts
+# nav84: /tasks/executing の応答行に質問の選択肢（questionDetails）を waiting_for_input の行だけ載せる
+routes/agents/execution-management/executing-tasks-response.test.ts
 # タスク1732: verify 保存と CLI の公開経路で障害待ちを適用する。
 services/workflow/github-outage/__tests__/publish-entry.test.ts
 
@@ -121,3 +123,9 @@ routes/tasks/task-goal-link-routes.test.ts
 routes/organization/theme-goal-link.routes.test.ts
 services/task/theme-goal-writers.services.test.ts
 services/task/theme-goal-writers.routes.test.ts
+
+# "〜を開いて" through POST /assistant/route (task 2294).
+routes/ai/assistant-query.open.routes.test.ts
+
+# Knowledge comparison counts bounce-free completions through GET (task 2305).
+routes/agents/supervision/acceptance-status.knowledge-bounce-free.test.ts

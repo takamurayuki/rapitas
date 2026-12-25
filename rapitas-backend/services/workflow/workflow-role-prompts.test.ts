@@ -164,8 +164,14 @@ describe('verifier and workflow-disabled wait wording (task 2153)', () => {
 
   test.each(['ja', 'en'] as const)('verifier role text has no polling instruction (%s)', (l) => {
     const texts = buildRoleTexts(2153, { title: 'Probe', description: null }, l);
-    expect(texts.verifier.instruction).not.toMatch(/sleep|10秒おき|every 10 seconds/i);
-    expect(texts.verifier.instruction).not.toContain('waitSeconds');
+    const text = texts.verifier.instruction;
+    expect(text).not.toMatch(/sleep|10秒おき|every 10 seconds/i);
+    // NOTE: The verifier may read the result with the one held GET (`waitSeconds=90`, the wait
+    // task 2153 settled on) since the ready-made read command landed. Every waitSeconds must be
+    // that held form, never a shorter poll interval.
+    const waits = text.match(/waitSeconds=\d+/g) ?? [];
+    expect(waits.every((w) => w === 'waitSeconds=90')).toBe(true);
+    if (waits.length > 0) expect(text).toContain('--max-time 110');
   });
 });
 

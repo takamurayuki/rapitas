@@ -76,13 +76,21 @@ class CountingSource<T> {
   }
 }
 
-ExecutingTask waitingRow(String executionId, String taskId, {String? question, DateTime? startedAt}) => ExecutingTask(
+ExecutingTask waitingRow(
+  String executionId,
+  String taskId, {
+  String? question,
+  DateTime? startedAt,
+  QuestionDetails? questionDetails,
+}) =>
+    ExecutingTask(
       executionId: executionId,
       sessionId: 's$executionId',
       taskId: taskId,
       executionStatus: 'waiting_for_input',
       startedAt: startedAt,
       question: question,
+      questionDetails: questionDetails,
     );
 
 ApprovalRequest pendingApproval(String id, String title) =>

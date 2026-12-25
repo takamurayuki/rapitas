@@ -24,6 +24,8 @@ export const SCREEN_MOCK_CAUSES = {
   resultFix: 'screen_result_fix',
   resultResumed: 'screen_result_resumed',
   resultCaptureMissing: 'screen_result_capture_missing',
+  // #2299: no check was asked because the task only removes screens.
+  resultSkippedDeletion: 'screen_result_skipped_deletion',
   visualQuestion: 'visual_direction_question',
   visualChosen: 'visual_direction_chosen',
 } as const;
