@@ -13,9 +13,10 @@ import { saveStudyResult, type StudyResultDb } from '../../services/goals/goal-s
 import { loadStudySummary, type StudySummaryDb } from '../../services/goals/goal-study-summary';
 
 /** Everything the three services need from the database. */
-export type StudyDb = StudyResultDb & {
-  goalStudyResult: StudyResultDb['goalStudyResult'] & StudySummaryDb['goalStudyResult'];
-};
+export type StudyDb = StudyResultDb &
+  Pick<StudySummaryDb, 'pomodoroSession'> & {
+    goalStudyResult: StudyResultDb['goalStudyResult'] & StudySummaryDb['goalStudyResult'];
+  };
 
 function entityId(raw: string): number {
   if (!isValidEntityId(raw)) throw new ValidationError('無効なIDです');
@@ -48,7 +49,9 @@ export function createGoalStudyRouter(db: StudyDb, clock: () => Date = () => new
       ({ params, body }) => saveStudyResult(db, entityId(params.id), body, clock()),
       { params, body },
     )
-    .get('/goals/:id/study-summary', ({ params }) => loadStudySummary(db, entityId(params.id)), {
-      params,
-    });
+    .get(
+      '/goals/:id/study-summary',
+      ({ params }) => loadStudySummary(db, entityId(params.id), clock()),
+      { params },
+    );
 }

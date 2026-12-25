@@ -9,6 +9,7 @@
  * Not responsible for the 14-day stall metric in goal-insights.ts.
  */
 import { createLogger } from '../../config/logger';
+import { COUNTED_POMODORO_WHERE } from './goal-pomodoro';
 
 const log = createLogger('services:goals:goal-stall-notice');
 
@@ -35,6 +36,8 @@ export interface StallGoal {
     workflowStatus: string | null;
     createdAt: Date;
     updatedAt: Date;
+    /** Newest counted pomodoro only (see goal-pomodoro.ts). */
+    pomodoroSessions?: Array<{ completedAt: Date | null }>;
   }>;
   milestones: Array<{ id: number; status: string; updatedAt: Date }>;
   reflections: Array<{ createdAt: Date }>;
@@ -57,7 +60,8 @@ export type StallNotify = (params: {
 }) => Promise<unknown>;
 
 /**
- * The newest of: task updatedAt, milestone updatedAt, reflection createdAt.
+ * The newest of: task updatedAt, completed work pomodoro, milestone updatedAt,
+ * reflection createdAt. Studying leaves the task's updatedAt untouched.
  * Falls back to the goal's own updatedAt when none of them exist.
  *
  * @param goal - Goal with its related rows / ゴールと関連行
@@ -66,6 +70,9 @@ export type StallNotify = (params: {
 export function lastGoalActivity(goal: StallGoal): Date {
   const times = [
     ...goal.tasks.map((t) => t.updatedAt.getTime()),
+    ...goal.tasks.flatMap((t) =>
+      (t.pomodoroSessions ?? []).flatMap((p) => p.completedAt?.getTime() ?? []),
+    ),
     ...goal.milestones.map((m) => m.updatedAt.getTime()),
     ...goal.reflections.map((r) => r.createdAt.getTime()),
   ];
@@ -156,6 +163,12 @@ export async function createPrismaStallStore(): Promise<StallStore> {
               workflowStatus: true,
               createdAt: true,
               updatedAt: true,
+              pomodoroSessions: {
+                where: COUNTED_POMODORO_WHERE,
+                select: { completedAt: true },
+                orderBy: { completedAt: 'desc' },
+                take: 1,
+              },
             },
           },
           milestones: { select: { id: true, status: true, updatedAt: true } },

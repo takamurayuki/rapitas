@@ -50,6 +50,7 @@ const task = (over: Record<string, unknown>) => ({
   workflowStatus: null,
   createdAt: old,
   updatedAt: old,
+  pomodoroSessions: [],
   ...over,
 });
 
