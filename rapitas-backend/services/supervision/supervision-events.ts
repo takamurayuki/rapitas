@@ -133,6 +133,9 @@ export interface KnowledgeReuseEvalPayload {
   effectSize: number | null;
   intervalOrPValue: string | null;
   sufficientEvidence: boolean;
+  /** Workflow-mode stratified difference and strata used; absent/null = not computed. */
+  stratifiedEffectSize?: number | null;
+  strataUsed?: number | null;
 }
 
 /** Narrows an unknown timeline payload to a record. */
@@ -249,6 +252,8 @@ export function parseKnowledgeReuseEvalPayload(payload: unknown): KnowledgeReuse
     effectSize: num(rec.effectSize),
     intervalOrPValue: typeof rec.intervalOrPValue === 'string' ? rec.intervalOrPValue : null,
     sufficientEvidence: rec.sufficientEvidence === true && pairedN > 0,
+    stratifiedEffectSize: num(rec.stratifiedEffectSize),
+    strataUsed: num(rec.strataUsed),
   };
 }
 

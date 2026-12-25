@@ -770,3 +770,5 @@ routes/agents/crud/agent-session-router.cancelled.test.ts
 services/workflow/criteria-critic-deferral.test.ts
 routes/workflow/handlers/resume/criteria-review-route.critic.test.ts
 services/workflow/workflow-implementer-context.exhausted.test.ts
+# Workflow-mode stratified knowledge difference (task 2310).
+services/supervision/knowledge-reuse-stratified.test.ts
