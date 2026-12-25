@@ -65,10 +65,12 @@ export function buildResultQuestion(
     freeTextRequired: false,
   };
   const options = JSON.stringify({ kind: 'execution_continuation', questions: [question] });
-  const what =
-    summary === null
-      ? noMockText(diff)
-      : `選んだ案（${summary}）と、出来上がった画面（verify.md に並べてあります）を見比べてください。`;
+  let what: string;
+  if (summary === null) what = noMockText(diff);
+  else if (view?.codeDiff)
+    what = `このタスクは画面のファイルを変えていないので、画面の画像の代わりにコードの差分を見せます。選んだ案（${summary}）と、下の差分を確かめてください。`;
+  else
+    what = `選んだ案（${summary}）と、出来上がった画面（verify.md に並べてあります）を見比べてください。`;
   return (
     `# 出来上がりの確認（${round} 回目）\n\n対象タスク: ${title}\n\n` +
     `${what}「直してほしい」のときは、直す点を理由に書いてください。\n\n` +

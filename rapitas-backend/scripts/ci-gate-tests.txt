@@ -774,3 +774,4 @@ routes/organization/goal-study-time.routes.test.ts
 services/goals/goal-stall-notice.pomodoro.test.ts
 # Workflow-mode stratified knowledge difference (task 2310).
 services/supervision/knowledge-reuse-stratified.test.ts
+services/workflow/screen-mock/screen-mock-result-question.no-screen-diff.test.ts

@@ -117,3 +117,5 @@ src/components/workflow/viewer/WorkflowQuestionContent.screen-result.test.tsx
 src/app/goals/_components/detail/__tests__/GoalStudyPanel.test.tsx
 src/app/tasks/[id]/components/__tests__/TaskStudyResultSection.test.tsx
 src/components/notifications/__tests__/NotificationBell.test.tsx
+src/components/workflow/ScreenMockResultCheck.diff.test.tsx
+src/components/workflow/ScreenMockResultDiff.contrast.test.ts
