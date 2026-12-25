@@ -26,6 +26,7 @@ import {
 import { digestQuestion, questionLines } from './status-questions';
 import { bounces, ci } from './status-answer-metrics';
 import { inquireStatus } from './status-inquiry';
+import { dailyReport, unreadNotices } from './status-notices';
 import {
   CYCLE_LOG_UNAVAILABLE,
   DAY_MS,
@@ -87,7 +88,13 @@ async function running(
     }
     return { lines, ...(notes.length ? { notes } : {}) };
   });
-  return [slots, await awaitingCi(source, themes), await awaitingApproval(source, themes)];
+  return [
+    slots,
+    await awaitingCi(source, themes),
+    await awaitingApproval(source, themes),
+    await unreadNotices(source),
+    await dailyReport(source),
+  ];
 }
 
 async function oneTask(
