@@ -32,7 +32,13 @@ describe('実行状況の回答の承認待ち', () => {
       ],
     });
 
-    expect(answer.sections.map((s) => s.key)).toEqual(['slots', 'awaitingCi', 'awaitingApproval']);
+    expect(answer.sections.map((s) => s.key)).toEqual([
+      'slots',
+      'awaitingCi',
+      'awaitingApproval',
+      'unreadNotices',
+      'dailyReport',
+    ]);
     // ago(60) = 2026-11-29T02:00Z = 11:00 JST.
     expect(section?.lines).toEqual([
       '承認待ち: #1664 計画1664 — 計画の作り直しが上限（11-29 11:00 から）',

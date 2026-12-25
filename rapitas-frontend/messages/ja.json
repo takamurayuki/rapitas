@@ -7731,7 +7731,9 @@
         "questions": "回答待ちの質問",
         "ci": "CI の結果",
         "bounces": "最近の差し戻し",
-        "bounceRate": "段階1つあたりの差し戻し"
+        "bounceRate": "段階1つあたりの差し戻し",
+        "unreadNotices": "未読の知らせ",
+        "dailyReport": "今日の日報"
       }
     },
     "reply": {
@@ -7911,6 +7913,13 @@
     "tabMock": "選んだ案",
     "light": "明るい",
     "dark": "暗い",
+    "diffTitle": "変わったコード（基点からの差分）",
+    "diffFiles": "変更したファイル",
+    "diffLabel": "差分",
+    "diffLoading": "差分を読み込んでいます",
+    "diffTruncated": "先頭の3000行までを表示しています。{count}行は省略しました。",
+    "diffError": "差分を読み込めませんでした。見ていない差分は承認できないので「このとおりでよい」は選べません。「直してほしい」は理由を書けば送れます。",
+    "okNeedsDiff": "このとおりでよい（差分を見るまで選べません）",
     "imageMissing": "画像がありません",
     "ok": "このとおりでよい",
     "fix": "直してほしい",

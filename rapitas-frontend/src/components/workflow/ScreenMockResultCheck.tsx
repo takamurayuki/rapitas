@@ -4,7 +4,8 @@
  *
  * Result check (#1978): shows the image of the finished screen or the chosen mock, one at a time
  * at full width (#2248), and sends 「このとおりでよい」 or 「直してほしい」+reason straight away, with
- * no confirm dialog. Without a chosen mock (#2056) there are no tabs, only the image.
+ * no confirm dialog. Without a chosen mock (#2056) there are no tabs, only the image. A view with
+ * `diffUrl` shows the code diff in place of the image (#2311).
  * Not responsible for reading the question (screen-mock-result-payload) or for posting the answer.
  * NOTE: The image is a plain <img> OUTSIDE the mock frame; the frame itself is never changed.
  */
@@ -13,6 +14,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { API_BASE_URL } from '@/utils/api';
 import { ScreenMockFrame } from './ScreenMockFrame';
+import {
+  ScreenMockResultDiff,
+  useScreenResultDiff,
+  type ResultDiffState,
+} from './ScreenMockResultDiff';
 import { ScreenMockResultTabs, type ResultTab } from './ScreenMockResultTabs';
 import type { ScreenResultBlockReason, ScreenResultView } from './screen-mock-result-payload';
 import type { StructuredSelection } from './workflow-question-utils';
@@ -63,13 +69,20 @@ function Check({
 
   // NOTE: String.prototype.trim also strips U+3000, which the backend trim() treats as blank.
   const trimmed = reason.trim();
-  const { imageUrl } = view;
+  const { imageUrl, diffUrl } = view;
+  const diff = useScreenResultDiff(diffUrl);
+  // NOTE: Seen means THIS load succeeded and was on screen (it can finish behind the mock tab).
+  // Remembering the result, not the url, keeps an earlier load from approving a reload.
+  const [shownDiff, setShownDiff] = useState<ResultDiffState>();
+  if (diff.status === 'ok' && tab === 'result' && shownDiff !== diff) setShownDiff(diff);
+  const diffUnseen = !!diffUrl && (diff.status !== 'ok' || shownDiff !== diff);
   const lightStatus = imageUrl === null ? null : (status[imageUrl] ?? 'loading');
   // Not "ok" while the image is loading or, with a mock, when it failed: a person must not
   // approve what they never saw.
   // NOTE: Without a mock the person checks the real screen, so a failed image counts as no image.
   const noImageNeeded = lightStatus === null || (view.html === null && lightStatus === 'error');
-  const canOk = (noImageNeeded || lightStatus === 'ok') && !submitting;
+  const seen = diffUrl ? !diffUnseen : noImageNeeded || lightStatus === 'ok';
+  const canOk = seen && !submitting;
   const canFix = trimmed.length > 0 && !submitting;
 
   const send = (answer: string, key: string) => {
@@ -82,7 +95,9 @@ function Check({
   const activeUrl = dark && view.darkImageUrl ? view.darkImageUrl : imageUrl;
   const activeStatus = activeUrl === null ? 'error' : (status[activeUrl] ?? 'loading');
 
-  const imageArticle = (
+  const resultArticle = diffUrl ? (
+    <ScreenMockResultDiff state={diff} />
+  ) : (
     <article className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
       <h3 className="mb-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
         {t('imageTitle')}
@@ -153,7 +168,7 @@ function Check({
     <div className="flex flex-col gap-3" data-testid="screen-mock-result-check">
       <section className="flex flex-col gap-2">
         {view.html === null ? (
-          imageArticle
+          resultArticle
         ) : (
           <>
             <ScreenMockResultTabs tab={tab} onSelect={setTab} ids={ids} />
@@ -164,7 +179,7 @@ function Check({
               aria-labelledby={ids.result.tab}
               hidden={tab !== 'result'}
             >
-              {imageArticle}
+              {resultArticle}
             </div>
             <div
               role="tabpanel"
@@ -193,7 +208,7 @@ function Check({
           onClick={() => send(t('ok'), OK_KEY)}
           className={`${BTN} border-zinc-200 bg-white text-zinc-800 hover:border-indigo-300 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100`}
         >
-          {t('ok')}
+          {t(diffUnseen && diff.status !== 'loading' ? 'okNeedsDiff' : 'ok')}
         </button>
         <button
           type="button"

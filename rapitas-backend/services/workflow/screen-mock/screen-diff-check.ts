@@ -22,7 +22,7 @@ const log = createLogger('screen-diff-check');
  * read from, for a caller that looks closer (#2299).
  */
 export type ScreenDiff =
-  | { kind: 'none' }
+  | { kind: 'none'; dir?: string; base?: string }
   | { kind: 'screen'; files: string[]; dir?: string; base?: string }
   | { kind: 'unreadable' };
 
@@ -83,7 +83,7 @@ export async function checkScreenDiff(taskId: number): Promise<ScreenDiff> {
       ...(await gitPaths(dir, 'ls-files --others --exclude-standard -z')),
     ];
     const files = [...new Set(screenFilesOf(changed))];
-    return files.length > 0 ? { kind: 'screen', files, dir, base } : { kind: 'none' };
+    return files.length > 0 ? { kind: 'screen', files, dir, base } : { kind: 'none', dir, base };
   } catch (err) {
     log.warn({ err, taskId }, '[screen-diff] the diff could not be read');
     return { kind: 'unreadable' };
