@@ -54,6 +54,7 @@ export const CI_WAIT_CONTINUING_CAUSES: string[] = [
   'auto_merge_update_branch_attempted',
   'auto_merge_env_failure_rerun',
   'auto_merge_cancelled_rerun',
+  'auto_merge_conflict_local_merged',
 ];
 
 /** Every cause a "is the task waiting for CI?" reader skips: record-only plus continuing. */
