@@ -27,7 +27,21 @@ const runPhaseCriticGate = mock(async (p: { newStatus?: string }) => ({
 }));
 mock.module('../../routes/workflow/handlers/file-save/critic-gate', () => ({ runPhaseCriticGate }));
 
+// The critique held back for a criteria rewrite reports through this callback.
+let deferredRejection: { rolledBackTo: string } | null = null;
+mock.module('./research-criteria-review', () => ({
+  settleCriteriaFromResearch: async (
+    _taskId: number,
+    _md: string,
+    onCriticRejected?: (r: { rolledBackTo: string }) => void,
+  ) => {
+    if (deferredRejection) onCriticRejected?.(deferredRejection);
+    return false;
+  },
+}));
+
 const { executeCLIAgent } = await import('./workflow-cli-executor');
+const { runPhaseEpilogue } = await import('./workflow-cli-executor-epilogue');
 
 const advanceWorkflow = (): Promise<WorkflowAdvanceResult> =>
   Promise.resolve({ success: true, role: 'implementer', status: 'verify_done' });
@@ -48,6 +62,7 @@ beforeEach(() => {
   resetWfMockState();
   runPhaseCriticGate.mockClear();
   gateOutcome = { criticRejection: null };
+  deferredRejection = null;
 });
 
 describe('harvested research/plan go through the phase critic (#1303)', () => {
@@ -78,6 +93,21 @@ describe('harvested research/plan go through the phase critic (#1303)', () => {
       nextStatus: 'research_done',
     });
     expect(result.status).toBe('draft');
+  });
+
+  test('reports a deferred rejection as the phase status', async () => {
+    wf.readWorkflowFileImpl = async () => '# Research';
+    deferredRejection = { rolledBackTo: 'draft' };
+    const result = await runPhaseEpilogue({
+      taskId: 1,
+      transition: { role: 'researcher', outputFile: 'research', nextStatus: 'research_done' },
+      session: { id: 42 },
+      result: { success: true, output: '' },
+      resolvedWorktreePath: null,
+      language: 'ja',
+      phaseStartedAt: new Date(),
+    });
+    expect(result.phaseStatus).toBe('draft');
   });
 
   test('a status the HTTP save already advanced is not judged twice', async () => {

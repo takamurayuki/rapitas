@@ -53,6 +53,11 @@ import {
   recordTaskFitJudgement as recordJudgement,
   settleByPurpose,
 } from './task-fit/auto-split/task-fit-settle';
+import {
+  takeDeferredCritic,
+  type CriticRejection,
+  type DeferredCritic,
+} from './criteria-critic-deferral';
 
 export { CRITERIA_QUESTION_ID, reviewQuestion } from './research-criteria-question';
 
@@ -82,18 +87,36 @@ const db = prisma as unknown as CriteriaWriteDb;
  *
  * @param taskId - Task whose research.md was just saved / research.md を保存したタスク
  * @param researchMd - The saved research.md / 保存した調査結果
+ * @param onCriticRejected - Told when the critique held back for this report rejects it / 保留した批評の不合格通知
  * @returns True when the task was stopped for the person / 人の確認待ちにした場合 true
  */
 export async function settleCriteriaFromResearch(
   taskId: number,
   researchMd: string,
+  onCriticRejected?: (rejection: CriticRejection) => void,
 ): Promise<boolean> {
-  if (await settleCriteria(taskId, researchMd)) return true;
-  // #1913: a screen change is shown as mocks before the plan, after the other questions.
-  return settleScreenMockFromResearch(taskId, researchMd);
+  const deferred = takeDeferredCritic(taskId, researchMd);
+  try {
+    if (await settleCriteria(taskId, researchMd, deferred)) return true;
+    // NOTE: Every exit that asked nothing judges here, so a failed question or an
+    // error cannot leave the report unjudged (task 2308).
+    const rejection = await deferred?.run();
+    if (rejection) {
+      onCriticRejected?.(rejection);
+      return false;
+    }
+    // #1913: a screen change is shown as mocks before the plan, after the other questions.
+    return await settleScreenMockFromResearch(taskId, researchMd);
+  } finally {
+    deferred?.release();
+  }
 }
 
-async function settleCriteria(taskId: number, researchMd: string): Promise<boolean> {
+async function settleCriteria(
+  taskId: number,
+  researchMd: string,
+  deferred: DeferredCritic | null,
+): Promise<boolean> {
   try {
     const row = (await prisma.task.findUnique({
       where: { id: taskId },
@@ -117,11 +140,18 @@ async function settleCriteria(taskId: number, researchMd: string): Promise<boole
     const fit = extractTaskFit(researchMd);
     const exempt = isConflictResolutionTask(row);
     const auto = fit && !exempt ? await judgeAutoSplit(taskId, row.description, fit) : null;
+    // NOTE: Adopted before the critic so it reads the settled criteria; a rejected
+    // report must not be split from (task 2308).
+    if (system && revise) {
+      await adopt(row, criteria, revise);
+      if (await deferred?.run()) return false;
+    }
+    const criticPending: Record<string, unknown> = deferred ? { criticPending: true } : {};
     if (fit && auto && auto.decision.action !== 'legacy') {
       return await settleByPurpose(
         { taskId, fit, auto, revise: revise !== null, system },
         {
-          adoptRewrite: () => (revise ? adopt(row, criteria, revise) : Promise.resolve()),
+          adoptRewrite: () => Promise.resolve(), // adopted above, before the critic
           ask: (shown, stored, withRewrite) =>
             ask(
               row,
@@ -130,6 +160,7 @@ async function settleCriteria(taskId: number, researchMd: string): Promise<boole
               shown,
               stored,
               listOpenItems(researchMd),
+              criticPending,
             ),
         },
       );
@@ -156,7 +187,6 @@ async function settleCriteria(taskId: number, researchMd: string): Promise<boole
         ? recordTaskFitExempt(taskId, fit, unresolved)
         : recordJudgement(taskId, fit, when, unresolved);
     if (system) {
-      if (revise) await adopt(row, criteria, revise);
       const unresolved = stoppedFit ? await adoptTaskFitRecommendations(taskId, stoppedFit) : [];
       await note('adopted', unresolved);
       return await byFiles();
@@ -173,6 +203,7 @@ async function settleCriteria(taskId: number, researchMd: string): Promise<boole
     const shown = fitAsk?.shown ?? { sections: [], questions: [] };
     await ask(row, criteria, revise, shown, fitAsk?.stored ?? null, listOpenItems(researchMd), {
       // Judged after the answer, against the criteria it settles.
+      ...criticPending,
       ...(fileFit ? { fileFitPending: fileFit } : {}),
     });
     return true;

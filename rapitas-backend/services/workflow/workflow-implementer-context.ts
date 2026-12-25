@@ -16,6 +16,7 @@ import { buildIconPolicySection } from './workflow-icon-policy-context';
 import { buildHypothesisContext } from './workflow-hypothesis-context';
 import { buildCaseContext } from './workflow-case-context';
 import { buildCriticLessonsSection } from './phase-critic';
+import { buildCriticExhaustedFeedback } from './phase-critic/phase-critic-gate.context';
 import { recordContextMetrics } from './workflow-context-metrics';
 import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-section';
 import { budgetSection, resolveBudgetMode } from './workflow-context-budget';
@@ -176,6 +177,9 @@ export async function buildImplementerContext(
   if (plan) {
     ctx += sections.add('plan', buildPlanSection(texts.planHeader, plan, language));
   }
+  // Task 2308: plan issues the critic let through at its retry limit.
+  const unresolved = await buildCriticExhaustedFeedback(taskId, 'plan', language);
+  if (unresolved) ctx += sections.add('criticExhausted', `\n\n${unresolved}`);
   // NOTE: Added even without a plan or table — the "no table" notice tells the
   // implementer to list the boundaries itself instead of skipping them.
   ctx += sections.add('boundary', `\n\n${implementerBoundarySection(plan, language)}`);

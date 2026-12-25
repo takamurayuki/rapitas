@@ -767,3 +767,6 @@ services/system/log-health-check.mojibake.test.ts
 routes/tasks/core/task-mutation-routes.cancel-stops-agents.test.ts
 services/workflow/workflow-runner-plan-approval.cancelled.test.ts
 routes/agents/crud/agent-session-router.cancelled.test.ts
+services/workflow/criteria-critic-deferral.test.ts
+routes/workflow/handlers/resume/criteria-review-route.critic.test.ts
+services/workflow/workflow-implementer-context.exhausted.test.ts
