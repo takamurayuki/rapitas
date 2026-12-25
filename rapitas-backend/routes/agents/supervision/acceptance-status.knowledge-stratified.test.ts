@@ -55,6 +55,8 @@ const { handleGetAcceptanceStatus } = await import('./supervision-handlers');
 const { refreshAcceptanceSnapshot } = await import('../../../services/supervision');
 const { evaluateAndRecordKnowledgeReuse } =
   await import('../../../services/supervision/knowledge-reuse-evaluator');
+const { readLatestKnowledgeReuseEval, recordKnowledgeReuseEval } =
+  await import('../../../services/supervision/knowledge-reuse-comparison');
 
 /** Seeds `total` tasks of one mode and group, the first `successes` of them bounce-free. */
 function seedGroup(mode: string, withCase: boolean, successes: number, total: number): void {
@@ -135,6 +137,14 @@ describe('GET /agents/supervision/acceptance-status stratified knowledge compari
     expect(body.denominators.knowledgeEffectSize).toBe(0.15);
     expect(body.denominators.knowledgeStratifiedEffectSize).toBeNull();
     expect(body.denominators.knowledgeStrataUsed).toBeNull();
+
+    const { latest } = await readLatestKnowledgeReuseEval();
+    expect(latest?.stratifiedEffectSize).toBeNull();
+    expect(latest?.strataUsed).toBeNull();
+
+    // strataUsed 0 (no usable stratum) must survive the round trip, unlike "not computed".
+    await recordKnowledgeReuseEval({ ...latest!, stratifiedEffectSize: null, strataUsed: 0 });
+    expect((await readLatestKnowledgeReuseEval()).latest?.strataUsed).toBe(0);
   });
 
   test('records nothing when the workflow-mode read fails', async () => {
