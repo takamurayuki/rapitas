@@ -87,6 +87,7 @@ async function addTask(
     files?: string[];
     plan?: boolean;
     completedAt?: Date;
+    updatedAt?: Date;
   } = {},
 ): Promise<number> {
   const id = nextTaskId++;
@@ -97,6 +98,7 @@ async function addTask(
       title: opts.title ?? UNRELATED,
       status: opts.status ?? 'done',
       completedAt: opts.completedAt ?? new Date('2026-12-01T00:00:00Z'),
+      ...(opts.updatedAt ? { updatedAt: opts.updatedAt } : {}),
     },
   });
   if (opts.files) await addFile(id, 'research', research(opts.files));
@@ -252,5 +254,190 @@ describe('buildCaseContext with planned files (real SQLite)', () => {
     });
 
     expect(await run(current)).toBe('');
+  });
+});
+
+type Entry = (taskId: number) => Promise<string>;
+
+const PROBE = { title: CURRENT, description: null };
+
+const ENTRIES: Record<string, Entry> = {
+  implementer: (id) =>
+    buildImplementerContext(
+      id,
+      PROBE,
+      'ja',
+      'lightweight',
+      'TASK_INFO',
+      { leadWithPlan: 'L', leadNoPlan: 'L', constraints: 'C', researchHeader: 'R' } as never,
+      'QF',
+      'STYLE',
+    ),
+  planner: (id) =>
+    buildPlannerContext(
+      id,
+      PROBE,
+      'ja',
+      'standard',
+      'TASK_INFO',
+      { researchHeader: 'R', instruction: 'I', premortem: 'P', selfContainment: 'S' } as never,
+      'QF',
+      'STYLE',
+    ),
+};
+
+const OVERLAP_60 = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/e.ts'];
+const OLD = new Date('2026-01-01T00:00:00Z');
+const newer = (n: number) => new Date(Date.UTC(2026, 5, 1, 0, n));
+
+async function addFillers(theme: number, count: number, opts: Parameters<typeof addTask>[1] = {}) {
+  for (let n = 0; n < count; n++) await addTask(theme, { ...opts, completedAt: newer(n) });
+}
+
+/** Counterexamples of the entry points: each returns the only task that may be injected. */
+const COUNTEREXAMPLES: Array<[string, (theme: number) => Promise<number>]> = [
+  [
+    'only the oldest of 81 matches by files',
+    async (theme) => {
+      const oldest = await addTask(theme, { files: OVERLAP_50, completedAt: OLD });
+      await addFillers(theme, 80);
+      return oldest;
+    },
+  ],
+  [
+    'only the oldest of 100 matches by title',
+    async (theme) => {
+      const oldest = await addTask(theme, { title: TITLE_30, completedAt: OLD });
+      await addFillers(theme, 99);
+      return oldest;
+    },
+  ],
+  [
+    'the 80 newest matches lack a plan and only an older match has one',
+    async (theme) => {
+      const older = await addTask(theme, { files: OVERLAP_50, completedAt: OLD });
+      await addFillers(theme, 80, { files: OVERLAP_50, plan: false });
+      return older;
+    },
+  ],
+  [
+    'no title matches and only files match',
+    async (theme) => {
+      await addTask(theme, { files: ['src/z.ts'] });
+      return addTask(theme, { files: OVERLAP_50, completedAt: OLD });
+    },
+  ],
+  [
+    'only the oldest of 100 has file similarity 0.4',
+    async (theme) => {
+      const oldest = await addTask(theme, { files: OVERLAP_40, completedAt: OLD });
+      await addFillers(theme, 99, { files: ['src/z.ts'] });
+      return oldest;
+    },
+  ],
+  [
+    'file similarity 0.6 competes with title similarity 0.3',
+    async (theme) => {
+      await addTask(theme, { title: TITLE_30, completedAt: newer(1) });
+      return addTask(theme, { files: OVERLAP_60, completedAt: OLD });
+    },
+  ],
+];
+
+const candidateReads = () =>
+  batchReads().filter((op) => {
+    const where = (op.args as { where?: { taskId?: { in?: number[] } } }).where;
+    return Array.isArray(where?.taskId?.in);
+  });
+
+for (const [entryName, entry] of Object.entries(ENTRIES)) {
+  describe(`${entryName} entry point: counterexamples`, () => {
+    test.each(COUNTEREXAMPLES)('%s', async (_name, seed) => {
+      const theme = await newTheme();
+      const current = await addCurrent(theme);
+      const expected = await seed(theme);
+      takeOperations();
+
+      const context = await entry(current);
+
+      expect(context.match(/類似の解決済みタスク #\d+/g)).toEqual([
+        `類似の解決済みタスク #${expected}`,
+      ]);
+      expect(candidateReads()).toHaveLength(1);
+    });
+  });
+}
+
+describe('buildCaseContext candidate data (real SQLite)', () => {
+  test.each([
+    ['truncated', '```json task-fit\n{"plannedFiles":["src/a.ts","src/b.ts"\n```\n'],
+    ['trailing comma', '```json task-fit\n{"plannedFiles":["src/a.ts","src/b.ts",]}\n```\n'],
+  ])('ignores %s task-fit JSON but keeps the other candidates', async (_name, broken) => {
+    const theme = await newTheme();
+    const current = await addCurrent(theme);
+    const bad = await addTask(theme, { completedAt: newer(2) });
+    await addFile(bad, 'research', broken);
+    const good = await addTask(theme, { files: OVERLAP_40 });
+
+    const section = await run(current);
+
+    expect(section).toContain(`#${good}:`);
+    expect(section).not.toContain(`#${bad}:`);
+  });
+
+  test('judges a candidate with broken task-fit JSON by its title', async () => {
+    const theme = await newTheme();
+    const current = await addCurrent(theme);
+    const bad = await addTask(theme, { title: TITLE_30 });
+    await addFile(bad, 'research', '```json task-fit\n{"plannedFiles":\n```\n');
+
+    expect(await run(current)).toContain(`#${bad}:`);
+  });
+
+  test('prefers the newer completion on equal score', async () => {
+    const theme = await newTheme();
+    const current = await addCurrent(theme);
+    // Creation order and updatedAt both point the other way.
+    const newerDone = await addTask(theme, {
+      files: OVERLAP_50,
+      completedAt: newer(5),
+      updatedAt: OLD,
+    });
+    const olderDone = await addTask(theme, {
+      files: OVERLAP_50,
+      completedAt: OLD,
+      updatedAt: newer(9),
+    });
+
+    const section = await run(current);
+
+    expect(section).toContain(`#${newerDone}:`);
+    expect(section).not.toContain(`#${olderDone}:`);
+  });
+
+  test('counts files listed only in purposes', async () => {
+    const theme = await newTheme();
+    const current = await addCurrent(theme);
+    const candidate = await addTask(theme);
+    const fit = {
+      plannedFiles: ['src/a.ts'],
+      purposes: [
+        {
+          id: 'p1',
+          title: 't',
+          scope: 's',
+          files: ['./src/a.ts', 'src/b.ts'],
+          acceptanceCriteria: ['c'],
+          dependsOn: [],
+        },
+      ],
+    };
+    await addFile(candidate, 'research', `\`\`\`json task-fit\n${JSON.stringify(fit)}\n\`\`\`\n`);
+
+    const section = await run(current);
+
+    // Union {a,b} against {a,b,c,d}: 50%, where plannedFiles alone would give 25%.
+    expect(section).toContain(`#${candidate}:`);
+    expect(section).toContain('類似度 50%');
   });
 });
