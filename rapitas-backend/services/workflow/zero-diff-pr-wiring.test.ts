@@ -479,12 +479,21 @@ test('CLI の PR 未作成処理はブロック理由を遷移1件に記録す�
   });
 });
 
+const unknown = async () => JSON.stringify({ ...openPr, mergeable: 'UNKNOWN' });
+
+// 各経路は実時間の5秒待ちを2回挟む(本文検証と完了直前)。
 test('UNKNOWN の直後でも CLI の本文検証が通過する', async () => {
-  const unknown = async () => JSON.stringify({ ...openPr, mergeable: 'UNKNOWN' });
   gh.mockImplementationOnce(unknown);
   const params = await prepareCli();
-  gh.mockImplementationOnce(unknown); // 完了直前の確認
+  gh.mockImplementationOnce(unknown);
   expect(await resolveVerifyPhaseStatus(params)).toBe('completed');
-  gh.mockImplementationOnce(unknown); // HTTP 保存の本文検証
-  expect(await put((await fixture()).task.id)).toMatchObject({ workflowStatus: 'completed' });
-}, 25_000); // 本番の入口は実時間の5秒待ちを3回挟む
+}, 15_000);
+
+test('UNKNOWN の直後でも HTTP 保存は完了直前まで通過する', async () => {
+  const { task } = await fixture();
+  gh.mockImplementationOnce(unknown)
+    .mockImplementationOnce(async () => JSON.stringify(openPr))
+    .mockImplementationOnce(unknown); // 3回目が完了直前の確認
+  expect(await put(task.id)).toMatchObject({ workflowStatus: 'completed' });
+  expect(gh).toHaveBeenCalledTimes(4);
+}, 15_000);
