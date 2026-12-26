@@ -98,6 +98,16 @@ describe('Header agent menu', () => {
     expect(linkTo(SUPERVISION)).toBe('/agents/supervision');
   });
 
+  it('no nav item points to /agents/pareto', () => {
+    mockHeader = headerState(AGENT_OPEN);
+    render(<Header />);
+
+    const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
+    // Guards against passing while the agent menu is not drawn at all.
+    expect(hrefs).toContain('/agents/growth');
+    expect(hrefs).not.toContain('/agents/pareto');
+  });
+
   it('非表示から表示に変わっても2項目を出す', () => {
     mockHeader = headerState(AGENT_OPEN, { hideHeader: true });
     const { rerender } = render(<Header />);
