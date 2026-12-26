@@ -102,8 +102,18 @@ const LAST_ERROR_TOKEN_RES: RegExp[] = [
 // allowed), or an optional auth scheme plus one word, so "token: Basic x" and
 // password="a b" lose the whole value. The name may be quoted ("api_key": …).
 // The name stays; only the value is replaced.
-const LAST_ERROR_NAMED_VALUE_RE =
-  /\b([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))(["']?\s*[=:]\s*)(?:"[^"\n]*"|'[^'\n]*'|(?:(?:Bearer|Basic|Token|Digest)\s+)?[^\s"'&,;]+)/gi;
+// NOTE: after a scheme the value may itself be name=value pairs
+// ('Token token="x"', 'Digest username="u", response="x"'). With only a bare
+// word there, "token=" was taken as the value and the quoted secret was left
+// (fix3, rereview2 must-fix), so every comma-joined pair is taken whole.
+const QUOTED = String.raw`"[^"\n]*"|'[^'\n]*'`;
+const BARE = String.raw`[^\s"'&,;]+`;
+const SCHEME_PARAM = String.raw`[A-Za-z0-9_-]+\s*=\s*(?:${QUOTED}|${BARE})`;
+const SCHEME_VALUE = String.raw`(?:Bearer|Basic|Token|Digest)\s+(?:${SCHEME_PARAM}(?:\s*,\s*${SCHEME_PARAM})*|${QUOTED}|${BARE})`;
+const LAST_ERROR_NAMED_VALUE_RE = new RegExp(
+  String.raw`\b([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))(["']?\s*[=:]\s*)(?:${QUOTED}|${SCHEME_VALUE}|${BARE})`,
+  'gi',
+);
 
 /** The last error with secret-shaped values replaced, before any cut. */
 function maskLastError(text: string): string {

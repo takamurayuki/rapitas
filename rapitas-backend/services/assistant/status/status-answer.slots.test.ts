@@ -167,6 +167,34 @@ describe('最終エラー', () => {
     expect(lines[0]).toContain('[REDACTED]');
   });
 
+  // fix3 (rereview2 must-fix): after an auth scheme, a name=value pair was cut
+  // at its opening quote ("Token token=" taken as the value) and left the secret.
+  test.each([
+    ['Token token="…"', 'GET /x Authorization: Token token="abcdef123456" 401', 'abcdef123456'],
+    ['Token token=…', 'GET /x Authorization: Token token=abcdef123456 401', 'abcdef123456'],
+    ["Token token='…'", "api token: Token token='abcdef123456' denied", 'abcdef123456'],
+    ['Token token = "…"', 'Authorization: Token token = "abcdef123456" bad', 'abcdef123456'],
+    ['Token token="空白入り"', 'Authorization: Token token="abc def123456" bad', 'def123456'],
+    ['Bearer "…"', 'Authorization: Bearer "abcdef123456" rejected', 'abcdef123456'],
+    [
+      'Digest の名前つき値の並び',
+      'Authorization: Digest username="bob", nonce="n0nce99", response="abcdef123456" 401',
+      'abcdef123456',
+    ],
+  ])('認証方式の後の名前つき値 %s も伏せる', async (_label, lastError, secret) => {
+    const lines = await slotLines({ themes: [theme({ lastError })], tasks: both });
+    expect(lines[0]).not.toContain(secret);
+    expect(lines[0]).toContain('[REDACTED]');
+  });
+
+  test('認証方式の値を伏せても、後ろの文は残す', async () => {
+    const lines = await slotLines({
+      themes: [theme({ lastError: 'Authorization: Token token="abcdef123456", retry later' })],
+      tasks: both,
+    });
+    expect(lines[0]).toContain('Authorization: [REDACTED], retry later');
+  });
+
   test.each([
     'max_tokens: 8192 exceeded; tokens used 9000',
     'password reset required before push',
