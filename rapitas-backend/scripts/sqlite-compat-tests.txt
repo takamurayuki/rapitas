@@ -275,3 +275,5 @@ services/tenancy/workspace-upsert-in-transaction.test.ts
 services/goals/goal-companion-exam.sqlite.test.ts
 services/workflow/workflow-case-context.files.sqlite.test.ts
 services/assistant/status/status-prisma-source.notices.sqlite.test.ts
+services/tenancy/child-workspace-parents.sqlite.test.ts
+services/agents/orchestrator/log-chunk-manager-workspace.sqlite.test.ts
