@@ -1195,7 +1195,7 @@ services/tenancy/parent-workspace.test.ts
 services/tenancy/workspace-backfill.subtasks.test.ts
 services/tenancy/workspace-request-wrapper.test.ts
 services/usage-budget/usage-budget-math.test.ts
-services/usage-budget/usage-budget-notify.test.ts
+-services/usage-budget/usage-budget-notify.test.ts
 services/usage-budget/usage-budget-service.test.ts
 services/usage-budget/usage-budget-store.test.ts
 services/workflow/__tests__/ci-wait-predicate-substitution.test.ts
