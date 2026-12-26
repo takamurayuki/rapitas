@@ -71,7 +71,14 @@ export function createPrismaStatusSource(): StatusSource {
       const rows = await prisma.themeAutoRun.findMany({
         // An idle theme holds no slot; a currentTaskId it kept is a leftover.
         where: { status: { not: 'idle' } },
-        select: { themeId: true, currentTaskId: true, companionTasksJson: true },
+        select: {
+          themeId: true,
+          status: true,
+          processedCount: true,
+          lastError: true,
+          currentTaskId: true,
+          companionTasksJson: true,
+        },
         orderBy: { themeId: 'asc' },
       });
       if (rows.length === 0) return [];
@@ -82,6 +89,9 @@ export function createPrismaStatusSource(): StatusSource {
       return rows.map((r) => ({
         themeId: r.themeId,
         themeName: themes.find((t) => t.id === r.themeId)?.name ?? `#${r.themeId}`,
+        status: r.status,
+        processedCount: r.processedCount,
+        lastError: r.lastError,
         currentTaskId: r.currentTaskId,
         companionTaskIds: parseCompanions(r.companionTasksJson).map((c) => c.taskId),
       }));

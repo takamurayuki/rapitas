@@ -37,6 +37,8 @@ import {
   reasonOf,
   section,
   taskLabel,
+  themeHeading,
+  themeSummaryLine,
   type StatusAnswer,
   type StatusSection,
 } from './status-sections';
@@ -72,18 +74,22 @@ async function running(
         ...(theme.currentTaskId ? [theme.currentTaskId] : []),
         ...theme.companionTaskIds,
       ];
-      if (order.length === 0) lines.push(`テーマ「${theme.themeName}」: 枠は空いています`);
+      // NOTE: every line carries the theme's status (nav85): without it a paused
+      // theme's slots read exactly like a running one's.
+      const head = themeHeading(theme);
+      lines.push(themeSummaryLine(theme));
+      if (order.length === 0) lines.push(`${head}: 枠は空いています`);
       for (const [i, id] of order.entries()) {
         const t = tasks.find((x) => x.id === id);
         const slot = i === 0 && theme.currentTaskId ? '先頭' : `${i + 1}件目`;
         if (!t) {
-          lines.push(`テーマ「${theme.themeName}」${slot}: #${id}（タスクが見つかりません）`);
+          lines.push(`${head}${slot}: #${id}（タスクが見つかりません）`);
           continue;
         }
         const holds = await describeHolds(source, t, events);
         notes.push(...holds.failed.map((f) => failedReadNote(t.id, f)));
         const why = holds.reasons.map(holdLine).join(' / ');
-        lines.push(`テーマ「${theme.themeName}」${slot}: ${taskLabel(t)}${why ? ` — ${why}` : ''}`);
+        lines.push(`${head}${slot}: ${taskLabel(t)}${why ? ` — ${why}` : ''}`);
       }
     }
     return { lines, ...(notes.length ? { notes } : {}) };

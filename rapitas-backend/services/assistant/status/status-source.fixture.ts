@@ -13,6 +13,7 @@ import type {
   StatusSource,
   StatusTask,
   StatusTransition,
+  ThemeSlots,
 } from './status-source';
 import type { answerStatus } from './status-answer';
 
@@ -34,7 +35,23 @@ export function task(id: number, patch: Partial<StatusTask> = {}): StatusTask {
   };
 }
 
+/** The running theme every fixture holds unless `themes` replaces it. */
+export function theme(patch: Partial<ThemeSlots> = {}): ThemeSlots {
+  return {
+    themeId: 1,
+    themeName: 'rapitas',
+    status: 'running',
+    processedCount: 0,
+    lastError: null,
+    currentTaskId: 1600,
+    companionTaskIds: [1601],
+    ...patch,
+  };
+}
+
 export interface Fixture {
+  /** The active auto-runs; one running theme holding 1600 and 1601 when omitted. */
+  themes?: ThemeSlots[];
   tasks?: StatusTask[];
   transitions?: StatusTransition[];
   events?: CycleEvent[] | null;
@@ -58,9 +75,7 @@ export function source(f: Fixture = {}): StatusSource {
   const tasks = f.tasks ?? [];
   return {
     now: () => NOW,
-    listActiveThemes: async () => [
-      { themeId: 1, themeName: 'rapitas', currentTaskId: 1600, companionTaskIds: [1601] },
-    ],
+    listActiveThemes: async () => f.themes ?? [theme()],
     getTasks: async (ids) => {
       if (f.failTasks) throw new Error('db down');
       return tasks.filter((t) => ids.includes(t.id));

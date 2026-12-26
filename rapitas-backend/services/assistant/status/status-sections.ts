@@ -7,8 +7,9 @@
  */
 import type { StatusFocus } from './status-intent';
 import { MAX_TRANSITIONS } from './status-source';
-import type { StatusSource, StatusTask, StatusTransition } from './status-source';
+import type { StatusSource, StatusTask, StatusTransition, ThemeSlots } from './status-source';
 import { getGithubOutageSnapshot } from '../../workflow/github-outage/state';
+import { maskStringValue } from '../../observability/decision-trace/mask';
 
 export type StatusSectionKey =
   | 'slots'
@@ -66,6 +67,44 @@ export const DIRECTION_TEXT = {
 /** "#id 題名（段階: x）". */
 export function taskLabel(t: StatusTask): string {
   return `#${t.id} ${t.title}（状態: ${t.status} / 段階: ${t.workflowStatus ?? 'なし'}）`;
+}
+
+/** How each ThemeAutoRun status reads. An unknown value is shown as it is. */
+const THEME_STATUS_LABELS: Record<string, string> = {
+  running: '実行中',
+  paused: '一時停止中',
+  stopping: '停止処理中',
+};
+
+/** Most characters of a theme's last error a slots line shows (the same cut as `reasonOf`). */
+export const LAST_ERROR_MAX_CHARS = 120;
+
+/**
+ * "テーマ「名前」（一時停止中）" — the prefix of every slots line of a theme, so
+ * a paused theme never reads as a running one, not even on an empty slot.
+ *
+ * @param theme - The theme's auto-run / テーマの自動実行
+ * @returns The prefix / 行の頭
+ */
+export function themeHeading(theme: Pick<ThemeSlots, 'themeName' | 'status'>): string {
+  const label = THEME_STATUS_LABELS[theme.status] ?? `状態: ${theme.status}`;
+  return `テーマ「${theme.themeName}」（${label}）`;
+}
+
+/**
+ * The theme's own line: processed count, and the last error when there is one.
+ *
+ * @param theme - The theme's auto-run / テーマの自動実行
+ * @returns One line / 1行
+ */
+export function themeSummaryLine(theme: ThemeSlots): string {
+  // NOTE: masked before the cut, as status-inquiry does: a cut secret no longer matches.
+  const error = maskStringValue(theme.lastError ?? '')
+    .masked.replace(/\s+/g, ' ')
+    .trim();
+  const shown =
+    error.length > LAST_ERROR_MAX_CHARS ? `${error.slice(0, LAST_ERROR_MAX_CHARS)}…` : error;
+  return `${themeHeading(theme)}: 処理済み ${theme.processedCount}件${shown ? ` — 最終エラー: ${shown}` : ''}`;
 }
 
 export function reasonOf(metadata: string | null): string {

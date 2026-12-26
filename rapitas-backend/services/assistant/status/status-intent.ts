@@ -56,6 +56,19 @@ const TASK_STATUS_RE =
   /(なぜ|なんで|止ま|状況|状態|進捗|どうなって|どう\?|どこまで|(何|なに)を?(して|やって)(る|た|ます|い(る|た|ます))|(何|なに)に(詰ま|つま))/;
 const RUNNING_RE =
   /((いま|今|現在).*(動いて|実行中|走って|進んで|状況|状態))|何が動いて|動いているもの|実行中のタスク|タスクの状況/;
+// nav85: "自動実行の状況は？" — the auto-run named together with a word that asks how it is.
+const AUTO_RUN_STATUS_RE = /状況|状態|どうなって|進捗|動いて|止まって/;
+// NOTE: imperatives and how-to wording STOP_RE and the other rules do not catch
+// ("自動実行の状況を見てストップ", "…状況画面を開いて"). They share the words but
+// ask for something else, so the sentence is left to the model rather than
+// answered as a status card — the rule stays narrow on purpose (design nav85 §4).
+const AUTO_RUN_NOT_STATUS_RE =
+  /ストップ|停止(して|させ|する|を)|中止|中断|再開|開始(して|する|を)|始めて|はじめて|開いて|ひらいて|開けて|閉じて|切り替|切りかえ|設定|有効|無効|オンに|オフに|どうやって|どこで|方法|やり方|仕組み/;
+
+/** Whether the sentence asks how the auto-run is doing (design nav85 §4). */
+function asksAutoRunStatus(s: string): boolean {
+  return s.includes('自動実行') && AUTO_RUN_STATUS_RE.test(s) && !AUTO_RUN_NOT_STATUS_RE.test(s);
+}
 
 /** The option key a reply names: "A で答えて" → "A". */
 function replyKey(text: string): string | null {
@@ -105,7 +118,9 @@ export function classifyByRule(text: string): RuleRoute | null {
   if (QUESTIONS_RE.test(s)) return { intent: 'status', focus: 'questions', taskId: null };
   if (BOUNCE_RE.test(s)) return { intent: 'status', focus: 'bounces', taskId: null };
   if (CI_RE.test(s)) return { intent: 'status', focus: 'ci', taskId: null };
-  if (RUNNING_RE.test(s)) return { intent: 'status', focus: 'running', taskId: null };
+  if (RUNNING_RE.test(s) || asksAutoRunStatus(s)) {
+    return { intent: 'status', focus: 'running', taskId: null };
+  }
   return null;
 }
 

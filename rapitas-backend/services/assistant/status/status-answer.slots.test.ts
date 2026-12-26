@@ -1,0 +1,148 @@
+/**
+ * status-answer slots tests (nav85)
+ *
+ * The auto-run's own state on the slots lines: the status label (実行中 /
+ * 一時停止中 / 停止処理中), the processed count and the last error. A paused
+ * theme must not read as a running one, also when its slots are empty or a
+ * slot's task is gone.
+ */
+import { describe, expect, test } from 'bun:test';
+import { answerStatus } from './status-answer';
+import { LAST_ERROR_MAX_CHARS } from './status-sections';
+import { source, task, theme } from './status-source.fixture';
+import type { Fixture } from './status-source.fixture';
+
+async function slotLines(f: Fixture): Promise<string[]> {
+  const a = await answerStatus(source(f), { focus: 'running', taskId: null });
+  const slots = a.sections.find((s) => s.key === 'slots');
+  expect(slots?.failed).toBeFalsy();
+  return slots?.lines ?? [];
+}
+
+const both = [task(1600), task(1601)];
+
+describe('テーマの状態ラベル', () => {
+  test.each([
+    ['running', '実行中'],
+    ['paused', '一時停止中'],
+    ['stopping', '停止処理中'],
+  ])('%s のテーマは全行に「%s」が付く', async (status, label) => {
+    const lines = await slotLines({ themes: [theme({ status })], tasks: both });
+    expect(lines.length).toBe(3);
+    for (const line of lines) expect(line).toContain(`テーマ「rapitas」（${label}）`);
+    expect(lines[1]).toContain('先頭: #1600');
+    expect(lines[2]).toContain('2件目: #1601');
+  });
+
+  test('知らない状態はそのままの値で出す（言い換えない）', async () => {
+    const lines = await slotLines({ themes: [theme({ status: 'warming' })], tasks: both });
+    expect(lines[0]).toContain('テーマ「rapitas」（状態: warming）');
+  });
+
+  test('枠が空いたテーマにも状態が出る', async () => {
+    const lines = await slotLines({
+      themes: [theme({ status: 'paused', currentTaskId: null, companionTaskIds: [] })],
+    });
+    expect(lines).toEqual([
+      'テーマ「rapitas」（一時停止中）: 処理済み 0件',
+      'テーマ「rapitas」（一時停止中）: 枠は空いています',
+    ]);
+  });
+
+  test('タスクが見つからない枠にも状態が出る', async () => {
+    const lines = await slotLines({ themes: [theme({ status: 'stopping' })], tasks: [] });
+    expect(lines).toEqual([
+      'テーマ「rapitas」（停止処理中）: 処理済み 0件',
+      'テーマ「rapitas」（停止処理中）先頭: #1600（タスクが見つかりません）',
+      'テーマ「rapitas」（停止処理中）2件目: #1601（タスクが見つかりません）',
+    ]);
+  });
+
+  test('テーマが複数なら各テーマの状態が別々に出る', async () => {
+    const lines = await slotLines({
+      themes: [
+        theme({ status: 'running', companionTaskIds: [] }),
+        theme({
+          themeId: 2,
+          themeName: 'docs',
+          status: 'paused',
+          currentTaskId: null,
+          companionTaskIds: [],
+        }),
+      ],
+      tasks: both,
+    });
+    expect(lines).toContain('テーマ「docs」（一時停止中）: 枠は空いています');
+    expect(lines.some((l) => l.startsWith('テーマ「rapitas」（実行中）先頭: #1600'))).toBe(true);
+  });
+});
+
+describe('処理済み件数', () => {
+  test('0件も「処理済み 0件」と出す（省かない）', async () => {
+    const lines = await slotLines({ themes: [theme({ processedCount: 0 })], tasks: both });
+    expect(lines[0]).toBe('テーマ「rapitas」（実行中）: 処理済み 0件');
+  });
+
+  test('件数はそのまま出す', async () => {
+    const lines = await slotLines({ themes: [theme({ processedCount: 12 })], tasks: both });
+    expect(lines[0]).toBe('テーマ「rapitas」（実行中）: 処理済み 12件');
+  });
+});
+
+describe('最終エラー', () => {
+  test('null なら最終エラーの文は出ない', async () => {
+    const lines = await slotLines({ themes: [theme({ lastError: null })], tasks: both });
+    expect(lines.join('\n')).not.toContain('最終エラー');
+  });
+
+  test('空白だけのエラーは無いものとして扱う', async () => {
+    const lines = await slotLines({ themes: [theme({ lastError: '  \n ' })], tasks: both });
+    expect(lines.join('\n')).not.toContain('最終エラー');
+  });
+
+  test('あれば本文を出す（改行は空白にまとめる）', async () => {
+    const lines = await slotLines({
+      themes: [theme({ status: 'paused', processedCount: 3, lastError: 'CI failed\n  on lint' })],
+      tasks: both,
+    });
+    expect(lines[0]).toBe(
+      'テーマ「rapitas」（一時停止中）: 処理済み 3件 — 最終エラー: CI failed on lint',
+    );
+  });
+
+  test(`長い本文は ${LAST_ERROR_MAX_CHARS} 文字で切り、切ったことを … で示す`, async () => {
+    const long = 'あ'.repeat(LAST_ERROR_MAX_CHARS + 30);
+    const lines = await slotLines({ themes: [theme({ lastError: long })], tasks: both });
+    const shown = lines[0].split('最終エラー: ')[1];
+    expect(shown).toBe(`${'あ'.repeat(LAST_ERROR_MAX_CHARS)}…`);
+  });
+
+  test('ちょうど上限の本文は切らない', async () => {
+    const exact = 'い'.repeat(LAST_ERROR_MAX_CHARS);
+    const lines = await slotLines({ themes: [theme({ lastError: exact })], tasks: both });
+    expect(lines[0].endsWith(`最終エラー: ${exact}`)).toBe(true);
+  });
+
+  test('秘密らしい値は伏せてから出す', async () => {
+    const lines = await slotLines({
+      themes: [theme({ lastError: 'push failed: token ghp_abcdefghijklmnopqrstuvwxyz0123456789' })],
+      tasks: both,
+    });
+    expect(lines[0]).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+  });
+});
+
+describe('既存の文は保つ', () => {
+  test('自動実行が無いときの文は変わらない', async () => {
+    expect(await slotLines({ themes: [] })).toEqual(['動いている自動実行はありません']);
+  });
+
+  test('保留理由の注記は従来どおり notes に出る', async () => {
+    const a = await answerStatus(source({ tasks: both, events: null }), {
+      focus: 'running',
+      taskId: null,
+    });
+    const slots = a.sections.find((s) => s.key === 'slots');
+    expect(slots?.notes?.join('\n')).toContain('サイクルログを読めませんでした');
+  });
+});
