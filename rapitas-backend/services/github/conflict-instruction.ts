@@ -12,6 +12,8 @@ import type { ConflictPrInfo } from './conflict-task';
  * NOTE: Task 1939 — a file under `merge=union` in .gitattributes (e.g. ci-gate-tests.txt) is a
  * conflict to GitHub but merges cleanly with local git, so an agent that sees a clean merge
  * must still commit and push; stopping there left PR #2114 conflicting for 55 minutes.
+ * NOTE: Task 2314 — a report quoting the exit code of a no-match search was judged a failure
+ * by the wording check of verify.md, so the instruction asks for a match count instead.
  *
  * @param pr - The conflicting PR. / 競合中のPR
  * @returns The task description. / タスクの指示文
@@ -43,5 +45,6 @@ export function buildConflictInstruction(pr: ConflictPrInfo): string {
     '重要: 解消は PR ブランチへの push で完結し、このタスクの worktree には差分が残らないため、',
     'verify.md に必ず「変更不要: 競合解消は PR ブランチへ push 済み」と明記してください',
     '（空diffで誤ブロックされるのを防ぐため）。新規 PR は作成不要です。',
+    'verify.md では、一致が0件だった検索(grep など)の終了コードを書かず、件数で書いてください(例:「競合マーカーの一致: 0件」)。',
   ].join('\n');
 }
