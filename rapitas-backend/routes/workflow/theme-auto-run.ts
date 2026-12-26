@@ -20,6 +20,7 @@ import {
   stopAutoRun,
   toPublicAutoRunState,
 } from '../../services/workflow/auto-run/theme-auto-run-service';
+import { eligibleTopLevelTodoWhere } from '../../services/workflow/auto-run/auto-run-eligibility';
 import { ThemeAutoRunScheduler } from '../../services/workflow/auto-run/theme-auto-run-scheduler';
 import { describePauseScope } from '../../services/workflow/auto-run/theme-pause-inflight';
 import { loadReworkSummary } from '../../services/workflow/auto-run/auto-run-rework-summary';
@@ -84,35 +85,13 @@ export const themeAutoRunRoutes = new Elysia()
           : null;
       }
 
-      // Count remaining eligible tasks for this theme. NOTE: this where clause
-      // must stay in lockstep with selectNextTask's candidate query
-      // (auto-run-selection.ts) — a prior version omitted `autoRunExcluded`
-      // and applied the terminal-workflowStatus exclusion even to
-      // status:'todo' rows, so this count over-reported tasks the selector
-      // would never actually pick (task #1063). `workflowDisabledGlobally`
-      // is intentionally NOT applied here: it pauses selection, not the
-      // backlog itself, so remainingCount keeps reporting "tasks waiting",
-      // not "tasks runnable right now".
+      // NOTE: Count with the same fragment as selection. A hand-written copy here
+      // missed the later dependency and haltReason conditions, so the strip showed
+      // remaining tasks while selection reported all_blocked (task 2341).
+      // `workflowDisabledGlobally` is intentionally not applied: it pauses
+      // selection, not the backlog itself.
       const remainingCount = await prisma.task.count({
-        where: {
-          themeId,
-          status: { in: ['todo', 'in-progress'] },
-          AND: [
-            {
-              OR: [
-                { status: 'todo' },
-                { workflowStatus: null },
-                { workflowStatus: { notIn: ['completed', 'verify_done'] } },
-              ],
-            },
-            {
-              OR: [{ workflowStatus: null }, { workflowStatus: { not: 'awaiting_question' } }],
-            },
-          ],
-          workflowDisabled: false,
-          autoRunExcluded: false,
-          parentId: null,
-        },
+        where: eligibleTopLevelTodoWhere(themeId),
       });
 
       // Task 1552: every running task of the theme, head first. `currentTask`
