@@ -36,8 +36,10 @@ Future<void> _settle(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 500));
 }
 
+/// テーマだけで絞る。状態は「すべて」にする（nav86 から既定は「実行中」で、停止中のカードが隠れるため）
 Future<void> _showOnly(WidgetTester tester, String? themeId) async {
-  _container.read(execFilterProvider.notifier).state = ExecFilter(themeIds: {if (themeId != null) themeId});
+  _container.read(execFilterProvider.notifier).state =
+      ExecFilter(themeIds: {if (themeId != null) themeId}, status: ExecStatusFilter.all);
   await _settle(tester);
 }
 

@@ -10,14 +10,25 @@ import 'package:rapitas_mobile/models/task.dart';
 import 'package:rapitas_mobile/models/task_execution.dart';
 import 'package:rapitas_mobile/providers/execution_provider.dart';
 import 'package:rapitas_mobile/screens/agent_execution/agent_execution_screen.dart';
+import 'package:rapitas_mobile/screens/agent_execution/exec_filter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/theme_auto_run_fakes.dart';
 
-Future<void> _pump(WidgetTester tester, FakeThemeAutoRunService service, List<TaskTheme> themes) async {
+// NOTE: 状態の既定は nav86 から「実行中」で、停止中（idle）のカードは初期表示で隠れる。このファイルはカード自体の
+// 表示・操作を見るので、既定では状態＝すべてで開く（初期表示の絞り込みは auto_run_status_filter_test.dart）。
+Future<void> _pump(
+  WidgetTester tester,
+  FakeThemeAutoRunService service,
+  List<TaskTheme> themes, {
+  ExecFilter filter = const ExecFilter(status: ExecStatusFilter.all),
+}) async {
   SharedPreferences.setMockInitialValues({});
   await tester.pumpWidget(ProviderScope(
-    overrides: autoRunScreenOverrides(service, themes),
+    overrides: [
+      ...autoRunScreenOverrides(service, themes),
+      execFilterProvider.overrideWith((ref) => filter),
+    ],
     child: const MaterialApp(home: AgentExecutionScreen()),
   ));
   await tester.pumpAndSettle();
@@ -157,7 +168,8 @@ void main() {
 
   testWidgets('開発テーマが無いときは案内を出す', (tester) async {
     final service = FakeThemeAutoRunService({});
-    await _pump(tester, service, [dummyThemes.last]);
+    // 案内は既定の条件のときに出る（既定と異なる条件なら「条件に合うもの無し」）
+    await _pump(tester, service, [dummyThemes.last], filter: const ExecFilter());
 
     expect(find.byKey(const ValueKey('auto-run-empty')), findsOneWidget);
     expect(find.textContaining('開発テーマがありません'), findsOneWidget);

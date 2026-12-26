@@ -14,26 +14,26 @@ import 'execution_section_states.dart';
 // 状態（実行中・入力待ち）の判定は、カードと同じ themeAutoRunProvider と実行中リストの provider を読むだけで、
 // 新しい取得は増やさない（nav73）。
 
-/// 開発テーマのカード列。絞り込み中（テーマ・検索・状態）は件数を出し、0件なら「条件に合うもの無し」を出す。
+/// 開発テーマのカード列。既定と異なる条件（テーマ・検索・「実行中」以外の状態）があれば件数を出し、0件なら
+/// 「条件に合うもの無し」を出す。既定（状態＝実行中）でも状態の絞り込みは効く（nav86）。
 ///
 /// @param themes - 開発テーマ（GET /themes の並び） / 開発テーマ一覧
 /// @param card - 1テーマ分のカードを作る / カードの生成
 /// @returns セクション見出しの下に並べる行 / 見出し下の行
 List<Widget> autoRunThemeList(WidgetRef ref, List<TaskTheme> themes, Widget Function(TaskTheme) card) {
   final filter = ref.watch(execFilterProvider);
-  if (!filter.filtersAutoRun) {
-    if (themes.isEmpty) {
-      return const [
-        AutoRunMessageCard(
-          key: ValueKey('auto-run-empty'),
-          icon: Icons.info_outline,
-          text: '開発テーマがありません。テーマの編集で「開発テーマ」をオンにして作業フォルダを設定すると、'
-              'ここからテーマのタスクを自動実行できます。',
-        ),
-      ];
-    }
-    return [for (final theme in themes) _kept(theme, true, card)];
+  if (themes.isEmpty && !filter.filtersAutoRun) {
+    return const [
+      AutoRunMessageCard(
+        key: ValueKey('auto-run-empty'),
+        icon: Icons.info_outline,
+        text: '開発テーマがありません。テーマの編集で「開発テーマ」をオンにして作業フォルダを設定すると、'
+            'ここからテーマのタスクを自動実行できます。',
+      ),
+    ];
   }
+  // NOTE: 状態が「すべて」のときだけ自動実行の状態を読まない（状態で絞らないので要らない）。既定の「実行中」では
+  // 初期表示から読む。状態はカード自身も監視している themeAutoRunProvider なので取得は増えない。
   final visible = applyAutoRunThemeFilter(
     themes,
     filter,
@@ -44,11 +44,29 @@ List<Widget> autoRunThemeList(WidgetRef ref, List<TaskTheme> themes, Widget Func
   );
   final shownIds = {for (final theme in visible) theme.id};
   return [
-    FilterCountLine(total: themes.length, shown: visible.length),
-    if (visible.isEmpty) const ExecNoMatch(key: ValueKey('auto-run-no-match'), text: '条件に合うテーマはありません'),
+    if (filter.filtersAutoRun) FilterCountLine(total: themes.length, shown: visible.length),
+    if (visible.isEmpty)
+      filter.filtersAutoRun
+          ? const ExecNoMatch(key: ValueKey('auto-run-no-match'), text: '条件に合うテーマはありません')
+          : _noneRunning(ref, themes),
     // NOTE: 並びは現行維持（applyAutoRunThemeFilter は順序を変えない）なので themes の順に置いて表示だけ切り替える
     for (final theme in themes) _kept(theme, shownIds.contains(theme.id), card),
   ];
+}
+
+/// 既定（状態＝実行中）で自動実行中のテーマが無いときの案内。条件を変えていないので「条件に合うもの無し」は出さない。
+/// 状態の取得中は「無い」と言い切れないので進捗だけを出す
+Widget _noneRunning(WidgetRef ref, List<TaskTheme> themes) {
+  final pending = themes.any((t) {
+    final state = ref.watch(themeAutoRunProvider(t.id));
+    return !state.hasValue && !state.hasError;
+  });
+  if (pending) return const LinearProgressIndicator(key: ValueKey('auto-run-pending'), minHeight: 2);
+  return const AutoRunMessageCard(
+    key: ValueKey('auto-run-none-running'),
+    icon: Icons.info_outline,
+    text: '自動実行中のテーマはありません。開始するには、絞り込みの状態を「すべて」にしてください。',
+  );
 }
 
 /// 取得済みの自動実行の状態（themeId → 状態）。取得中・失敗のテーマは入れない（状態で絞ると出ない）

@@ -4,12 +4,15 @@
 /// the count line / no-match state follow. Display only: no auto-run action.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapitas_mobile/models/task_execution.dart';
 import 'package:rapitas_mobile/models/theme_auto_run.dart';
 import 'package:rapitas_mobile/providers/execution_provider.dart';
+import 'package:rapitas_mobile/providers/theme_auto_run_provider.dart';
 import 'package:rapitas_mobile/screens/agent_execution/agent_execution_screen.dart';
 import 'package:rapitas_mobile/screens/agent_execution/exec_filter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -75,25 +78,62 @@ List<String> _shownCards(WidgetTester tester) {
 }
 
 void main() {
-  testWidgets('状態＝実行中は自動実行中のテーマだけを元の並びで出し、件数が追従する', (tester) async {
+  // NOTE: nav86 で状態の既定を「実行中」にした。初期表示から自動実行中のテーマだけに絞られ、
+  // 既定なので件数行は出さない。「すべて」は既定と異なる条件なので件数行を出す。
+  testWidgets('初期表示（状態＝実行中が既定）は自動実行中のテーマだけを元の並びで出し、件数行は出さない', (tester) async {
     final service = await _pump(tester);
-    expect(_shownCards(tester), ['1', '2', '5']);
-    expect(find.textContaining('件中'), findsNothing);
-
-    await _setStatus(tester, ExecStatusFilter.running);
+    expect(_container.read(execFilterProvider).status, ExecStatusFilter.running);
     expect(_shownCards(tester), ['1', '2'], reason: '一時停止中の 5 は出さない');
-    expect(find.text('3件中2件'), findsOneWidget); // 自動実行（開発テーマ3件中2件）
+    expect(find.textContaining('件中'), findsNothing);
     expect(find.byKey(const ValueKey('auto-run-no-match')), findsNothing);
 
-    // 並び順を変えてもカードの並びは変わらない
+    // 並び順を変えてもカードの並びは変わらない（並び順の変更は絞り込みに数えない）
     _container.read(execFilterProvider.notifier).state =
         const ExecFilter(status: ExecStatusFilter.running, sort: ExecSort.oldest);
     await _settle(tester);
     expect(_shownCards(tester), ['1', '2']);
+    expect(find.textContaining('件中'), findsNothing);
 
     await _setStatus(tester, ExecStatusFilter.all);
     expect(_shownCards(tester), ['1', '2', '5']);
+    expect(find.text('3件中3件'), findsOneWidget); // 自動実行（「すべて」は既定と異なるので件数を出す）
     expect(service.calls, isEmpty, reason: '絞り込みは自動実行の操作をしない');
+  });
+
+  testWidgets('初期表示で自動実行中のテーマが無ければ、条件に合わない表示ではなく案内を出す', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final service = FakeThemeAutoRunService({'5': pausedSnapshot('5')});
+    _container = ProviderContainer(overrides: autoRunScreenOverrides(service, categorizedThemes));
+    addTearDown(_container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: _container,
+      child: const MaterialApp(home: AgentExecutionScreen()),
+    ));
+    await _settle(tester);
+
+    expect(_shownCards(tester), isEmpty);
+    expect(find.byKey(const ValueKey('auto-run-none-running')), findsOneWidget);
+    expect(find.byKey(const ValueKey('auto-run-no-match')), findsNothing);
+    expect(find.byKey(const ValueKey('auto-run-empty')), findsNothing);
+    expect(find.textContaining('件中'), findsNothing);
+  });
+
+  testWidgets('初期表示で自動実行の状態を取得中は「無い」と言い切らず進捗だけを出す', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final never = Completer<ThemeAutoRunSnapshot>();
+    _container = ProviderContainer(overrides: [
+      ...autoRunScreenOverrides(FakeThemeAutoRunService({}), categorizedThemes),
+      themeAutoRunProvider.overrideWith((ref, id) => never.future),
+    ]);
+    addTearDown(_container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: _container,
+      child: const MaterialApp(home: AgentExecutionScreen()),
+    ));
+    await _settle(tester);
+
+    expect(find.byKey(const ValueKey('auto-run-pending')), findsOneWidget);
+    expect(find.byKey(const ValueKey('auto-run-none-running')), findsNothing);
   });
 
   testWidgets('状態＝入力待ちは現在のタスクが入力待ちの自動実行テーマだけを出す', (tester) async {
