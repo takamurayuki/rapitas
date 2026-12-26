@@ -487,6 +487,7 @@ test('UNKNOWN の直後でも CLI の本文検証が通過する', async () => {
   const params = await prepareCli();
   gh.mockImplementationOnce(unknown);
   expect(await resolveVerifyPhaseStatus(params)).toBe('completed');
+  expect(gh).toHaveBeenCalledTimes(4); // 本文検証と完了直前が各2回
 }, 15_000);
 
 test('UNKNOWN の直後でも HTTP 保存は完了直前まで通過する', async () => {
