@@ -40,18 +40,29 @@ export interface RestartOnlyResult {
   reason: RestartOnlyReason;
 }
 
+/**
+ * What an attempt needs once everything it awaits has been loaded. Both are
+ * synchronous on purpose: the final check, the marker and the reservation run
+ * with no await between them, so no other path can reserve the shutdown in a
+ * gap the check has already passed.
+ */
+export interface PreparedRestart {
+  /** Whether a shutdown is already scheduled or under way. */
+  isShuttingDown: () => boolean;
+  /** Reserve and arm the shared shutdown ending in exit 75 (it only arms a timer). */
+  scheduleExit: () => void;
+}
+
 /** Collaborators, injected so tests neither exit nor load the orchestrator. */
 export interface RestartOnlyDeps {
   /** Whether something relaunches the process after exit 75. */
   hasSupervisor: () => boolean;
-  /** Whether a shutdown is already scheduled or under way. */
-  isShuttingDown: () => Promise<boolean>;
+  /** Load what the attempt needs; the only await in an attempt. */
+  prepare: () => Promise<PreparedRestart>;
   /** Ask dev.js to skip its pull on this restart; throws when it cannot. */
   markSkipPull: (at: number) => void;
   /** Withdraw that request, for a restart that ended up not happening. */
   unmarkSkipPull: () => void;
-  /** Start the shared shutdown sequence ending in exit 75 (it only arms a timer). */
-  scheduleExit: () => Promise<void>;
   /** Record the restart in the shared restart floor. */
   stampRestart: (at: number) => void;
   now: () => number;
@@ -65,17 +76,9 @@ export interface RestartOnlyDeps {
  * @param inShutdown - Whether the orchestrator's shutdown has begun / 終了処理が始まったか
  * @returns True when the process is already on its way out / 終了予定なら true
  */
-export async function anyShutdownPending(
-  inShutdown: () => Promise<boolean> = orchestratorInShutdown,
-): Promise<boolean> {
+export function anyShutdownPending(inShutdown: () => boolean): boolean {
   if (isShutdownScheduled()) return true;
   return inShutdown();
-}
-
-/** Loaded lazily to keep the orchestrator out of this module's static graph. */
-async function orchestratorInShutdown(): Promise<boolean> {
-  const { orchestrator } = await import('../../core/orchestrator-instance');
-  return orchestrator.isInShutdown();
 }
 
 /**
@@ -93,13 +96,20 @@ export function createRestartOnly(deps: RestartOnlyDeps): () => Promise<RestartO
   // reading "already restarting" off a mark the attempt may still fail to earn.
   let inFlight: Promise<RestartOnlyResult> | null = null;
 
-  /** One attempt: the checks, the marker, the stamp, the exit. */
+  /** One attempt: load, then the final check, the marker, the stamp, the exit. */
   async function attempt(): Promise<RestartOnlyResult> {
     if (!deps.hasSupervisor()) {
       logger.warn('restart request refused: nothing would relaunch this process after exit 75');
       return { restarting: false, reason: 'no-restart-supervisor' };
     }
-    if (await deps.isShuttingDown()) return { restarting: false, reason: 'shutting-down' };
+    // A failure here (a module that does not load) leaves nothing behind: no
+    // marker, no stamp, no exit, and the caller gets a 500 it can retry.
+    const prepared = await deps.prepare();
+
+    // NOTE: No await from here to the end of the attempt. Another path (a
+    // /shutdown with exit 0) reserving during an await after the check would
+    // otherwise get a second, exit-75 reservation on top, answered "restarting".
+    if (prepared.isShuttingDown()) return { restarting: false, reason: 'shutting-down' };
 
     const at = deps.now();
     // Before the exit: if this throws, nothing has been scheduled and the
@@ -109,7 +119,7 @@ export function createRestartOnly(deps: RestartOnlyDeps): () => Promise<RestartO
       // Same stamp deploy-now writes, so an automatic restart does not land
       // right after this one (task 1548).
       deps.stampRestart(at);
-      await deps.scheduleExit();
+      prepared.scheduleExit();
     } catch (err) {
       // Nothing is going down; a marker left behind would make some later,
       // unrelated exit-75 restart skip its pull.
@@ -138,18 +148,29 @@ export function createRestartOnly(deps: RestartOnlyDeps): () => Promise<RestartO
   };
 }
 
+/**
+ * Load the orchestrator and the shutdown sequence, and bind them into the
+ * synchronous check and exit an attempt runs back to back.
+ * Dynamic imports keep both graphs out of this module's static dependencies,
+ * as runtime-smoke does in shutdown-sequence.
+ */
+async function prepareProcessRestart(): Promise<PreparedRestart> {
+  const [{ orchestrator }, { scheduleShutdownSequence }] = await Promise.all([
+    import('../../core/orchestrator-instance'),
+    import('../../system/shutdown-sequence'),
+  ]);
+  return {
+    isShuttingDown: () => anyShutdownPending(() => orchestrator.isInShutdown()),
+    scheduleExit: () => scheduleShutdownSequence('[restart-only]', 75),
+  };
+}
+
 /** The process-wide handler mounted by the deploy routes. */
 export const restartOnly = createRestartOnly({
   hasSupervisor: () => hasRestartSupervisor(),
-  isShuttingDown: () => anyShutdownPending(),
+  prepare: prepareProcessRestart,
   markSkipPull: writeSkipPullMarker,
   unmarkSkipPull: clearSkipPullMarker,
-  // Dynamic import keeps the shutdown graph out of this module's static
-  // dependencies, as runtime-smoke does in shutdown-sequence.
-  scheduleExit: async () => {
-    const { scheduleShutdownSequence } = await import('../../system/shutdown-sequence');
-    scheduleShutdownSequence('[restart-only]', 75);
-  },
   stampRestart: writeLastRestartAt,
   now: () => Date.now(),
 });
