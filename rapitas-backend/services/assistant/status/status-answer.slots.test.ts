@@ -213,12 +213,31 @@ describe('最終エラー', () => {
     expect(lines[0]).toContain('[REDACTED]');
   });
 
-  test('Basic の値の末尾の = の後ろの語は残す', async () => {
+  // fix5 (rereview4 must-fix): an unquoted pair value had to follow "=" directly,
+  // so 'token= x' was cut at "=" and x was left.
+  test.each([
+    ['Token token= …', 'Authorization: Token token= abcdef123456', 'abcdef123456'],
+    ['Bearer token= …', 'Authorization: Bearer token= abcdef123456', 'abcdef123456'],
+    [
+      'Digest の並びの response= …',
+      'Authorization: Digest username="bob", response= abcdef123456',
+      'abcdef123456',
+    ],
+  ])('= の直後に空白がある名前つき値 %s も伏せる', async (_label, lastError, secret) => {
+    const lines = await slotLines({ themes: [theme({ lastError })], tasks: both });
+    expect(lines[0]).not.toContain(secret);
+    expect(lines[0]).toContain('[REDACTED]');
+  });
+
+  // NOTE: known limit (fix5): "dXNl= denied" reads as a pair, so the next word
+  // is masked too. Over-masking hides no secret; leaking one (above) is worse.
+  test('Basic の値の末尾の = の後ろの語は伏せる（既知の制約）', async () => {
     const lines = await slotLines({
       themes: [theme({ lastError: 'proxy Authorization: Basic dXNlcjpwYXNz= denied' })],
       tasks: both,
     });
-    expect(lines[0]).toContain('Authorization: [REDACTED] denied');
+    expect(lines[0]).not.toContain('dXNlcjpwYXNz');
+    expect(lines[0]).toContain('proxy Authorization: [REDACTED]');
   });
 
   test('伏せた印 [REDACTED] は繰り返しても広がらない', async () => {

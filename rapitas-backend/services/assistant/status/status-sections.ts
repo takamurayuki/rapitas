@@ -108,11 +108,14 @@ const LAST_ERROR_TOKEN_RES: RegExp[] = [
 // (fix3, rereview2 must-fix), so every comma-joined pair is taken whole.
 // NOTE: a pair's name may be an earlier "[REDACTED]": the shared Bearer rule
 // takes "Bearer token" of 'Bearer token="x"' and leaves '[REDACTED]="x"'
-// (fix4, rereview3 must-fix). An unquoted pair value must follow "=" directly,
-// so "Basic dXNl= denied" ends at "=" and keeps "denied" (rereview3 should-fix).
+// (fix4, rereview3 must-fix).
+// NOTE: spaces around "=" are allowed for an unquoted value too. fix4 required
+// it to follow "=" directly, which left x of 'token= x' (rereview4 must-fix).
+// Known limit, accepted: "Basic dXNl= denied" reads as a pair and masks
+// "denied" as well; that over-masks but never leaks.
 const QUOTED = String.raw`"[^"\n]*"|'[^'\n]*'`;
 const BARE = String.raw`[^\s"'&,;]+`;
-const PARAM = String.raw`(?:[A-Za-z0-9_-]+|\[REDACTED\])(?:\s*=\s*(?:${QUOTED})|=(?:${BARE}))`;
+const PARAM = String.raw`(?:[A-Za-z0-9_-]+|\[REDACTED\])\s*=\s*(?:${QUOTED}|${BARE})`;
 const PARAMS = String.raw`${PARAM}(?:\s*,\s*${PARAM})*`;
 const SCHEME_VALUE = String.raw`(?:Bearer|Basic|Token|Digest)\s+(?:${PARAMS}|${QUOTED}|${BARE})`;
 const LAST_ERROR_NAMED_VALUE_RE = new RegExp(
@@ -121,7 +124,7 @@ const LAST_ERROR_NAMED_VALUE_RE = new RegExp(
 );
 // A value an earlier step orphaned with no secret-shaped name in front
 // ('GET /x [REDACTED]="x"', '[REDACTED] = x'). "=" after a redaction is a
-// strong enough sign that spaces around it are allowed here, unlike PARAM.
+// strong enough sign that spaces around it are allowed here.
 const LAST_ERROR_ORPHAN_VALUE_RE = new RegExp(
   String.raw`\[REDACTED\]\s*=\s*(?:${QUOTED}|${BARE})(?:\s*,\s*${PARAM})*`,
   'g',
