@@ -55,13 +55,22 @@ List<Widget> autoRunThemeList(WidgetRef ref, List<TaskTheme> themes, Widget Func
 }
 
 /// 既定（状態＝実行中）で自動実行中のテーマが無いときの案内。条件を変えていないので「条件に合うもの無し」は出さない。
-/// 状態の取得中は「無い」と言い切れないので進捗だけを出す
+/// 状態の取得中は「無い」と言い切れないので進捗だけを出す。取得が終わって失敗が残るテーマがあれば、
+/// 実行中かもしれないので「無い」とは言わず、確認できなかった旨を出す
 Widget _noneRunning(WidgetRef ref, List<TaskTheme> themes) {
-  final pending = themes.any((t) {
-    final state = ref.watch(themeAutoRunProvider(t.id));
-    return !state.hasValue && !state.hasError;
-  });
-  if (pending) return const LinearProgressIndicator(key: ValueKey('auto-run-pending'), minHeight: 2);
+  final states = [for (final t in themes) ref.watch(themeAutoRunProvider(t.id))];
+  // NOTE: 取得中を失敗より優先する（取得中が残るあいだは結論を出さない）
+  if (states.any((s) => !s.hasValue && !s.hasError)) {
+    return const LinearProgressIndicator(key: ValueKey('auto-run-pending'), minHeight: 2);
+  }
+  if (states.any((s) => s.hasError)) {
+    return const AutoRunMessageCard(
+      key: ValueKey('auto-run-state-unknown'),
+      icon: Icons.error_outline,
+      text: '自動実行の状態を取得できなかったテーマがあります。絞り込みの状態を「すべて」にすると、'
+          '各テーマのカードで再試行できます。',
+    );
+  }
   return const AutoRunMessageCard(
     key: ValueKey('auto-run-none-running'),
     icon: Icons.info_outline,

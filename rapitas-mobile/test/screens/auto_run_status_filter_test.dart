@@ -136,6 +136,46 @@ void main() {
     expect(find.byKey(const ValueKey('auto-run-none-running')), findsNothing);
   });
 
+  // NOTE: 取得に失敗したテーマは実行中かもしれないので、「無い」と言い切らず確認できなかった旨を出す
+  testWidgets('初期表示で状態の取得に失敗したテーマがあれば、「無い」と言い切らず確認できなかった旨を出す', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    _container = ProviderContainer(overrides: [
+      ...autoRunScreenOverrides(FakeThemeAutoRunService({}), categorizedThemes),
+      themeAutoRunProvider.overrideWith(
+          (ref, id) async => id == '2' ? throw Exception('取得失敗') : pausedSnapshot(id)),
+    ]);
+    addTearDown(_container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: _container,
+      child: const MaterialApp(home: AgentExecutionScreen()),
+    ));
+    await _settle(tester);
+
+    expect(find.byKey(const ValueKey('auto-run-state-unknown')), findsOneWidget);
+    expect(find.byKey(const ValueKey('auto-run-none-running')), findsNothing);
+    expect(find.text('自動実行中のテーマはありません。開始するには、絞り込みの状態を「すべて」にしてください。'), findsNothing);
+    expect(find.byKey(const ValueKey('auto-run-pending')), findsNothing);
+  });
+
+  testWidgets('取得の失敗と取得中が混在するあいだは進捗だけを出す', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final never = Completer<ThemeAutoRunSnapshot>();
+    _container = ProviderContainer(overrides: [
+      ...autoRunScreenOverrides(FakeThemeAutoRunService({}), categorizedThemes),
+      themeAutoRunProvider.overrideWith((ref, id) async => id == '2' ? throw Exception('取得失敗') : never.future),
+    ]);
+    addTearDown(_container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: _container,
+      child: const MaterialApp(home: AgentExecutionScreen()),
+    ));
+    await _settle(tester);
+
+    expect(find.byKey(const ValueKey('auto-run-pending')), findsOneWidget);
+    expect(find.byKey(const ValueKey('auto-run-state-unknown')), findsNothing);
+    expect(find.byKey(const ValueKey('auto-run-none-running')), findsNothing);
+  });
+
   testWidgets('状態＝入力待ちは現在のタスクが入力待ちの自動実行テーマだけを出す', (tester) async {
     await _pump(tester);
 
