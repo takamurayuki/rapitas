@@ -38,6 +38,21 @@ mock.module('../agents/execution-file-logger', () => ({
   },
 }));
 
+// The output handler would otherwise write plan-deviation and turn-profile files.
+mock.module('../workflow/plan-deviation/operation-store', () => ({
+  DEFAULT_MAX_OPERATION_LINES: 5000,
+  getDeviationDataDir: () => '',
+  createOperationStore: () => ({ recordToolUse: () => 1 }),
+  getOperationStore: () => ({ recordToolUse: () => 1 }),
+}));
+mock.module('../workflow/execution-turn-profile', () => ({
+  getTurnProfileStore: () => ({ recordToolCall: () => {}, readToolCalls: () => null }),
+  createTurnProfileStore: () => ({ recordToolCall: () => {}, readToolCalls: () => null }),
+  toToolCallRecord: () => ({ tool: '', at: '' }),
+  buildExecutionTurnProfile: () => ({}),
+  summarizeTurnProfiles: () => ({}),
+}));
+
 const workDir = mkdtempSync(join(tmpdir(), 'default-ws-stamp-'));
 const dbPath = join(workDir, 'test.db');
 const schema = new Database(dbPath);
@@ -57,6 +72,8 @@ const { createChildWorkspaceExtension, readExecutionWorkspace } =
 const { createExecutionResources, releaseExecutionResources } =
   await import('../agents/orchestrator/task-executor-setup');
 const { createLogChunkManager } = await import('../agents/orchestrator/log-chunk-manager');
+const { setupOutputHandler } = await import('../agents/orchestrator/execution-handlers');
+const { notifyToolResult } = await import('../agents/tool-usage-log');
 const { resolvePrismaClientCtor } = await import('../../config/prisma-client-resolver');
 
 // No extensions: the worker's client, and seeds rows exactly as written.
@@ -301,5 +318,38 @@ describe('worker reads on the unextended client', () => {
     await logManager.cleanup();
     const rows = await plain.agentExecutionLog.findMany({ where: { executionId } });
     expect(rows.map((r) => r.workspaceId)).toEqual([1]);
+  });
+
+  it.each([
+    { name: '印は ws1', marked: 1, owner: 1 },
+    { name: '印が無い', marked: null, owner: null },
+  ])('持ち主の無い実行の tool_usage の行: $name', async ({ marked, owner }) => {
+    await mark(marked);
+    const { sessionId, executionId } = await unownedExecution();
+    const logManager = createLogChunkManager({
+      prisma: plain,
+      executionId,
+      initialSequenceNumber: 0,
+    });
+    const agent = { setToolUseHandler: () => {}, setOutputHandler: () => {} };
+    const ctx = {
+      prisma: plain,
+      executionId,
+      sessionId,
+      taskId: await task(null),
+      state: { status: 'running', output: '' },
+      agentInfo: {},
+      fileLogger: { logOutput: () => {} },
+      emitEvent: () => {},
+    };
+    setupOutputHandler(
+      agent as unknown as Parameters<typeof setupOutputHandler>[0],
+      ctx as unknown as Parameters<typeof setupOutputHandler>[1],
+      logManager,
+    );
+    notifyToolResult(agent, 'Read', 10);
+    await logManager.cleanup();
+    const rows = await plain.agentExecutionLog.findMany({ where: { executionId } });
+    expect(rows.map((r) => [r.logType, r.workspaceId])).toEqual([['tool_usage', owner]]);
   });
 });
