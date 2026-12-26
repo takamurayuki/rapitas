@@ -106,21 +106,51 @@ const LAST_ERROR_TOKEN_RES: RegExp[] = [
 // ('Token token="x"', 'Digest username="u", response="x"'). With only a bare
 // word there, "token=" was taken as the value and the quoted secret was left
 // (fix3, rereview2 must-fix), so every comma-joined pair is taken whole.
+// NOTE: a pair's name may be an earlier "[REDACTED]": the shared Bearer rule
+// takes "Bearer token" of 'Bearer token="x"' and leaves '[REDACTED]="x"'
+// (fix4, rereview3 must-fix). An unquoted pair value must follow "=" directly,
+// so "Basic dXNl= denied" ends at "=" and keeps "denied" (rereview3 should-fix).
 const QUOTED = String.raw`"[^"\n]*"|'[^'\n]*'`;
 const BARE = String.raw`[^\s"'&,;]+`;
-const SCHEME_PARAM = String.raw`[A-Za-z0-9_-]+\s*=\s*(?:${QUOTED}|${BARE})`;
-const SCHEME_VALUE = String.raw`(?:Bearer|Basic|Token|Digest)\s+(?:${SCHEME_PARAM}(?:\s*,\s*${SCHEME_PARAM})*|${QUOTED}|${BARE})`;
+const PARAM = String.raw`(?:[A-Za-z0-9_-]+|\[REDACTED\])(?:\s*=\s*(?:${QUOTED})|=(?:${BARE}))`;
+const PARAMS = String.raw`${PARAM}(?:\s*,\s*${PARAM})*`;
+const SCHEME_VALUE = String.raw`(?:Bearer|Basic|Token|Digest)\s+(?:${PARAMS}|${QUOTED}|${BARE})`;
 const LAST_ERROR_NAMED_VALUE_RE = new RegExp(
-  String.raw`\b([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))(["']?\s*[=:]\s*)(?:${QUOTED}|${SCHEME_VALUE}|${BARE})`,
+  String.raw`\b([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))(["']?\s*[=:]\s*)(?:${QUOTED}|${SCHEME_VALUE}|${PARAMS}|${BARE})`,
   'gi',
 );
+// A value an earlier step orphaned with no secret-shaped name in front
+// ('GET /x [REDACTED]="x"', '[REDACTED] = x'). "=" after a redaction is a
+// strong enough sign that spaces around it are allowed here, unlike PARAM.
+const LAST_ERROR_ORPHAN_VALUE_RE = new RegExp(
+  String.raw`\[REDACTED\]\s*=\s*(?:${QUOTED}|${BARE})(?:\s*,\s*${PARAM})*`,
+  'g',
+);
+
+// NOTE: the steps are repeated until the text stops changing, because each
+// step can leave a shape only another step catches (fix4: three rounds of
+// order fixes). "[REDACTED]" is a fixed point of every step, so two passes
+// settle every case the tests know; the cap only bounds a runaway.
+const LAST_ERROR_MAX_PASSES = 3;
+
+/** One pass of every masking step, in order. */
+function maskLastErrorOnce(text: string): string {
+  let masked = text;
+  for (const re of LAST_ERROR_TOKEN_RES) masked = masked.replace(re, '[REDACTED]');
+  masked = maskStringValue(masked).masked;
+  masked = masked.replace(LAST_ERROR_NAMED_VALUE_RE, '$1$2[REDACTED]');
+  return masked.replace(LAST_ERROR_ORPHAN_VALUE_RE, '[REDACTED]');
+}
 
 /** The last error with secret-shaped values replaced, before any cut. */
 function maskLastError(text: string): string {
   let masked = text;
-  for (const re of LAST_ERROR_TOKEN_RES) masked = masked.replace(re, '[REDACTED]');
-  masked = maskStringValue(masked).masked;
-  return masked.replace(LAST_ERROR_NAMED_VALUE_RE, '$1$2[REDACTED]');
+  for (let pass = 0; pass < LAST_ERROR_MAX_PASSES; pass += 1) {
+    const next = maskLastErrorOnce(masked);
+    if (next === masked) break;
+    masked = next;
+  }
+  return masked;
 }
 
 /**

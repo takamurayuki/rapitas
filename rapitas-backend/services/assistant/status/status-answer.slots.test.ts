@@ -195,6 +195,39 @@ describe('最終エラー', () => {
     expect(lines[0]).toContain('Authorization: [REDACTED], retry later');
   });
 
+  // fix4 (rereview3 must-fix): the shared mask took "Bearer token" and left the
+  // pair's value ('[REDACTED]="x"'), which no later step picked up.
+  test.each([
+    ['Bearer token="…"', 'GET /x Authorization: Bearer token="abcdef123456" 401', 'abcdef123456'],
+    ['Bearer token = "…"', 'Authorization: Bearer token = "abcdef123456" bad', 'abcdef123456'],
+    ['Bearer token = …', 'Authorization: Bearer token = abcdef123456 bad', 'abcdef123456'],
+    ['名前の無い Bearer token="…"', 'GET /x Bearer token="abcdef123456" 401', 'abcdef123456'],
+    [
+      'Bearer の後の名前つき値の並び',
+      'Authorization: Bearer realm="api", token="abcdef123456" 401',
+      'abcdef123456',
+    ],
+  ])('共有マスクの後に残る名前つき値 %s も伏せる', async (_label, lastError, secret) => {
+    const lines = await slotLines({ themes: [theme({ lastError })], tasks: both });
+    expect(lines[0]).not.toContain(secret);
+    expect(lines[0]).toContain('[REDACTED]');
+  });
+
+  test('Basic の値の末尾の = の後ろの語は残す', async () => {
+    const lines = await slotLines({
+      themes: [theme({ lastError: 'proxy Authorization: Basic dXNlcjpwYXNz= denied' })],
+      tasks: both,
+    });
+    expect(lines[0]).toContain('Authorization: [REDACTED] denied');
+  });
+
+  test('伏せた印 [REDACTED] は繰り返しても広がらない', async () => {
+    const lastError = 'token: [REDACTED] rejected; Authorization: [REDACTED], retry later';
+    const lines = await slotLines({ themes: [theme({ lastError })], tasks: both });
+    expect(lines[0]).toContain(lastError);
+    expect(lines[0].split('[REDACTED]').length - 1).toBe(2);
+  });
+
   test.each([
     'max_tokens: 8192 exceeded; tokens used 9000',
     'password reset required before push',
