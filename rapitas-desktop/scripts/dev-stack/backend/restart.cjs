@@ -5,11 +5,13 @@
  * The full restart (pull, dependencies, database, start) and the lighter hot
  * restart. Stopping and spawning themselves belong to stop.cjs and start.cjs.
  */
+const { consumeSkipPullMarker } = require('./skip-pull-marker.cjs');
 
 /**
  * @param {object} deps - state, the stop/start/dependency/crash functions, the
  *   stray stoppers, syncDatabaseAndGenerateClient, pullLatestOnLaunch,
- *   restartFrontend, frontendNextCacheIsStale, kickTauriRebuild /
+ *   restartFrontend, frontendNextCacheIsStale, kickTauriRebuild, dataDir (for
+ *   the restart-only marker), devSessionLog /
  *   共有状態・停止と起動と依存同期の関数・dev.js 側の後処理
  * @returns {object} restartBackend, hotRestartBackend / 再起動関数
  */
@@ -18,7 +20,7 @@ function createRestart(deps) {
   const { takeFrontendStoppedForDeps, resetCrashes, syncDatabaseAndGenerateClient } = deps;
   const { killStrayBunProcesses, killStrayPlaywrightWorkers, killStrayBackendHelpers } = deps;
   const { pullLatestOnLaunch, restartFrontend } = deps;
-  const { frontendNextCacheIsStale, kickTauriRebuild } = deps;
+  const { frontendNextCacheIsStale, kickTauriRebuild, dataDir, devSessionLog } = deps;
 
   /**
    * バックエンドを再起動する（完全停止 → DB同期 → 起動）
@@ -75,8 +77,28 @@ function createRestart(deps) {
     // here, before the dependency and Prisma steps below, so they see what was
     // pulled. A no-op after a self-deploy, which has already pulled. A change
     // to dev.js itself still needs a relaunch; describePull says so.
-    console.log('  Step 3/6: Pulling the latest commits...');
-    await pullLatestOnLaunch('restart');
+    //
+    // NOTE: The phone's 「再起動だけ（更新しない）」 (POST /deploy/restart) leaves a
+    // one-shot marker before its exit 75; honour it by skipping the pull this
+    // once. Every other exit 75 (/deploy/now, automatic restarts) has none.
+    const marker = consumeSkipPullMarker(dataDir);
+    if (marker.skip) {
+      console.log('  Step 3/6: Skipping the pull — this restart was requested as restart-only.');
+      try {
+        devSessionLog.appendDevEvent('dev_pull', {
+          action: 'skipped-restart-only',
+          trigger: 'restart',
+        });
+      } catch {
+        // NOTE: Logging must never stop the restart, as in dev-pull.cjs.
+      }
+    } else {
+      if (marker.reason !== 'none') {
+        console.warn(`  Ignored a ${marker.reason} restart-only marker; pulling as usual.`);
+      }
+      console.log('  Step 3/6: Pulling the latest commits...');
+      await pullLatestOnLaunch('restart');
+    }
 
     // NOTE(#1403): exit 75 follows a self-deploy `git merge --ff-only`, which
     // never reinstalls. Sync node_modules to the pulled lockfiles while the

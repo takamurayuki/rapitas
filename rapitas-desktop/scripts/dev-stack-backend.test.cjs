@@ -8,6 +8,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { createBackendControl } = require('./dev-stack/backend/index.cjs');
 
 // Never 3001: a fake that leaked through must not reach a running backend.
@@ -204,6 +207,26 @@ test('exit 75 restarts; exit 0 stays stopped', async (t) => {
   await tick(60_000);
   assert.equal(seen.spawned.length, 2);
   assert.ok(seen.warns.some((m) => m.includes('code 0')));
+});
+
+// The backend's restart-only request leaves this marker before exiting 75.
+test('exit 75 after a restart-only request skips the pull once', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-stack-skip-pull-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const { control, seen, tick } = setup(t, { dataDir });
+  // setup() fixes Date.now() at 1_000_000; the marker is five seconds old.
+  fs.writeFileSync(path.join(dataDir, '.restart-skip-pull-once'), String(995_000));
+  control.startBackend();
+  exit(seen.spawned[0].child, 75);
+  await tick(0);
+  assert.deepEqual(seen.pulls, []);
+  assert.equal(seen.spawned.length, 2);
+  assert.ok(seen.events.some((e) => e.name === 'dev_pull' && e.action === 'skipped-restart-only'));
+  assert.equal(fs.existsSync(path.join(dataDir, '.restart-skip-pull-once')), false);
+  // One-shot: the next exit-75 restart (e.g. /deploy/now) pulls as before.
+  exit(seen.spawned[1].child, 75);
+  await tick(0);
+  assert.deepEqual(seen.pulls, ['restart']);
 });
 
 test('non-zero and signal exits recover; the fourth crash in 30s stops', async (t) => {
