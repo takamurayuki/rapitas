@@ -70,7 +70,7 @@ Future<RestartImpact> loadRestartImpact({
 ///
 /// 再起動後の扱いはバックエンドのコードで確認したとおりに書く（nav87 の impl-notes.md）：
 /// 実行中のエージェントは終了処理で interrupted になり、起動時の自動再開の対象にならない。
-/// 自動実行は終了処理で止められず、起動の約60秒後（boot-settle）に動き出す。
+/// 自動実行は終了処理で止められず（running のまま残る）、起動の約60秒後（boot-settle）に再開する。
 ///
 /// @param impact - 影響件数 / 影響件数
 /// @returns 本文 / ダイアログ本文
@@ -88,14 +88,18 @@ String restartOnlyDialogMessage(RestartImpact impact) {
 
   final autoRuns = impact.runningAutoRuns;
   if (autoRuns == null) {
-    lines.add('自動実行の状態を確認できませんでした。動いている自動実行は止まらず、再起動の約1分後にまた動き出します。');
+    lines.add('自動実行の状態を確認できませんでした。$_autoRunAfterRestart');
   } else if (autoRuns > 0) {
-    lines.add('自動実行中のテーマが $autoRuns 件あります。自動実行は止まらず、再起動の約1分後にまた動き出します。');
+    lines.add('自動実行中のテーマが $autoRuns 件あります。$_autoRunAfterRestart');
   }
 
-  lines.add('※ ただし開発用の起動（dev.js）では、再起動のときにデスクトップ側が更新の取り込みを試みます（未保存の変更があるときは取り込みません）。');
+  // NOTE: dev.js の取り込みの注記は外した。この経路ではバックエンドが一回限りの印を残し、
+  // dev.js が再起動時の取り込みを省略する（skip-pull-marker）。
   return lines.join('\n\n');
 }
+
+/// 自動実行の再起動後の扱い（件数あり・不明の両方で同じ言い回しにする）
+const _autoRunAfterRestart = '自動実行の設定は維持され、バックエンド起動の約1分後に再開します。';
 
 /// 確認中・依頼中に、もう一度タップされても二重に走らせないための印
 bool _inFlight = false;

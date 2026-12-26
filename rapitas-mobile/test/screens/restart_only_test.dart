@@ -14,8 +14,8 @@ void main() {
       final message = restartOnlyDialogMessage(const RestartImpact(runningTasks: 2, runningAutoRuns: 1));
       expect(message, contains('実行中のタスクが 2 件あります'));
       expect(message, contains('中断したところから自動で再開はされません'));
-      expect(message, contains('自動実行中のテーマが 1 件あります'));
-      expect(message, contains('約1分後'));
+      expect(message, contains('自動実行中のテーマが 1 件あります。自動実行の設定は維持され、バックエンド起動の約1分後に再開します。'));
+      expect(message, isNot(contains('止まらず')));
     });
 
     test('どちらも無ければ、その旨だけ', () {
@@ -28,14 +28,16 @@ void main() {
     test('取得できなかったら件数を出さず、一般的な注意にする', () {
       final message = restartOnlyDialogMessage(const RestartImpact(runningTasks: null, runningAutoRuns: null));
       expect(message, contains('実行中のタスクを確認できませんでした'));
-      expect(message, contains('自動実行の状態を確認できませんでした'));
+      expect(message, contains('自動実行の状態を確認できませんでした。自動実行の設定は維持され、バックエンド起動の約1分後に再開します。'));
       expect(message, isNot(contains('実行中のタスクはありません')));
     });
 
-    test('更新を取り込まないこと（と起動側の例外）を書く', () {
+    // dev.js も restart-only では取り込みを省略するようになったので、例外の注記は無い
+    test('更新を取り込まないことを書き、dev.js の注記は出さない', () {
       final message = restartOnlyDialogMessage(const RestartImpact(runningTasks: 0, runningAutoRuns: 0));
       expect(message, contains('更新の取り込みや、作業中の変更の確認はしません'));
-      expect(message, contains('dev.js'));
+      expect(message, isNot(contains('dev.js')));
+      expect(message, isNot(contains('※')));
     });
   });
 
