@@ -119,7 +119,7 @@ Deep links use `rapitas://app/<path>`; for example `rapitas://app/rapi?compose=1
 | Notes | `notes/` | List, view, create and edit notes; link a note to a task; 「フォルダに整理」 (run the automatic folder organizer, show the moves and the previous run). The list does not show folders |
 | Rapi chat | `rapi/` | Assistant chat with multiple conversation spaces, a status card (「自動実行の状況は？」 etc.: `POST /assistant/route` declares `acceptsIntents: ['status']`, then `POST /assistant/status` once per send; its sections, notes and check time are shown as the backend wrote them), task drafts, criteria and roadmap cards, tidy/delete proposals, companion digest, copy a text reply's Markdown source from the icon at its top right, save a text reply as a note (the answer only, titled and tidied by `POST /notes/draft-from-reply`), linked to the task in a consult |
 | Pairing | `pairing/` | QR scanner that pairs the phone with a desktop |
-| Settings | `settings/` | Connection (pair, manual URL and token, re-discover, connection test, restart desktop backend), AI agent configs, theme mode, voice command mode, voice learning |
+| Settings | `settings/` | Connection (pair, manual URL and token, re-discover, connection test, restart desktop backend, restart only without pulling), AI agent configs, theme mode, voice command mode, voice learning |
 
 ### Execution log
 
@@ -186,7 +186,7 @@ This is the full list from `lib/services/` (all relative to the base URL). Do no
 | Companion digest | `GET /assistant/companion/digest`, `POST /assistant/companion/digest/seen` |
 | Copilot chat | `POST /copilot/chat`, `GET /copilot/chat/:id/history` |
 | Chat spaces | `GET/POST /rapi-chat/spaces`, `DELETE /rapi-chat/spaces/:id`, `GET/PUT /rapi-chat/spaces/:id/messages` |
-| System | `GET /settings` (connection test), `GET /deploy/status`, `POST /deploy/now` (restart the desktop backend) |
+| System | `GET /settings` (connection test), `GET /deploy/status`, `POST /deploy/now` (pull merged code and restart the desktop backend), `POST /deploy/restart` (restart only, without pulling) |
 | Pairing | `POST /mobile-link/claim` |
 | Real-time | `GET /events/stream` (SSE) |
 

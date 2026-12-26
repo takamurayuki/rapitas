@@ -33,6 +33,20 @@ class DeployResult {
       );
 }
 
+/// POST /deploy/restart が 200 で返した結果。
+/// [reason] は restarting（今回の依頼で再起動）か already-restarting（依頼済みで再起動中）。
+class RestartOnlyResult {
+  final bool restarting;
+  final String reason;
+
+  const RestartOnlyResult({required this.restarting, required this.reason});
+
+  factory RestartOnlyResult.fromJson(Map<String, dynamic> json) => RestartOnlyResult(
+        restarting: json['restarting'] == true,
+        reason: json['reason']?.toString() ?? 'unknown',
+      );
+}
+
 /// 再起動が拒否された（409）か、デスクトップに届かなかったときの例外。
 /// [reason] はバックエンドの理由コード。届かなかったときは 'network'。
 class DeployException implements Exception {
@@ -48,6 +62,7 @@ class DeployException implements Exception {
 ///
 /// POST /deploy/now が通ると、バックエンドはマージ済みコードを取り込んで
 /// 終了コード 75 で落ち、起動側（dev.js / Tauri）が起動し直す。
+/// POST /deploy/restart は取り込みをせずに、同じ終了コード 75 で落ちる。
 class DeployService {
   final ApiClient _client;
 
@@ -73,6 +88,17 @@ class DeployService {
     }
   }
 
+  /// POST /deploy/restart。更新の取り込みも作業ツリーの確認もせずに再起動だけを依頼する。
+  /// 拒否（409）は本文の reason を持つ [DeployException] になる。
+  Future<RestartOnlyResult> restartOnly() async {
+    try {
+      final response = await _client.post('/deploy/restart', data: <String, dynamic>{});
+      return RestartOnlyResult.fromJson(_asMap(response.data));
+    } on DioException catch (e) {
+      throw _toDeployException(e);
+    }
+  }
+
   static DeployException _toDeployException(DioException e) {
     final response = e.response;
     if (response == null) return const DeployException('network');
@@ -92,13 +118,14 @@ int? _intOrNull(dynamic value) => value is num ? value.toInt() : null;
 
 /// 理由コードを利用者向けの日本語にする。
 ///
-/// @param reason - /deploy/status・/deploy/now の理由コード / reason code
+/// @param reason - /deploy/status・/deploy/now・/deploy/restart の理由コード / reason code
 /// @returns 表示用メッセージ / message
 String deployReasonMessage(String reason) {
   switch (reason) {
     case 'nothing-to-activate':
       return 'すでに最新の状態です。再起動は不要でした';
     case 'no-startup-commit':
+    case 'no-restart-supervisor':
       return 'この起動方法では、スマホからの再起動は使えません';
     case 'active-executions':
     case 'running-executions':
@@ -122,7 +149,10 @@ String deployReasonMessage(String reason) {
     case 'dependency-toolchain-mismatch':
       return 'デスクトップ側の環境の問題で再起動できません';
     case 'deployed':
+    case 'restarting':
       return '再起動します';
+    case 'already-restarting':
+      return '再起動はすでに依頼済みです';
     case 'network':
       return 'デスクトップに届きませんでした。接続を確認してください';
     default:
