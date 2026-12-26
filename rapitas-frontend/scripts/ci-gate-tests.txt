@@ -121,3 +121,4 @@ src/components/notifications/__tests__/NotificationBell.test.tsx
 src/components/workflow/ScreenMockResultCheck.diff.test.tsx
 src/components/workflow/ScreenMockResultDiff.contrast.test.ts
 src/app/agents/usage-budget/_components/UsageBudgetClient.trimmed.test.tsx
+src/components/header/__tests__/nav-removed-screens.test.ts

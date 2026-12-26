@@ -42,17 +42,6 @@ export { unionLength, getAgentUtilization } from './utilization';
 export type { ModelCostStats, CostOptimizationInsights } from './cost-optimization';
 export { getCostOptimizationInsights } from './cost-optimization';
 
-export type {
-  ParetoFrontierResult,
-  ParetoRecommendationResult,
-  ParetoSegment,
-  ParetoPoint,
-  ParetoGoal,
-  SegmentRecommendation,
-  ParetoFrontierOptions,
-} from './pareto-frontier';
-export { getParetoFrontier, getParetoRecommendation } from './pareto-frontier';
-
 export type { RoleModelOutcomes, RoleModelCell, CombinationCell } from './role-model-outcomes';
 export { getRoleModelOutcomes } from './role-model-outcomes';
 
