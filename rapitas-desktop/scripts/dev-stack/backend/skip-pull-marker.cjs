@@ -24,29 +24,45 @@ const MAX_MARKER_AGE_MS = 2 * 60_000;
 /** Slack for a clock that steps backwards between the write and the read. */
 const MAX_FUTURE_SKEW_MS = 60_000;
 
-/**
- * Consume the marker: delete it whatever it says, and report whether this
- * restart should skip the pull.
- *
- * @param {string} dataDir - dev.js's DESKTOP_DATA_DIR / データディレクトリ
- * @param {{ now?: number }} [options] - Clock override for tests / テスト用の時刻
- * @returns {{ skip: boolean, reason: 'none'|'requested'|'stale'|'unreadable', ageMs?: number }}
- *   Whether to skip, and why / 取り込みを省略するかとその理由
- */
-function consumeSkipPullMarker(dataDir, options = {}) {
-  const now = options.now ?? Date.now();
-  const file = path.join(dataDir, SKIP_PULL_MARKER_FILE);
-  let content;
-  try {
-    content = fs.readFileSync(file, 'utf8');
-  } catch {
-    return { skip: false, reason: 'none' };
-  }
+/** Delete the marker; a failed removal is ignored. */
+function removeMarker(file) {
   try {
     fs.rmSync(file, { force: true });
   } catch {
     // NOTE: A marker that cannot be deleted still expires after MAX_MARKER_AGE_MS.
   }
+}
+
+/**
+ * Consume the marker: delete it whatever it says, and report whether this
+ * restart should skip the pull.
+ *
+ * @param {string} dataDir - dev.js's DESKTOP_DATA_DIR / データディレクトリ
+ * @param {{ now?: number, warn?: (message: string) => void }} [options] - Clock and warning sink overrides for tests / テスト用の時刻と警告の出力先
+ * @returns {{ skip: boolean, reason: 'none'|'requested'|'stale'|'unreadable'|'read-failed', ageMs?: number, code?: string }}
+ *   Whether to skip, and why / 取り込みを省略するかとその理由
+ */
+function consumeSkipPullMarker(dataDir, options = {}) {
+  const now = options.now ?? Date.now();
+  const file = path.join(dataDir, SKIP_PULL_MARKER_FILE);
+  const warn = options.warn ?? console.warn;
+  let content;
+  try {
+    content = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { skip: false, reason: 'none' };
+    // NOTE: The file is there (or may be) but cannot be read (EACCES, EBUSY
+    // while the backend still holds it, ...). Skip: the user asked for no
+    // update, and pulling here would ignore that without a word.
+    const code = err?.code ?? String(err);
+    warn(
+      `  Could not read the restart-only marker ${file} (${code}); ` +
+        'skipping the pull to honour the restart-only request.',
+    );
+    removeMarker(file);
+    return { skip: true, reason: 'read-failed', code };
+  }
+  removeMarker(file);
   const at = Number.parseInt(content.trim(), 10);
   if (!Number.isFinite(at)) return { skip: false, reason: 'unreadable' };
   const ageMs = now - at;

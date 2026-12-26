@@ -229,6 +229,27 @@ test('exit 75 after a restart-only request skips the pull once', async (t) => {
   assert.deepEqual(seen.pulls, ['restart']);
 });
 
+// A marker that is there but cannot be read (here a directory: EISDIR) still
+// stands for "do not update", so the pull is skipped, with a warning and a log
+// line that tells it apart from a marker that was read.
+test('exit 75 with an unreadable restart-only marker skips the pull and warns', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-stack-skip-pull-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const { control, seen, tick } = setup(t, { dataDir });
+  fs.mkdirSync(path.join(dataDir, '.restart-skip-pull-once'));
+  control.startBackend();
+  exit(seen.spawned[0].child, 75);
+  await tick(0);
+  assert.deepEqual(seen.pulls, []);
+  assert.equal(seen.spawned.length, 2);
+  const pullEvents = seen.events.filter((e) => e.name === 'dev_pull');
+  assert.deepEqual(pullEvents, [
+    { name: 'dev_pull', action: 'skipped-marker-unreadable', trigger: 'restart', code: 'EISDIR' },
+  ]);
+  const warned = console.warn.mock.calls.map((c) => String(c.arguments[0]));
+  assert.ok(warned.some((m) => m.includes('EISDIR')));
+});
+
 test('non-zero and signal exits recover; the fourth crash in 30s stops', async (t) => {
   const { control, state, seen, tick } = setup(t);
   control.startBackend();

@@ -4,7 +4,8 @@
  *
  * The one-shot marker the backend leaves for a restart-only request. What
  * matters: it is honoured once, it is deleted when read, and a stale or
- * garbled one is deleted without skipping a pull.
+ * garbled one is deleted without skipping a pull. A marker that is there but
+ * cannot be read still skips the pull.
  */
 const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -78,4 +79,42 @@ test('a data directory that does not exist reads as no marker', () => {
     skip: false,
     reason: 'none',
   });
+});
+
+// Read errors other than "no such file" (EACCES, EBUSY, ...) after the backend
+// wrote the marker: the user asked for no update, so the pull is skipped.
+test('a marker that exists but cannot be read skips the pull with a warning', () => {
+  fs.mkdirSync(markerAt()); // readFileSync throws EISDIR, not ENOENT
+  const warnings = [];
+  const result = consumeSkipPullMarker(dir, { now: NOW, warn: (m) => warnings.push(m) });
+  assert.equal(result.skip, true);
+  assert.equal(result.reason, 'read-failed');
+  assert.ok(warnings.some((m) => m.includes('EISDIR')));
+});
+
+/** An fs error with the given code, as Node raises them. */
+const fsError = (code) => Object.assign(new Error(`${code}: simulated`), { code });
+
+for (const code of ['EACCES', 'EBUSY']) {
+  test(`a ${code} read skips the pull, warns and tries to delete the marker`, (t) => {
+    write(String(NOW - 5_000));
+    const original = fs.readFileSync;
+    t.mock.method(fs, 'readFileSync', (target, ...rest) => {
+      if (target === markerAt()) throw fsError(code);
+      return original(target, ...rest);
+    });
+    const warnings = [];
+    const result = consumeSkipPullMarker(dir, { now: NOW, warn: (m) => warnings.push(m) });
+    assert.deepEqual(result, { skip: true, reason: 'read-failed', code });
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], new RegExp(code));
+    assert.equal(fs.existsSync(markerAt()), false);
+  });
+}
+
+test('no marker reads as none without a warning', () => {
+  const warnings = [];
+  const result = consumeSkipPullMarker(dir, { now: NOW, warn: (m) => warnings.push(m) });
+  assert.deepEqual(result, { skip: false, reason: 'none' });
+  assert.deepEqual(warnings, []);
 });

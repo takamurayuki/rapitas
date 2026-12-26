@@ -81,20 +81,28 @@ function createRestart(deps) {
     // NOTE: The phone's 「再起動だけ（更新しない）」 (POST /deploy/restart) leaves a
     // one-shot marker before its exit 75; honour it by skipping the pull this
     // once. Every other exit 75 (/deploy/now, automatic restarts) has none.
+    // A marker that is there but unreadable also skips (the user asked for no
+    // update); consumeSkipPullMarker has already warned about it.
     const marker = consumeSkipPullMarker(dataDir);
     if (marker.skip) {
-      console.log('  Step 3/6: Skipping the pull — this restart was requested as restart-only.');
+      const unreadable = marker.reason === 'read-failed';
+      console.log(
+        unreadable
+          ? '  Step 3/6: Skipping the pull — a restart-only marker is there but could not be read.'
+          : '  Step 3/6: Skipping the pull — this restart was requested as restart-only.',
+      );
       try {
         devSessionLog.appendDevEvent('dev_pull', {
-          action: 'skipped-restart-only',
+          action: unreadable ? 'skipped-marker-unreadable' : 'skipped-restart-only',
           trigger: 'restart',
+          ...(unreadable ? { code: marker.code } : {}),
         });
       } catch {
         // NOTE: Logging must never stop the restart, as in dev-pull.cjs.
       }
     } else {
       if (marker.reason !== 'none') {
-        console.warn(`  Ignored a ${marker.reason} restart-only marker; pulling as usual.`);
+        console.warn(`  Ignored the restart-only marker (${marker.reason}); pulling as usual.`);
       }
       console.log('  Step 3/6: Pulling the latest commits...');
       await pullLatestOnLaunch('restart');
