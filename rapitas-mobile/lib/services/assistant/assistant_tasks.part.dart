@@ -89,9 +89,15 @@ mixin _AssistantTasks on _AssistantBase {
   ///
   /// @param text - 送った文（バックエンドが焦点を決め直す） / the sentence sent
   /// @returns 節ごとの回答 / the answer, section by section
+  /// @throws {AssistantException} 応答が Map でない、または必須の項目が欠けているとき（送信の失敗になる） / when the body is not a valid answer
   Future<RapiStatusAnswer> status(String text) async {
     final response = await _post('/assistant/status', {'text': text});
-    return RapiStatusAnswer.fromJson(_body(response.data));
+    try {
+      return RapiStatusAnswer.fromJson(_body(response.data));
+    } on FormatException {
+      // NOTE: 200 でも形の崩れた応答は取得の失敗（空のカードを取得成功として出さない。レビュー fix1）
+      throw const AssistantException('unexpected_response');
+    }
   }
 
   /// 見守り：手当てが要るタスクの棚卸し。

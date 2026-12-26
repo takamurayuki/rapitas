@@ -92,6 +92,43 @@ void main() {
         expect(m.status, isNull);
       }
     });
+
+    // fix1（レビュー must-fix 3）：回答の必須の項目が欠けた・型の違う記録は、空のカードにせず unsupported
+    test('回答の必須の項目が欠けた・型の違う記録は「表示できません」', () {
+      final good = _answer.toJson();
+      Map<String, Object?> section(Map<String, Object?> s) => {
+            ...good,
+            'sections': [s]
+          };
+      for (final answer in <Map<String, Object?>>[
+        {},
+        Map.of(good)..remove('checkedAt'),
+        Map.of(good)..remove('sections'),
+        {...good, 'checkedAt': 'yesterday'},
+        {...good, 'sections': <Object?>[]},
+        section({'key': 'task'}),
+        section({
+          'key': 'task',
+          'lines': ['a'],
+          'notes': 'n'
+        }),
+        section({
+          'key': 'task',
+          'lines': ['a', 2]
+        }),
+      ]) {
+        final payload = jsonEncode({
+          'v': rapiSnapshotVersion,
+          'kind': 'status',
+          'status': {'text': 'a', 'answer': answer},
+        });
+        final m = decodeSavedMessage(
+            SavedMessage(clientId: 'c', role: 'assistant', kind: 'status', text: '', payload: payload),
+            id: 1);
+        expect(m.unsupported, isTrue, reason: '$answer');
+        expect(m.status, isNull, reason: '$answer');
+      }
+    });
   });
 
   group('振り分けの案内と確認の印', () {

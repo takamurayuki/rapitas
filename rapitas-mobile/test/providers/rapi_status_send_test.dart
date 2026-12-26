@@ -105,6 +105,49 @@ void main() {
       await expectLater(
           AssistantService(client).status('a'), throwsA(isA<AssistantException>()));
     });
+
+    // fix1（レビュー must-fix 3）：200 でも必須の項目が欠けた・型の違う応答は、空のカードにせず例外
+    test('必須の項目が欠けた・型の違う応答は例外（空の取得成功にしない）', () async {
+      Map<String, Object?> body(Map<String, Object?> change) => {..._statusBody, ...change};
+      Map<String, Object?> without(String key) => Map.of(_statusBody)..remove(key);
+      Map<String, Object?> section(Map<String, Object?> s) => body({
+            'sections': [s]
+          });
+      for (final broken in <Object?>[
+        <String, Object?>{},
+        {'success': false, 'error': 'boom'},
+        without('checkedAt'),
+        without('sections'),
+        without('focus'),
+        body({'checkedAt': 'not a time'}),
+        body({'checkedAt': 12}),
+        body({'sections': <Object?>[]}),
+        body({'sections': 'x'}),
+        body({'taskId': '1600'}),
+        body({
+          'sections': ['x']
+        }),
+        section({'lines': <String>['a']}),
+        section({'key': 'slots'}),
+        section({'key': 'slots', 'lines': 'a'}),
+        section({
+          'key': 'slots',
+          'lines': ['a', 1]
+        }),
+        section({'key': 'slots', 'lines': <String>['a'], 'notes': 'n'}),
+        section({
+          'key': 'slots',
+          'lines': <String>['a'],
+          'notes': [1]
+        }),
+        section({'key': 'slots', 'lines': <String>['a'], 'failed': 'yes'}),
+      ]) {
+        final client = _RecordingClient({'/assistant/status': broken});
+        await expectLater(AssistantService(client).status('a'),
+            throwsA(isA<AssistantException>()),
+            reason: '$broken');
+      }
+    });
   });
 
   group('振り分けが status のとき', () {
@@ -157,6 +200,25 @@ void main() {
       final card = state.messages.firstWhere((m) => m.status != null).status!;
       expect(card.phase, RapiStatusPhase.failed);
       expect(card.answer, isNull);
+    });
+
+    test('壊れた応答（200 の {}）は取得の失敗として扱い、空のカードを出さない', () async {
+      final client = _RecordingClient({
+        '/assistant/route': {'routed': true, 'intent': 'status'},
+        '/assistant/status': <String, Object?>{},
+      });
+      final container = containerFor(client);
+      final notifier = container.read(rapiChatProvider.notifier)..setInput('自動実行の状況は？');
+
+      await notifier.send();
+
+      final state = container.read(rapiChatProvider);
+      final card = state.messages.firstWhere((m) => m.status != null).status!;
+      expect(card.phase, RapiStatusPhase.failed);
+      expect(card.answer, isNull);
+      expect(state.messages.firstWhere((m) => m.role == RapiRole.user).readAs, isNull);
+      expect(state.input, '自動実行の状況は？');
+      expect(state.messages.last.text, rapiSendFailedText);
     });
 
     test('同じ文を送り直すと、そのたびに新しいカードとして取り直す', () async {

@@ -27,16 +27,25 @@ class RapiStatusSection {
     this.notes = const [],
   });
 
-  /// 応答の1節を読む。形の崩れた値は空として扱う（例外にしない）
+  /// 応答の1節を読む。必須の項目（key・lines）が欠けた、または型の違う節は形の不一致として投げる
+  /// （空の節にしない。レビュー fix1）。failed・notes は省略できるが、あれば型を確かめる
   ///
   /// @param json - 応答の sections の1要素 / one element of `sections`
   /// @returns 節 / the section
-  factory RapiStatusSection.fromJson(Map<String, dynamic> json) => RapiStatusSection(
-        key: json['key'] is String ? json['key'] as String : '',
-        lines: _strings(json['lines']),
-        failed: json['failed'] == true,
-        notes: _strings(json['notes']),
-      );
+  /// @throws {FormatException} 形が崩れているとき / when the section is malformed
+  factory RapiStatusSection.fromJson(Map<String, dynamic> json) {
+    final key = json['key'];
+    final failed = json['failed'];
+    if (key is! String || (failed != null && failed is! bool)) {
+      throw const FormatException('status section');
+    }
+    return RapiStatusSection(
+      key: key,
+      lines: _strictStrings(json['lines'], required: true),
+      failed: failed == true,
+      notes: _strictStrings(json['notes'], required: false),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'key': key,
@@ -67,18 +76,38 @@ class RapiStatusAnswer {
 
   /// 応答（または保存したカードの answer）を読む。
   ///
+  /// HTTP 200 でも必須の項目（focus・空でない sections・読める checkedAt）が欠けた、または型の違う
+  /// 本文は形の不一致として投げる。空の取得成功のカードにしない（レビュー fix1）。バックエンドは
+  /// どの焦点でも1節以上と確認時刻を必ず返す（status-answer.ts の answerStatus）
+  ///
   /// @param json - 応答の本文 / the response body
   /// @returns 回答 / the answer
-  factory RapiStatusAnswer.fromJson(Map<String, dynamic> json) => RapiStatusAnswer(
-        focus: json['focus'] is String ? json['focus'] as String : 'running',
-        taskId: json['taskId'] is num ? (json['taskId'] as num).toInt() : null,
-        sections: [
-          for (final s in json['sections'] is List ? json['sections'] as List : const [])
-            if (s is Map) RapiStatusSection.fromJson(Map<String, dynamic>.from(s)),
-        ],
-        checkedAt:
-            json['checkedAt'] is String ? DateTime.tryParse(json['checkedAt'] as String) : null,
-      );
+  /// @throws {FormatException} 形が崩れているとき / when the body is malformed
+  factory RapiStatusAnswer.fromJson(Map<String, dynamic> json) {
+    final focus = json['focus'];
+    final taskId = json['taskId'];
+    final sections = json['sections'];
+    final rawCheckedAt = json['checkedAt'];
+    final checkedAt = rawCheckedAt is String ? DateTime.tryParse(rawCheckedAt) : null;
+    if (focus is! String ||
+        (taskId != null && taskId is! num) ||
+        sections is! List ||
+        sections.isEmpty ||
+        checkedAt == null) {
+      throw const FormatException('status answer');
+    }
+    return RapiStatusAnswer(
+      focus: focus,
+      taskId: (taskId as num?)?.toInt(),
+      sections: [
+        for (final s in sections)
+          s is Map
+              ? RapiStatusSection.fromJson(Map<String, dynamic>.from(s))
+              : throw const FormatException('status section'),
+      ],
+      checkedAt: checkedAt,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'focus': focus,
@@ -110,4 +139,10 @@ class RapiStatusCard {
   RapiStatusCard failed() => RapiStatusCard(text: text, phase: RapiStatusPhase.failed);
 }
 
-List<String> _strings(Object? v) => v is List ? [for (final x in v) if (x is String) x] : const [];
+/// 文字列の一覧を読む。一覧でない・文字列でない要素があれば投げる（黙って落とさない）。
+/// [required] が false なら、無い（null）ときは空として扱う
+List<String> _strictStrings(Object? v, {required bool required}) {
+  if (v == null && !required) return const [];
+  if (v is! List || v.any((x) => x is! String)) throw const FormatException('status strings');
+  return List<String>.from(v);
+}
