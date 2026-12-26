@@ -8,9 +8,13 @@ import 'dart:math' as math;
 
 /// これを超える本文は Markdown で描かず、等幅のプレーンテキストで出す（文字数 = UTF-16 単位）。
 ///
-/// Markdown 描画は全文を一度に組み立てるため、数百万文字では固まるおそれがある
-/// （書き込み上限は 3,000,000 文字）。設計書 §2.4 の値
-const int workflowFileMarkdownCharLimit = 200000;
+/// Markdown 描画は全文を一度に組み立てるため、大きな本文では固まるおそれがある
+/// （書き込み上限は 3,000,000 文字）。
+///
+/// NOTE: 設計書 §2.4 の当初値は 200,000。実測（nav88、ウィジェットテスト＝デバッグ実行）で最初の描画が
+/// 50k 字 3.0 秒・100k 字 8.5 秒・150k 字 16 秒・200k 字 29 秒と文字数以上に伸びたため、
+/// リリースビルドで 1 桁速いと見積もっても 200k では数秒固まる。50,000 に下げた（超えても全文は読める）。
+const int workflowFileMarkdownCharLimit = 50000;
 
 // NOTE: デスクトップの rapitas-frontend/src/components/workflow/strip-repair-feedback.ts の
 // REPAIR_FEEDBACK_BLOCK_RE と同じ意味（/…/gi）。向こうを変えたらこちらも合わせる。

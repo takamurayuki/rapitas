@@ -51,10 +51,11 @@ void main() {
   });
 
   group('大きな本文', () {
-    test('閾値は 200,000 文字で、超えたときだけプレーン表示にする', () {
-      expect(workflowFileMarkdownCharLimit, 200000);
-      expect(exceedsMarkdownLimit('a' * 200000), isFalse);
-      expect(exceedsMarkdownLimit('a' * 200001), isTrue);
+    // 当初値 200,000 から実測で下げた（理由は workflow_file_text.dart の NOTE と nav88/impl-notes.md）
+    test('閾値は 50,000 文字で、超えたときだけプレーン表示にする', () {
+      expect(workflowFileMarkdownCharLimit, 50000);
+      expect(exceedsMarkdownLimit('a' * 50000), isFalse);
+      expect(exceedsMarkdownLimit('a' * 50001), isTrue);
     });
 
     test('分割しても全文が欠けずに戻る（改行の位置で切る）', () {
