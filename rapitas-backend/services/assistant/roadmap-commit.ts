@@ -34,6 +34,8 @@ import { createTask } from '../task/task-mutations';
 import { writeWithGoal } from '../task/task-theme-goal';
 import { normalizeCriteria } from './criteria-text';
 import { promoteNoneToGoal } from './roadmap-goal-rule';
+import { usableMaterials, withMaterialsSection } from './roadmap-materials';
+import type { StudyMaterial } from './roadmap-types';
 
 const logger = createLogger('assistant-roadmap-commit');
 
@@ -79,6 +81,8 @@ export interface ApprovedPlan {
   steps: ApprovedStep[];
   /** Created under the project only; ignored when the plan has none. */
   milestones?: ApprovedMilestone[];
+  /** Written into every task's description, with their sources. */
+  studyMaterials?: StudyMaterial[];
 }
 
 export interface RoadmapResult {
@@ -95,6 +99,11 @@ export interface RoadmapResult {
    * nothing did. Zero is a real answer: it failed on the very first one.
    */
   failedAfter: number | null;
+  /**
+   * The stored descriptions in `taskIds` order, only when materials were added:
+   * a client that rewrites a description must start from this text.
+   */
+  descriptions?: string[];
 }
 
 /**
@@ -199,14 +208,17 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
   // Before any task too, so a roadmap that stops partway still leaves the default.
   if (themeId !== null && projectId !== null) await adoptThemeGoal(themeId, projectId);
 
+  const materials = usableMaterials(plan.studyMaterials);
   const taskIds: number[] = [];
+  const descriptions: string[] = [];
   let failedAfter: number | null = null;
 
   for (const step of plan.steps) {
     try {
+      const description = withMaterialsSection(step.description, materials);
       const task = await createTask(prisma, {
         title: step.title,
-        description: step.description,
+        description,
         // Omitted rather than nulled when the plan carried no date: a null
         // would be an instruction to clear one, and there is none to clear.
         ...(step.dueDate ? { dueDate: step.dueDate } : {}),
@@ -221,7 +233,10 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
           : {}),
         companion: { origin: 'roadmap_commit' },
       });
-      if (task) taskIds.push(task.id);
+      if (task) {
+        taskIds.push(task.id);
+        descriptions.push(description);
+      }
     } catch (err) {
       // Stop rather than carry on: the steps are ordered, and filing the
       // later ones without the earlier would leave a plan nobody can follow.
@@ -235,5 +250,12 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
     { themeId, projectId, milestones: milestoneIds.length, created: taskIds.length, failedAfter },
     'roadmap committed',
   );
-  return { themeId, projectId, taskIds, milestoneIds, failedAfter };
+  return {
+    themeId,
+    projectId,
+    taskIds,
+    milestoneIds,
+    failedAfter,
+    ...(materials.length > 0 ? { descriptions } : {}),
+  };
 }

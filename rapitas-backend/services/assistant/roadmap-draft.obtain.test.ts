@@ -54,6 +54,7 @@ mock.module('../ai/page-reading/page-fetcher', () => ({
     truncated: false,
   }),
 }));
+mock.module('./research-materials', () => ({ researchStudyMaterials: async () => [] }));
 
 const { draftRoadmap } = await import('./roadmap-draft');
 const { capSteps } = await import('./roadmap-artifacts');

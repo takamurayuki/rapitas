@@ -51,6 +51,8 @@ interface Props {
   setAnswers: (update: (prev: Record<number, string>) => Record<number, string>) => void;
   /** Defaults to the panel it was written for, so its caller is unchanged. */
   density?: QuestionDensity;
+  /** Leading questions already sent with an earlier draft; shown as answered. */
+  settled?: number;
 }
 
 /** The type scale each density uses, keyed the same so neither can drift. */
@@ -62,7 +64,13 @@ const SCALE = {
 /**
  * @param props - The questions, the answers so far, and how to record one
  */
-export function RoadmapQuestions({ questions, answers, setAnswers, density = 'compact' }: Props) {
+export function RoadmapQuestions({
+  questions,
+  answers,
+  setAnswers,
+  density = 'compact',
+  settled = 0,
+}: Props) {
   const scale = SCALE[density];
   const t = useTranslations('rapiAvatar.roadmap');
   /** A decision reopened for changing; otherwise the flow picks the question. */
@@ -72,7 +80,9 @@ export function RoadmapQuestions({ questions, answers, setAnswers, density = 'co
 
   if (questions.length === 0) return null;
 
-  const firstUndecided = questions.findIndex((_, i) => !decided.has(i));
+  const isDecided = (i: number) => i < settled || decided.has(i);
+  const decidedCount = questions.filter((_, i) => isDecided(i)).length;
+  const firstUndecided = questions.findIndex((_, i) => !isDecided(i));
   // Reopening wins over the flow: the user asked for that one specifically.
   const open = editing !== null && editing < questions.length ? editing : firstUndecided;
 
@@ -91,7 +101,7 @@ export function RoadmapQuestions({ questions, answers, setAnswers, density = 'co
         if (i !== open) {
           // Not yet reached: its recommendation still counts, it just has no
           // line of its own until the user has been shown it.
-          if (!decided.has(i) || answer === undefined) return null;
+          if (!isDecided(i) || answer === undefined) return null;
           return (
             <button
               key={q.question}
@@ -115,7 +125,7 @@ export function RoadmapQuestions({ questions, answers, setAnswers, density = 'co
               {/* How far through, so a wall of questions is not replaced by a
                   sequence with no end in sight. */}
               <span className={`ml-auto shrink-0 tabular-nums text-zinc-400 ${scale.aside}`}>
-                {t('progress', { current: decided.size + 1, total: questions.length })}
+                {t('progress', { current: decidedCount + 1, total: questions.length })}
               </span>
             </div>
             <div className="flex flex-wrap gap-1">

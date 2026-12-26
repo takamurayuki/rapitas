@@ -274,3 +274,5 @@ services/tenancy/developer-mode-config-workspace.test.ts
 services/goals/goal-companion-exam.sqlite.test.ts
 services/workflow/workflow-case-context.files.sqlite.test.ts
 services/assistant/status/status-prisma-source.notices.sqlite.test.ts
+# Task 2327: approved study materials reach the stored descriptions (real SQLite).
+services/assistant/roadmap-commit.materials.sqlite.test.ts

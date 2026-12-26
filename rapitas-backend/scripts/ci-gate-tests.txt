@@ -779,3 +779,5 @@ services/workflow/workflow-case-context.ranking.test.ts
 services/workflow/screen-mock/screen-mock-result-question.no-screen-diff.test.ts
 # Task 2315: local base merge for conflicts only GitHub sees (real git).
 services/workflow/auto-merge-steps/conflict.local-merge.test.ts
+# Task 2327: certification plans name their study materials.
+services/assistant/roadmap-draft.materials.test.ts
