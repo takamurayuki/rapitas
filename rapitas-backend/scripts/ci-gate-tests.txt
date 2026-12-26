@@ -154,7 +154,6 @@ services/supervision/post-merge-defect-deadline.test.ts
 tests/schema/workspace-tenancy.test.ts
 tests/schema/prisma-unique-writes.test.ts
 services/usage-budget/usage-budget-schema-drift.test.ts
-services/usage-budget/usage-sample-cache.test.ts
 services/self-improvement/pr-risk/pr-risk-schema-drift.test.ts
 routes/system/auth/google-oauth.test.ts
 tests/routes/system/auth-routes.test.ts

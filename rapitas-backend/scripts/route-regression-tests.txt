@@ -134,6 +134,7 @@ routes/agents/supervision/acceptance-status.knowledge-stratified.test.ts
 routes/ai/assistant-status.notices.routes.test.ts
 routes/workflow/screen-result-diff.routes.test.ts
 routes/agents/agent-metrics/pareto-removed.routes.test.ts
+routes/agents/agent-metrics/usage-budget-trimmed.routes.test.ts
 # nav85: slots の行に自動実行の状態ラベル・処理済み件数・最終エラーを出す（answerStatus と実ソースの select）。
 # 純関数寄りだが status-answer / status-prisma-source の import 範囲が広いので、カバレッジを測らないこちらに置く。
 services/assistant/status/status-answer.slots.test.ts
