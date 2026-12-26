@@ -135,14 +135,10 @@ class _AutoRunThemeCardState extends ConsumerState<_AutoRunThemeCard> {
     final state = s.state;
     final bodySmall = Theme.of(context).textTheme.bodySmall;
     final lines = <Widget>[];
-    if (state.isRunning) {
-      lines.add(Text('自動実行中：${_theme.name}',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold)));
-    }
-    final currentTitle = _currentTaskTitle(s);
-    if (currentTitle != null && (state.isRunning || state.isPaused || state.isStopping)) {
-      lines.add(Text('実行中のタスク：$currentTitle', maxLines: 2, overflow: TextOverflow.ellipsis));
-    } else if (state.isRunning) {
+    // NOTE: nav86 で「自動実行中：<テーマ名>」と「実行中のタスク：<名前>」の行を削除した。テーマ名と状態は見出しに
+    // あり、実行中のタスクは下の実行中リストに出るため（一時停止中・停止処理中も同様に出さない）。
+    final hasCurrentTask = s.currentTaskTitle != null || state.currentTaskId != null;
+    if (state.isRunning && !hasCurrentTask) {
       lines.add(Text('次のタスクを選んでいます', style: bodySmall));
     }
     final counts = ['処理済み ${state.processedCount}件', if (s.remainingCount != null) '残り ${s.remainingCount}件'];
@@ -158,14 +154,6 @@ class _AutoRunThemeCardState extends ConsumerState<_AutoRunThemeCard> {
       ));
     }
     return lines;
-  }
-
-  /// GET の currentTask を優先し、無ければ手元のタスク一覧、最後は「タスク #id」
-  String? _currentTaskTitle(ThemeAutoRunSnapshot s) {
-    if (s.currentTaskTitle != null) return s.currentTaskTitle;
-    final id = s.state.currentTaskId;
-    if (id == null) return null;
-    return taskTitleOrFallback(ref.read(taskTitleLookupProvider), id);
   }
 
   /// 状態を言い換えず、返ってきた値（status / pauseReason）をそのまま文にする

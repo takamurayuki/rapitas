@@ -45,16 +45,23 @@ final _executing = [
   _exec('9'), // 日時なし・タスク一覧に無い
 ];
 
+// NOTE: nav86 で状態の既定が「実行中」になった。状態以外（テーマ・検索・並び順）だけを見るテストは状態＝すべてを明示する
+const _all = ExecStatusFilter.all;
+
 List<String> _ids(List<ExecutingTask> list) => [for (final t in list) t.taskId];
 
 void main() {
   group('実行中', () {
-    test('既定は絞らず新しい順（startedAt → sessionStartedAt、日時なしは末尾）', () {
-      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(), _lookups)), ['2', '3', '1', '9']);
+    test('状態＝すべては絞らず新しい順（startedAt → sessionStartedAt、日時なしは末尾）', () {
+      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(status: _all), _lookups)), ['2', '3', '1', '9']);
+    });
+
+    test('既定（状態＝実行中）は入力待ちを外し、新しい順', () {
+      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(), _lookups)), ['1', '9']);
     });
 
     test('古い順でも日時なしは末尾', () {
-      final f = const ExecFilter(sort: ExecSort.oldest);
+      final f = const ExecFilter(sort: ExecSort.oldest, status: _all);
       expect(_ids(applyExecutingFilter(_executing, f, _lookups)), ['1', '3', '2', '9']);
     });
 
@@ -67,20 +74,20 @@ void main() {
     });
 
     test('テーマで絞る。テーマが引けないタスクは除く。サブタスクは親のテーマで引く', () {
-      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(themeIds: {'A'}), _lookups)), ['3', '1']);
+      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(themeIds: {'A'}, status: _all), _lookups)), ['3', '1']);
       final sub = [_exec('77', parentId: '2', started: _t(8))];
-      expect(_ids(applyExecutingFilter(sub, const ExecFilter(themeIds: {'B'}), _lookups)), ['77']);
-      expect(_ids(applyExecutingFilter(sub, const ExecFilter(themeIds: {'A'}), _lookups)), isEmpty);
+      expect(_ids(applyExecutingFilter(sub, const ExecFilter(themeIds: {'B'}, status: _all), _lookups)), ['77']);
+      expect(_ids(applyExecutingFilter(sub, const ExecFilter(themeIds: {'A'}, status: _all), _lookups)), isEmpty);
     });
 
     test('テーマを複数選ぶと、どれかに含まれるものを残す', () {
-      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(themeIds: {'A', 'B'}), _lookups)), ['2', '3', '1']);
-      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(themeIds: {'B', 'Z'}), _lookups)), ['2']);
+      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(themeIds: {'A', 'B'}, status: _all), _lookups)), ['2', '3', '1']);
+      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(themeIds: {'B', 'Z'}, status: _all), _lookups)), ['2']);
     });
 
     test('検索はタスク名の部分一致（大文字小文字を区別しない）。タスク名が無ければ「タスク #id」で照合', () {
-      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(query: ' ログイン '), _lookups)), ['2', '1']);
-      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(query: '#9'), _lookups)), ['9']);
+      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(query: ' ログイン ', status: _all), _lookups)), ['2', '1']);
+      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(query: '#9', status: _all), _lookups)), ['9']);
     });
 
     test('検索×テーマ×状態×古い順の組合せ', () {
@@ -133,15 +140,15 @@ void main() {
     List<String> ids(ExecFilter f) => [for (final t in applyAutoRunThemeFilter(themes, f)) t.id];
 
     test('テーマ・テーマ名の検索で絞り、並び順は変えない', () {
-      expect(ids(const ExecFilter(sort: ExecSort.oldest)), ['A', 'B', 'C']);
-      expect(ids(const ExecFilter(themeIds: {'B'})), ['B']);
-      expect(ids(const ExecFilter(query: 'rapitas')), ['A']);
-      expect(ids(const ExecFilter(themeIds: {'B'}, query: 'rapitas')), isEmpty);
+      expect(ids(const ExecFilter(sort: ExecSort.oldest, status: _all)), ['A', 'B', 'C']);
+      expect(ids(const ExecFilter(themeIds: {'B'}, status: _all)), ['B']);
+      expect(ids(const ExecFilter(query: 'rapitas', status: _all)), ['A']);
+      expect(ids(const ExecFilter(themeIds: {'B'}, query: 'rapitas', status: _all)), isEmpty);
     });
 
     test('テーマを複数選ぶと選んだテーマのカードだけ、元の並びで残す', () {
-      expect(ids(const ExecFilter(themeIds: {'C', 'A'})), ['A', 'C']);
-      expect(ids(const ExecFilter(themeIds: {'C', 'A'}, query: 'rapitas')), ['A']);
+      expect(ids(const ExecFilter(themeIds: {'C', 'A'}, status: _all)), ['A', 'C']);
+      expect(ids(const ExecFilter(themeIds: {'C', 'A'}, query: 'rapitas', status: _all)), ['A']);
     });
 
     // A: 自動実行中（現在のタスク 1 は入力待ち）、B: 自動実行中（現在のタスク 2 は実行中）、C: 一時停止中（現在のタスク 3 は入力待ち）
@@ -156,9 +163,13 @@ void main() {
             t.id,
         ];
 
+    test('既定（状態＝実行中）は自動実行中のテーマだけ', () {
+      expect(byStatus(const ExecFilter()), ['A', 'B']);
+    });
+
     test('状態＝すべては状態で絞らない（一時停止中・状態未取得も残す）', () {
-      expect(byStatus(const ExecFilter()), ['A', 'B', 'C']);
-      expect(byStatus(const ExecFilter(), runs: const {}), ['A', 'B', 'C']);
+      expect(byStatus(const ExecFilter(status: _all)), ['A', 'B', 'C']);
+      expect(byStatus(const ExecFilter(status: _all), runs: const {}), ['A', 'B', 'C']);
     });
 
     test('状態＝実行中は自動実行中（running）のテーマだけ。idle・paused・stopping・未取得は出さない', () {
@@ -184,15 +195,30 @@ void main() {
   });
 
   group('条件', () {
-    test('クリア（既定値）に戻すと全件・新しい順', () {
-      const busy = ExecFilter(query: 'x', themeIds: {'A'}, sort: ExecSort.oldest, status: ExecStatusFilter.running);
+    // NOTE: nav86 で状態の既定を「すべて」から「実行中」に変えた。既定＝状態は実行中・新しい順
+    test('既定値（クリア後）は状態＝実行中・新しい順で、絞り込みには数えない', () {
+      const busy = ExecFilter(query: 'x', themeIds: {'A'}, sort: ExecSort.oldest, status: ExecStatusFilter.all);
       expect(busy.isDefault, isFalse);
       expect(busy.filtersExecuting, isTrue);
       const cleared = ExecFilter();
+      expect(cleared.status, ExecStatusFilter.running);
       expect(cleared.isDefault, isTrue);
       expect(cleared.filtersExecuting, isFalse);
+      expect(cleared.filtersAutoRun, isFalse);
       expect(cleared.filtersOthers, isFalse);
-      expect(_ids(applyExecutingFilter(_executing, cleared, _lookups)), ['2', '3', '1', '9']);
+      // 既定の実行中は入力待ちを外す（適用ロジック自体は従来どおり）
+      expect(_ids(applyExecutingFilter(_executing, cleared, _lookups)),
+          _ids(applyExecutingFilter(_executing, const ExecFilter(status: ExecStatusFilter.running), _lookups)));
+      expect(_ids(applyExecutingFilter(_executing, const ExecFilter(status: ExecStatusFilter.all), _lookups)),
+          ['2', '3', '1', '9']);
+    });
+
+    test('状態＝すべては既定と異なるので絞り込みに数える', () {
+      const all = ExecFilter(status: ExecStatusFilter.all);
+      expect(all.isDefault, isFalse);
+      expect(all.filtersExecuting, isTrue);
+      expect(all.filtersAutoRun, isTrue);
+      expect(all.filtersOthers, isFalse);
     });
 
     test('状態は実行中・自動実行の絞り込みに数え、再開可能には数えない。並び順は絞り込みに数えない', () {

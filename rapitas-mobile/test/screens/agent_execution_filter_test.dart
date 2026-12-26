@@ -117,8 +117,24 @@ void main() {
     expect(find.byType(InputChip), findsNothing);
     expect(find.textContaining('件中'), findsNothing);
     expect(_badgeVisible(tester), isFalse);
+    // NOTE: nav86 から状態の既定は「実行中」。初期表示から入力待ち（ログ出力の整理）は外れ、既定なので件数・チップ・Badge は出さない
+    expect(_container.read(execFilterProvider).status, ExecStatusFilter.running);
+    expect(find.byKey(const ValueKey('exec-active-status')), findsNothing);
     // 既定は新しい順
+    expect(_order(tester, _titles.values), ['【ダミー】通知の設定画面', '【ダミー】ログイン画面の修正']);
+
+    // 状態＝すべては既定と異なるので、件数・状態のチップ・Badge を出し、×で既定（実行中）に戻す
+    _container.read(execFilterProvider.notifier).state = const ExecFilter(status: ExecStatusFilter.all);
+    await _settle(tester);
+    expect(find.text('状態：すべて'), findsOneWidget);
+    expect(_badgeVisible(tester), isTrue);
+    expect(find.text('3件中3件'), findsOneWidget); // 実行中
     expect(_order(tester, _titles.values), ['【ダミー】通知の設定画面', '【ダミー】ログ出力の整理', '【ダミー】ログイン画面の修正']);
+    await tester.tap(find.byTooltip('状態の絞り込みを解除'));
+    await _settle(tester);
+    expect(_container.read(execFilterProvider), const ExecFilter());
+    expect(find.byType(InputChip), findsNothing);
+    expect(_badgeVisible(tester), isFalse);
 
     // 検索語だけでは Badge を出さない（検索はモードなので対象外。タスク画面と同じ流儀）
     _container.read(execFilterProvider.notifier).state = const ExecFilter(query: 'ログ');
@@ -156,7 +172,7 @@ void main() {
     expect(find.byKey(const ValueKey('auto-run-theme-1')), findsOneWidget);
     expect(find.byKey(const ValueKey('auto-run-theme-2')), findsNothing);
     expect(find.text('2件中1件'), findsOneWidget); // 自動実行（開発テーマ2件中1件）
-    expect(find.text('3件中2件'), findsOneWidget); // 実行中
+    expect(find.text('3件中1件'), findsOneWidget); // 実行中（既定の状態＝実行中で、テーマ1の入力待ちも外れる）
     expect(find.text('1件中0件'), findsOneWidget); // 再開可能
     expect(find.text('【ダミー】通知の設定画面'), findsNothing);
     expect(find.byKey(const ValueKey('resumable-no-match')), findsOneWidget);
@@ -185,6 +201,9 @@ void main() {
     await _tapKey(tester, 'exec-sheet-theme-1');
     await _tapKey(tester, 'exec-sheet-theme-2');
     // 状態のチップも即適用するだけでシートは閉じない。テーマの選択も残る
+    // NOTE: nav86 で「実行中」が既定になったので、既定と異なる「入力待ち」を選んでから「実行中」に戻す
+    await _tapKey(tester, 'exec-sheet-status-waitingForInput');
+    expect(_container.read(execFilterProvider).status, ExecStatusFilter.waitingForInput);
     await _tapKey(tester, 'exec-sheet-status-running');
     expect(_sheet, findsOneWidget, reason: '状態を選んでも閉じない');
     await _tapKey(tester, 'exec-sheet-done');
@@ -246,7 +265,8 @@ void main() {
     expect(find.byKey(const ValueKey('exec-search-clear')), findsNothing);
     await tester.enterText(find.byKey(const ValueKey('exec-filter-search')), 'ログ');
     await _settle(tester);
-    expect(_order(tester, _titles.values), ['【ダミー】ログ出力の整理', '【ダミー】ログイン画面の修正']);
+    // 既定の状態＝実行中なので、入力待ちの「ログ出力の整理」は検索に合っても出ない
+    expect(_order(tester, _titles.values), ['【ダミー】ログイン画面の修正']);
     await _tapKey(tester, 'exec-search-clear');
     expect(_container.read(execFilterProvider).query, isEmpty);
     expect(find.byKey(const ValueKey('exec-filter-search')), findsOneWidget, reason: 'クリアでは検索モードのまま');
@@ -292,7 +312,7 @@ void main() {
     await _tapKey(tester, 'exec-sheet-done');
     expect(_sheet, findsNothing);
     expect(find.text('古い順'), findsOneWidget); // 適用中チップ
-    expect(_order(tester, _titles.values), ['【ダミー】ログイン画面の修正', '【ダミー】ログ出力の整理', '【ダミー】通知の設定画面']);
+    expect(_order(tester, _titles.values), ['【ダミー】ログイン画面の修正', '【ダミー】通知の設定画面']);
 
     await _openSheet(tester);
     expect(find.descendant(of: _sheet, matching: find.text('実行中のリストと自動実行に効きます')), findsOneWidget);
