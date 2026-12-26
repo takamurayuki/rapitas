@@ -5,6 +5,7 @@
       ".editorconfig",
       ".gitattributes",
       ".gitignore",
+      ".gitleaksignore",
       ".markdownlint.json",
       ".markdownlintignore",
       ".nvmrc",
