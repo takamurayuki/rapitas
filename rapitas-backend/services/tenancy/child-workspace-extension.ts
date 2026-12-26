@@ -24,6 +24,9 @@ export interface OwnerReader {
   theme?: { findFirst: unknown };
   developerModeConfig?: { findFirst: unknown };
   agentSession?: { findFirst: unknown };
+  agentExecution?: { findFirst: unknown };
+  experiment?: { findFirst: unknown };
+  category?: { findFirst: unknown };
 }
 
 /**
@@ -53,22 +56,55 @@ const SELECTS: Record<keyof OwnerReader, object> = {
   // NOTE: DeveloperModeConfig.workspaceId stays NULL when made sessionless, so its task is read.
   developerModeConfig: VIA_TASK,
   agentSession: { ...WORKSPACE_ONLY, config: { select: VIA_TASK } },
+  agentExecution: WORKSPACE_ONLY,
+  experiment: WORKSPACE_ONLY,
+  category: WORKSPACE_ONLY,
 };
 
+type ParentsOf = (row: Row) => ParentRef[];
+
+const taskRef = (id: unknown): ParentRef => ({ delegate: 'task', id });
+const themeRef = (id: unknown): ParentRef => ({ delegate: 'theme', id });
+const viaTaskId: ParentsOf = (row) => [taskRef(row.taskId)];
+const viaTaskThenTheme: ParentsOf = (row) => [taskRef(row.taskId), themeRef(row.themeId)];
+const viaThemeId: ParentsOf = (row) => [themeRef(row.themeId)];
+
 /** Parents of a row, in priority order, per model. */
-const PARENTS: Record<string, (row: Row) => ParentRef[]> = {
-  Task: (row) => [
-    { delegate: 'task', id: row.parentId },
-    { delegate: 'theme', id: row.themeId },
-  ],
-  WorkflowTransition: (row) => [{ delegate: 'task', id: row.taskId }],
-  WorkflowFile: (row) => [{ delegate: 'task', id: row.taskId }],
-  WorkflowFileVersion: (row) => [{ delegate: 'task', id: row.taskId }],
+const PARENTS: Record<string, ParentsOf> = {
+  Task: (row) => [taskRef(row.parentId), themeRef(row.themeId)],
+  WorkflowTransition: viaTaskId,
+  WorkflowFile: viaTaskId,
+  WorkflowFileVersion: viaTaskId,
   // NOTE: A config left NULL was hidden from every signed-in read, so the execution panel
   // got "No execution history" and showed the run settings instead of the live log.
-  DeveloperModeConfig: (row) => [{ delegate: 'task', id: row.taskId }],
+  DeveloperModeConfig: viaTaskId,
   AgentSession: (row) => [{ delegate: 'developerModeConfig', id: row.configId }],
   AgentExecution: (row) => [{ delegate: 'agentSession', id: row.sessionId }],
+  // Rows written by background work, which a signed-in read hid while unowned.
+  AgentExecutionLog: (row) => [{ delegate: 'agentExecution', id: row.executionId }],
+  ActivityLog: viaTaskId,
+  AssistantAction: viaTaskId,
+  GatePrecisionCase: viaTaskId,
+  JuryReviewRun: viaTaskId,
+  Experiment: viaTaskId,
+  TaskDependency: viaTaskId,
+  CopilotMessage: viaTaskId,
+  RequirementReviewRetryRequest: viaTaskId,
+  KnowledgeEntry: viaTaskThenTheme,
+  UserBehavior: viaTaskThenTheme,
+  WorkflowLearningRecord: viaTaskThenTheme,
+  WorkflowQueueItem: viaTaskThenTheme,
+  DecisionLog: viaTaskThenTheme,
+  AgentDecisionTrace: (row) => [
+    taskRef(row.taskId),
+    { delegate: 'agentExecution', id: row.executionId },
+  ],
+  TaskPattern: viaThemeId,
+  UserBehaviorSummary: viaThemeId,
+  EpisodeMemory: (row) => [{ delegate: 'experiment', id: row.experimentId }],
+  GitHubPullRequest: (row) => [taskRef(row.linkedTaskId)],
+  Note: (row) => [taskRef(row.sourceTaskId), themeRef(row.themeId)],
+  Theme: (row) => [{ delegate: 'category', id: row.categoryId }],
 };
 
 /** Read one parent's owner; `null` means the read failed, which is not "has no workspace". */
@@ -100,6 +136,21 @@ export async function readSessionWorkspace(
   sessionId: unknown,
 ): Promise<Owner> {
   return (await readOwner(client, { delegate: 'agentSession', id: sessionId })) ?? {};
+}
+
+/**
+ * The owner of an execution, for log writers on a client without extensions.
+ *
+ * @param client - Any client that can read executions / 実行を読めるクライアント
+ * @param executionId - The execution the rows belong to / 行が属する実行
+ * @returns `{ workspaceId }`, `{}` when it has none, `null` when the read failed
+ *   / 持ち主の断片。無ければ `{}`、読めなければ `null`
+ */
+export async function readExecutionWorkspace(
+  client: OwnerReader,
+  executionId: number,
+): Promise<Owner | null> {
+  return readOwner(client, { delegate: 'agentExecution', id: executionId });
 }
 
 /** Add the owner to one create payload, leaving an explicit workspaceId (null too) alone. */

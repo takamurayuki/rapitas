@@ -5,6 +5,7 @@
  */
 import type { LogManagerContext } from './execution-helpers-types';
 import { createLogger } from '../../../config/logger';
+import { readExecutionWorkspace } from '../../tenancy/child-workspace-extension';
 
 const logger = createLogger('log-chunk-manager');
 
@@ -31,12 +32,21 @@ export function createLogChunkManager(ctx: LogManagerContext) {
   const finalizers: Array<() => Promise<void>> = [];
   const registerFinalizer = (finalizer: () => Promise<void>) => finalizers.push(finalizer);
 
+  // A successful read ({} included) is kept; a failed one is retried on the next write.
+  let owner: { workspaceId?: number } | undefined;
+
   const writeBatch = async () => {
     const batch = pending;
     pending = [];
     try {
+      // NOTE: The agent worker's client has no extensions, so rows are stamped here.
+      // Awaited only when there is something to read, so other writes start at once.
+      if (!owner && typeof ctx.prisma.agentExecution?.findFirst === 'function') {
+        owner = (await readExecutionWorkspace(ctx.prisma, ctx.executionId)) ?? undefined;
+      }
       await ctx.prisma.agentExecutionLog.createMany({
         data: batch.map((row) => ({
+          ...owner,
           executionId: ctx.executionId,
           logChunk: row.chunk,
           logType: row.isError ? 'stderr' : 'stdout',
