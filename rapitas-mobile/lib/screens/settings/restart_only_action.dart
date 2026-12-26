@@ -120,8 +120,12 @@ Future<void> restartOnlyFlow(BuildContext context, WidgetRef ref) async {
     messenger.showSnackBar(const SnackBar(content: Text('実行中のタスクを確認しています…')));
     final impact = await loadRestartImpact(
       executingTasks: agents.getExecutingTasks,
+      // キャッシュ済みの一覧だと、その後に増えたテーマを数え漏らすので取り直す。
       // loadRestartImpact は最初の await より前にこれを呼ぶので、ref はまだ使える
-      themes: () => ref.read(themeListProvider.future),
+      themes: () {
+        ref.invalidate(themeListProvider);
+        return ref.read(themeListProvider.future);
+      },
       autoRun: autoRuns.getAutoRun,
     );
     if (!context.mounted) return;

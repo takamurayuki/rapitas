@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapitas_mobile/models/task.dart';
+import 'package:rapitas_mobile/providers/theme_data_provider.dart';
 import 'package:rapitas_mobile/screens/settings/restart_only_action.dart';
 import 'package:rapitas_mobile/services/deploy_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -89,12 +91,17 @@ void main() {
       autoRuns = FakeThemeAutoRunService({'1': runningSnapshot('1')});
     });
 
-    Future<void> pumpSection(WidgetTester tester) async {
+    Future<void> pumpSection(WidgetTester tester, {List<TaskTheme> Function()? currentThemes}) async {
       tester.view.physicalSize = const Size(1170, 2532);
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(ProviderScope(
-        overrides: restartOnlyOverrides(deploy: deploy, agent: agent, autoRuns: autoRuns),
+        overrides: restartOnlyOverrides(
+          deploy: deploy,
+          agent: agent,
+          autoRuns: autoRuns,
+          currentThemes: currentThemes,
+        ),
         child: connectionSectionApp(),
       ));
       await tester.pumpAndSettle();
@@ -123,6 +130,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(deploy.restartCalls, 0);
       expect(deploy.deployCalls, 0);
+    });
+
+    // キャッシュ済みの一覧で数えると、後から自動実行を始めたテーマを見落とす
+    testWidgets('自動実行は、確認の時点でテーマ一覧を取り直して数える', (tester) async {
+      var themes = <TaskTheme>[];
+      await pumpSection(tester, currentThemes: () => themes);
+      final container = ProviderScope.containerOf(tester.element(find.text(restartOnlyTitle)));
+      expect(await container.read(themeListProvider.future), isEmpty);
+      themes = dummyThemes;
+
+      await openDialog(tester);
+      expect(find.textContaining('自動実行中のテーマが 1 件あります'), findsOneWidget);
+      await tester.tap(find.text('キャンセル'));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('取得に失敗しても、一般的な注意文でダイアログを出す', (tester) async {

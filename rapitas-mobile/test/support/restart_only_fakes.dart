@@ -78,6 +78,8 @@ List<Override> restartOnlyOverrides({
   required FakeExecutingAgent agent,
   required FakeThemeAutoRunService autoRuns,
   List<TaskTheme>? themes,
+  // 呼ばれるたびに一覧を返す（取り直しの確認用）。指定すると themes より優先する
+  List<TaskTheme> Function()? currentThemes,
 }) =>
     [
       connectionSettingsProvider.overrideWith((ref) => _LoadedSettings()),
@@ -85,7 +87,7 @@ List<Override> restartOnlyOverrides({
       deployServiceProvider.overrideWithValue(deploy),
       agentServiceProvider.overrideWithValue(agent),
       themeAutoRunServiceProvider.overrideWithValue(autoRuns),
-      themeListProvider.overrideWith((ref) async => themes ?? dummyThemes),
+      themeListProvider.overrideWith((ref) async => currentThemes?.call() ?? themes ?? dummyThemes),
     ];
 
 /// 接続セクションだけを置いた画面
