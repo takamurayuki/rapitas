@@ -4,8 +4,11 @@
 # that was fixed at the tip still fails every new branch afterwards. Only list values
 # confirmed to be fake; a real secret must be revoked, never ignored here.
 #
-# #2363 (73395d470): the fake 'token="abcdef123456"' inputs of the last-error mask tests,
-# rewritten at the tip by #2364 (0bc6e2aaa). Line numbers are those of 73395d470.
+# NOTE: Never quote a flagged value in this file; the comment itself is scanned (966ab2cda
+# did, so its line 7 is listed last).
+#
+# #2363 (73395d470): the fake token inputs of the last-error mask tests, rewritten at the
+# tip by #2364 (0bc6e2aaa). Line numbers are those of 73395d470.
 73395d470210221f4d8548af671b06850fba66e2:rapitas-backend/services/assistant/status/status-answer.slots.test.ts:generic-api-key:173
 73395d470210221f4d8548af671b06850fba66e2:rapitas-backend/services/assistant/status/status-answer.slots.test.ts:generic-api-key:174
 73395d470210221f4d8548af671b06850fba66e2:rapitas-backend/services/assistant/status/status-answer.slots.test.ts:generic-api-key:175
@@ -18,3 +21,4 @@
 73395d470210221f4d8548af671b06850fba66e2:rapitas-backend/services/assistant/status/status-answer.slots.test.ts:generic-api-key:207
 73395d470210221f4d8548af671b06850fba66e2:rapitas-backend/services/assistant/status/status-answer.slots.test.ts:generic-api-key:219
 73395d470210221f4d8548af671b06850fba66e2:rapitas-backend/services/assistant/status/status-answer.slots.test.ts:generic-api-key:220
+966ab2cdaf3b328ec30e83308472c2cdb41558fd:.gitleaksignore:generic-api-key:7
