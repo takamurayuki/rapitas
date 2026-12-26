@@ -197,3 +197,90 @@ describe('worker execution log rows take the execution workspace', () => {
     ]);
   });
 });
+
+/** The worker's client, with the first owner reads and batch writes failing. */
+function faultyClient(faults: { reads: number; writes: number }) {
+  const calls = { reads: 0, writes: 0 };
+  const client = {
+    agentExecution: {
+      findFirst: async (args: Parameters<typeof plain.agentExecution.findFirst>[0]) => {
+        if (calls.reads++ < faults.reads) throw new Error('database is locked');
+        return plain.agentExecution.findFirst(args);
+      },
+    },
+    agentExecutionLog: {
+      createMany: async (args: Parameters<typeof plain.agentExecutionLog.createMany>[0]) => {
+        if (calls.writes++ < faults.writes) throw new Error('Socket timeout');
+        return plain.agentExecutionLog.createMany(args);
+      },
+    },
+  };
+  return { client: client as never, calls };
+}
+
+const RESENDS = [
+  { name: '1件の書き込みが失敗して同じ行を再送する', first: ['a'], later: [], reads: 0 },
+  {
+    name: '3件の createMany が失敗して全件を再送する',
+    first: ['a', 'b', 'c'],
+    later: [],
+    reads: 0,
+  },
+  {
+    name: '失敗後に増えたチャンクを失敗分と合わせて再送する',
+    first: ['a', 'b'],
+    later: ['c', 'd'],
+    reads: 0,
+  },
+  { name: '持ち主の読み取りと書き込みがともに失敗する', first: ['a', 'b'], later: [], reads: 1 },
+];
+
+describe('a failed batch is sent again with its owner and numbers', () => {
+  it.each(RESENDS)('$name', async ({ first, later, reads }) => {
+    const { executionId } = await seedExecution();
+    const { client, calls } = faultyClient({ reads, writes: 1 });
+    const logManager = createLogChunkManager({
+      prisma: client,
+      executionId,
+      initialSequenceNumber: 5,
+    });
+    for (const chunk of first) logManager.addChunk(chunk, false);
+    await logManager.flushLogChunks();
+    expect(await rowsOf(executionId)).toEqual([]);
+    for (const chunk of later) logManager.addChunk(chunk, false);
+    await logManager.cleanup();
+
+    const rows = await rowsOf(executionId);
+    expect(rows.map((r) => [r.sequenceNumber, r.logChunk, r.workspaceId])).toEqual(
+      [...first, ...later].map((chunk, i) => [5 + i, chunk, 1]),
+    );
+    expect(calls.writes).toBe(2);
+    // A successful read is cached across the resend; a failed one is read again.
+    expect(calls.reads).toBe(reads + 1);
+  });
+
+  it('取得済みの持ち主を使って、後の失敗したバッチを再送する', async () => {
+    const { executionId } = await seedExecution();
+    const faults = { reads: 0, writes: 0 };
+    const { client, calls } = faultyClient(faults);
+    const logManager = createLogChunkManager({
+      prisma: client,
+      executionId,
+      initialSequenceNumber: 0,
+    });
+    logManager.addChunk('a', false);
+    await logManager.flushLogChunks();
+    faults.writes = 2;
+    logManager.addChunk('b', false);
+    await logManager.flushLogChunks();
+    expect(await rowsOf(executionId)).toHaveLength(1);
+    await logManager.cleanup();
+
+    const rows = await rowsOf(executionId);
+    expect(rows.map((r) => [r.sequenceNumber, r.logChunk, r.workspaceId])).toEqual([
+      [0, 'a', 1],
+      [1, 'b', 1],
+    ]);
+    expect(calls).toEqual({ reads: 1, writes: 3 });
+  });
+});
