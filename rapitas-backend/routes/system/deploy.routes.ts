@@ -14,6 +14,10 @@
  *
  * GET also lists which IDs are counted as active executions and where each one
  * is held, so a restart that keeps waiting can be traced from outside.
+ *
+ * POST /restart restarts without pulling (`restart-only.ts`). It is separate
+ * from /now because /now refuses a dirty checkout or one with nothing new, and
+ * neither is a reason to refuse a plain restart.
  */
 import { Elysia } from 'elysia';
 import {
@@ -23,6 +27,10 @@ import {
   type DeployInspection,
 } from '../../services/scheduling/auto-restart-merged-code/deploy-now';
 import { getAutoRestartMergedCodeScheduler } from '../../services/scheduling/auto-restart-merged-code';
+import {
+  restartOnly,
+  type RestartOnlyResult,
+} from '../../services/scheduling/auto-restart-merged-code/restart-only';
 import {
   getActiveExecutionDiagnostics,
   type ActiveExecutionSnapshot,
@@ -45,6 +53,7 @@ export interface DeployRouteDeps {
   deploy?: (startupCommit: string | null) => Promise<DeployNowResult>;
   inspect?: (startupCommit: string | null) => Promise<DeployInspection>;
   diagnose?: () => Promise<ActiveExecutionSnapshot>;
+  restart?: () => Promise<RestartOnlyResult>;
 }
 
 /**
@@ -59,6 +68,7 @@ export function createDeployRoutes(deps: DeployRouteDeps = {}) {
   const runDeploy = deps.deploy ?? deployNow;
   const runInspect = deps.inspect ?? inspectDeploy;
   const runDiagnose = deps.diagnose ?? getActiveExecutionDiagnostics;
+  const runRestart = deps.restart ?? restartOnly;
 
   // The diagnostics are auxiliary: their failure must not hide ready/reason, and
   // must not look like "zero counted". The error text stays in the log.
@@ -83,6 +93,14 @@ export function createDeployRoutes(deps: DeployRouteDeps = {}) {
       // simply not in a state to do it. A 200 with deployed:false would be
       // read as success by anything that only looks at the status.
       if (!result.deployed) set.status = 409;
+      return result;
+    })
+
+    .post('/restart', async ({ set }) => {
+      const result = await runRestart();
+      // 409 for the same reason as /now. A repeat while the first request is
+      // still going down is 200 'already-restarting': the restart is coming.
+      if (!result.restarting) set.status = 409;
       return result;
     });
 }

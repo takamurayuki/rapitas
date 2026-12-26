@@ -20,6 +20,7 @@ import type {
   DeployNowResult,
 } from '../../services/scheduling/auto-restart-merged-code/deploy-now';
 import type { ActiveExecutionSnapshot } from '../../services/agents/resumable-execution/current-active-task-ids';
+import type { RestartOnlyResult } from '../../services/scheduling/auto-restart-merged-code/restart-only';
 
 let inspected = 0;
 let deploys = 0;
@@ -46,6 +47,8 @@ const snapshot: ActiveExecutionSnapshot = {
   ],
 };
 let diagnose: () => Promise<ActiveExecutionSnapshot> = async () => snapshot;
+let restarts = 0;
+let restartResult: RestartOnlyResult = { restarting: true, reason: 'restarting' };
 
 const app = new Elysia().use(
   createDeployRoutes({
@@ -61,6 +64,10 @@ const app = new Elysia().use(
       return inspection;
     },
     diagnose: () => diagnose(),
+    restart: async () => {
+      restarts += 1;
+      return restartResult;
+    },
   }),
 );
 
@@ -74,6 +81,8 @@ beforeEach(() => {
   result = { deployed: true, reason: 'deployed', aheadCount: 2 };
   inspection = { ready: true, reason: 'deployed', aheadCount: 2 };
   diagnose = async () => snapshot;
+  restarts = 0;
+  restartResult = { restarting: true, reason: 'restarting' };
 });
 
 describe('POST /deploy/now', () => {
@@ -164,6 +173,37 @@ describe('GET /deploy/status', () => {
   });
 });
 
+describe('POST /deploy/restart', () => {
+  test('restarts without going through the deploy or its inspection', async () => {
+    const res = await call('/deploy/restart', 'POST');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ restarting: true, reason: 'restarting' });
+    expect(restarts).toBe(1);
+    expect(deploys).toBe(0);
+    expect(inspected).toBe(0);
+  });
+
+  test('answers a repeat while going down as 200, not as a refusal', async () => {
+    restartResult = { restarting: true, reason: 'already-restarting' };
+    const res = await call('/deploy/restart', 'POST');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ restarting: true, reason: 'already-restarting' });
+  });
+
+  test('answers 409 when it refused, with the reason named', async () => {
+    restartResult = { restarting: false, reason: 'no-restart-supervisor' };
+    const res = await call('/deploy/restart', 'POST');
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ restarting: false, reason: 'no-restart-supervisor' });
+  });
+
+  test('is not reachable with GET', async () => {
+    const res = await call('/deploy/restart', 'GET');
+    expect(res.status).toBe(404);
+    expect(restarts).toBe(0);
+  });
+});
+
 // The default export is what the route barrel mounts; if it did not build,
 // the endpoints would not exist no matter how well the factory behaves.
 describe('the mounted router', () => {
@@ -182,5 +222,27 @@ describe('the mounted router', () => {
       reason: 'no-startup-commit',
       activeExecutionDiagnostics: { available: false },
     });
+  });
+
+  // Nothing relaunches a test process, so the real restart must refuse rather
+  // than exit the test runner.
+  test('wires the real restart, which refuses without a restart supervisor', async () => {
+    const saved = {
+      tauri: process.env.TAURI_BUILD,
+      supervised: process.env.RAPITAS_RESTART_SUPERVISED,
+    };
+    delete process.env.TAURI_BUILD;
+    delete process.env.RAPITAS_RESTART_SUPERVISED;
+    try {
+      const mounted = (await import('./deploy.routes')).default;
+      const res = await new Elysia()
+        .use(mounted)
+        .handle(new Request('http://localhost/deploy/restart', { method: 'POST' }));
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ restarting: false, reason: 'no-restart-supervisor' });
+    } finally {
+      if (saved.tauri !== undefined) process.env.TAURI_BUILD = saved.tauri;
+      if (saved.supervised !== undefined) process.env.RAPITAS_RESTART_SUPERVISED = saved.supervised;
+    }
   });
 });
