@@ -20,6 +20,7 @@ import '../../utils/plain_reasons.dart';
 import 'subtask_section.dart';
 import 'task_execution_controls.dart';
 import 'task_inline_edit.dart';
+import 'task_workflow_files_entry.dart';
 
 class TaskDetailScreen extends ConsumerWidget {
   final String taskId;
@@ -146,6 +147,8 @@ class TaskDetailScreen extends ConsumerWidget {
                       child: Text('判断する：${decisionCopy(kind).title}'),
                     ),
                   ],
+                  // 調査・計画・検証などの md を読み取り専用で見る（workflowStatus があるときだけ）
+                  TaskWorkflowFilesEntry(taskId: taskId, workflowStatus: task.workflowStatus),
                   // 紐づくノート（成果物・説明資料）。中身は別ファイル（この画面はすでに大きい）
                   const SizedBox(height: 24),
                   TaskNotesSection(taskId: taskId),
