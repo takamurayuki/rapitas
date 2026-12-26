@@ -19,6 +19,7 @@ const IDLE_SINCE = new Date('2026-12-01T00:00:00Z');
 let awaiting = 0;
 let eligible = 0;
 let answerAt: Date | null = null;
+let holdResolvedAt: Date | null = null;
 let failReads = false;
 const reads: string[] = [];
 
@@ -31,9 +32,17 @@ const count = mock(async ({ where }: { where: Record<string, unknown> }) => {
   reads.push('eligible');
   return eligible;
 });
-const findFirst = mock(async ({ where }: { where: { createdAt: { gt: Date } } }) => {
+type HumanInputWhere = {
+  createdAt: { gt: Date };
+  OR?: Array<{ fromStatus?: string; cause?: string }>;
+};
+const findFirst = mock(async ({ where }: { where: HumanInputWhere }) => {
   if (failReads) throw new Error('db down');
-  return answerAt && answerAt.getTime() > where.createdAt.gt.getTime() ? { id: 1 } : null;
+  const after = (at: Date | null) => at != null && at.getTime() > where.createdAt.gt.getTime();
+  const clauses = where.OR ?? [];
+  const asksAnswer = clauses.some((c) => c.fromStatus === 'awaiting_question');
+  const asksHold = clauses.some((c) => c.cause === 'adversarial_review_hold_resolved');
+  return (asksAnswer && after(answerAt)) || (asksHold && after(holdResolvedAt)) ? { id: 1 } : null;
 });
 const prisma = { task: { count }, workflowTransition: { findFirst } } as never;
 
@@ -45,6 +54,7 @@ beforeEach(async () => {
   awaiting = 0;
   eligible = 0;
   answerAt = null;
+  holdResolvedAt = null;
   // A successful judgement clears the per-theme failure counter between tests.
   await judge(true);
   reads.length = 0;
@@ -109,14 +119,30 @@ describe('judgeIdleTheme — during the countdown', () => {
     expect(reads).toEqual(['eligible']);
   });
 
-  it('looks for a transition leaving awaiting_question in this theme', async () => {
+  // Task 2338 (2026-12-26): accepting a review hold sent the task back to repair while the
+  // theme counted down idle; with only answers waking it, the repair sat unpicked for 60 min.
+  it('resumes after a review hold was resolved newer than idleSince', async () => {
+    eligible = 1;
+    holdResolvedAt = new Date(IDLE_SINCE.getTime() + 1);
+    expect(await judge(false)).toEqual({ action: 'resume', todo: 1 });
+  });
+
+  it('waits for a review hold resolved at or before idleSince', async () => {
+    eligible = 1;
+    holdResolvedAt = IDLE_SINCE;
+    expect((await judge(false)).action).toBe('wait');
+  });
+
+  it('looks for an answer or a resolved review hold in this theme', async () => {
     await judge(false);
     expect(findFirst.mock.calls[0]?.[0]).toEqual({
       where: {
-        fromStatus: 'awaiting_question',
-        toStatus: { not: 'awaiting_question' },
         createdAt: { gt: IDLE_SINCE },
         task: { themeId: 7 },
+        OR: [
+          { fromStatus: 'awaiting_question', toStatus: { not: 'awaiting_question' } },
+          { cause: 'adversarial_review_hold_resolved' },
+        ],
       },
       select: { id: true },
     } as never);
