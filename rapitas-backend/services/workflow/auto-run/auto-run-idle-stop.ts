@@ -14,6 +14,9 @@ const log = createLogger('theme-auto-run-scheduler');
 /** A finished task can keep a stale 'awaiting_question'; it must not hold the theme. */
 const FINISHED_TASK_STATUSES = ['done', 'completed', 'cancelled', 'failed', 'archived'];
 
+/** Written when a person settles a review hold (mirrors unresolved-review-findings' RESOLVED_CAUSE). */
+const REVIEW_HOLD_RESOLVED_CAUSE = 'adversarial_review_hold_resolved';
+
 /** Consecutive unreadable passes before the failure is worth a warning. */
 const WARN_AFTER_FAILURES = 3;
 
@@ -36,12 +39,16 @@ async function readVerdict(
   if (!expired) {
     // Only an answer newer than idleSince counts: a resume clears idleSince, so
     // one answer can never resume the theme twice (no idle/running flap).
+    // NOTE: A resolved review hold is human input too — accepting one sends the task back to
+    // repair, and waiting for an answer alone left that repair unpicked until expiry (2338).
     const answered = await prisma.workflowTransition.findFirst({
       where: {
-        fromStatus: 'awaiting_question',
-        toStatus: { not: 'awaiting_question' },
         createdAt: { gt: idleSince },
         task: { themeId },
+        OR: [
+          { fromStatus: 'awaiting_question', toStatus: { not: 'awaiting_question' } },
+          { cause: REVIEW_HOLD_RESOLVED_CAUSE },
+        ],
       },
       select: { id: true },
     });
