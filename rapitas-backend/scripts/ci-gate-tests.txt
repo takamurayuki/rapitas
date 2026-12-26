@@ -49,6 +49,7 @@ services/ai/smart-model-router.decision-trace.test.ts
 services/scheduling/decision-trace-consistency-scheduler.test.ts
 config/cache-ttl.test.ts
 config/db-provider.test.ts
+config/desktop-sqlite-planner-stats.test.ts
 services/agents/abstraction/agent-retry.test.ts
 services/agents/abstraction/retry-policy.test.ts
 services/agents/orchestrator/git-operations/worktree/dependency-installer.test.ts
