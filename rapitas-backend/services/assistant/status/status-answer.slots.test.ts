@@ -130,6 +130,30 @@ describe('最終エラー', () => {
     });
     expect(lines[0]).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
   });
+
+  // fix1 (review should-fix): shapes the shared mask lets through. Built by
+  // concatenation so secret scanners do not read the fixtures as real keys.
+  const body = 'A1b2C3d4E5f6G7h8J9k0L1m2N3p4';
+  test.each([
+    ['sk-proj-', `openai error: ${'sk-'}proj-${body}`, `proj-${body}`],
+    ['sk-ant-', `anthropic: ${'sk-'}ant-api03-${body}_x`, body],
+    ['github_pat_', `push failed: ${'github_'}pat_11ABCDEFG_${body}`, body],
+    ['gho_', `clone failed: ${'gho_'}${body}`, body],
+    ['token=', 'GET https://api.example.com/x?token=s3cr3tValue&q=1 failed', 's3cr3tValue'],
+    ['GITHUB_TOKEN=', 'env GITHUB_TOKEN=zzTopSecret1 git push', 'zzTopSecret1'],
+    ['password:', 'db login failed password: hunter2pass', 'hunter2pass'],
+    ['api_key="…"', 'config api_key="qwertyKey42" rejected', 'qwertyKey42'],
+  ])('%s の形の値も伏せる', async (_label, lastError, secret) => {
+    const lines = await slotLines({ themes: [theme({ lastError })], tasks: both });
+    expect(lines[0]).not.toContain(secret);
+    expect(lines[0]).toContain('[REDACTED]');
+  });
+
+  test('秘密の形でない語はそのまま出す', async () => {
+    const lastError = 'max_tokens: 8192 exceeded; tokens used 9000';
+    const lines = await slotLines({ themes: [theme({ lastError })], tasks: both });
+    expect(lines[0]).toContain(lastError);
+  });
 });
 
 describe('既存の文は保つ', () => {

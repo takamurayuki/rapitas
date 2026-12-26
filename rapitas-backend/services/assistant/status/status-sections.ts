@@ -79,6 +79,31 @@ const THEME_STATUS_LABELS: Record<string, string> = {
 /** Most characters of a theme's last error a slots line shows (the same cut as `reasonOf`). */
 export const LAST_ERROR_MAX_CHARS = 120;
 
+// NOTE: shapes the shared maskStringValue lets through, applied to the last
+// error only. That line is saved to the conversation space with the status
+// card, so a leak there outlives the answer (fix1, review should-fix). Kept
+// here rather than in decision-trace/mask.ts, whose other callers (audit
+// records, error capture, plan deviation) would change what they persist.
+const LAST_ERROR_SECRET_RES: [RegExp, string][] = [
+  // sk-proj-… / sk-ant-api03-…: the shared /sk-[A-Za-z0-9]{20,}/ stops at the first hyphen.
+  [/sk-[A-Za-z0-9_-]{20,}/g, '[REDACTED]'],
+  [/github_pat_[A-Za-z0-9_]{20,}/g, '[REDACTED]'],
+  // gho_ / ghu_ / ghs_ / ghr_, and ghp_ of a length other than 36.
+  [/gh[pousr]_[A-Za-z0-9]{20,}/g, '[REDACTED]'],
+  // token=… / GITHUB_TOKEN=… / password: … / api_key="…" — the value only, the name stays.
+  [
+    /\b([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey))(\s*[=:]\s*)(["']?)[^\s"'&,;]+\3/gi,
+    '$1$2[REDACTED]',
+  ],
+];
+
+/** The last error with secret-shaped values replaced, before any cut. */
+function maskLastError(text: string): string {
+  let masked = text;
+  for (const [re, to] of LAST_ERROR_SECRET_RES) masked = masked.replace(re, to);
+  return maskStringValue(masked).masked;
+}
+
 /**
  * "テーマ「名前」（一時停止中）" — the prefix of every slots line of a theme, so
  * a paused theme never reads as a running one, not even on an empty slot.
@@ -99,8 +124,8 @@ export function themeHeading(theme: Pick<ThemeSlots, 'themeName' | 'status'>): s
  */
 export function themeSummaryLine(theme: ThemeSlots): string {
   // NOTE: masked before the cut, as status-inquiry does: a cut secret no longer matches.
-  const error = maskStringValue(theme.lastError ?? '')
-    .masked.replace(/\s+/g, ' ')
+  const error = maskLastError(theme.lastError ?? '')
+    .replace(/\s+/g, ' ')
     .trim();
   const shown =
     error.length > LAST_ERROR_MAX_CHARS ? `${error.slice(0, LAST_ERROR_MAX_CHARS)}…` : error;
