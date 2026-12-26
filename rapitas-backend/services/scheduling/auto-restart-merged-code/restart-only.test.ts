@@ -8,7 +8,11 @@
  */
 import { describe, expect, test, beforeEach } from 'bun:test';
 import { join } from 'node:path';
-import { createRestartOnly, type RestartOnlyDeps } from './restart-only';
+import { anyShutdownPending, createRestartOnly, type RestartOnlyDeps } from './restart-only';
+import {
+  reserveShutdown,
+  resetShutdownReservationForTests,
+} from '../../system/shutdown-reservation';
 
 let supervised = true;
 let shuttingDown = false;
@@ -16,6 +20,9 @@ let exits = 0;
 let stamps: number[] = [];
 let shuttingDownGate: Promise<void> | null = null;
 let exitFails = false;
+let exitGate: Promise<void> | null = null;
+let markFails = false;
+let calls: string[] = [];
 
 const deps: RestartOnlyDeps = {
   hasSupervisor: () => supervised,
@@ -24,11 +31,21 @@ const deps: RestartOnlyDeps = {
     return shuttingDown;
   },
   scheduleExit: async () => {
+    if (exitGate) await exitGate;
     if (exitFails) throw new Error('shutdown module failed to load');
     exits += 1;
+    calls.push('exit');
   },
   stampRestart: (at) => {
     stamps.push(at);
+    calls.push('stamp');
+  },
+  markSkipPull: (at) => {
+    if (markFails) throw new Error('EACCES: marker not writable');
+    calls.push(`mark:${at}`);
+  },
+  unmarkSkipPull: () => {
+    calls.push('unmark');
   },
   now: () => 1_700_000_000_000,
 };
@@ -40,7 +57,20 @@ beforeEach(() => {
   stamps = [];
   shuttingDownGate = null;
   exitFails = false;
+  exitGate = null;
+  markFails = false;
+  calls = [];
+  resetShutdownReservationForTests();
 });
+
+/** A promise plus the function that settles it, for holding a step open. */
+function gate(): { promise: Promise<void>; release: () => void } {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
 
 describe('createRestartOnly', () => {
   test('schedules the exit-75 restart and stamps the shared restart floor', async () => {
@@ -48,6 +78,34 @@ describe('createRestartOnly', () => {
     expect(await restart()).toEqual({ restarting: true, reason: 'restarting' });
     expect(exits).toBe(1);
     expect(stamps).toEqual([1_700_000_000_000]);
+  });
+
+  // dev.js pulls on every exit-75 restart unless this marker is there, so it
+  // has to exist before the exit is scheduled.
+  test('leaves the skip-pull marker for dev.js before scheduling the exit', async () => {
+    const restart = createRestartOnly(deps);
+    await restart();
+    expect(calls).toEqual(['mark:1700000000000', 'stamp', 'exit']);
+  });
+
+  // Exiting anyway would turn "restart only" into a restart that pulls.
+  test('fails without exiting when the marker cannot be written', async () => {
+    markFails = true;
+    const restart = createRestartOnly(deps);
+    await expect(restart()).rejects.toThrow('marker not writable');
+    expect(exits).toBe(0);
+    expect(stamps).toEqual([]);
+    markFails = false;
+    expect(await restart()).toEqual({ restarting: true, reason: 'restarting' });
+    expect(exits).toBe(1);
+  });
+
+  // A marker left behind would make a later, unrelated exit-75 skip its pull.
+  test('removes the marker when scheduling the exit fails', async () => {
+    exitFails = true;
+    const restart = createRestartOnly(deps);
+    await expect(restart()).rejects.toThrow('shutdown module failed to load');
+    expect(calls).toEqual(['mark:1700000000000', 'stamp', 'unmark']);
   });
 
   // Exiting with nothing to relaunch the process stops the backend for good.
@@ -66,6 +124,20 @@ describe('createRestartOnly', () => {
     const restart = createRestartOnly(deps);
     expect(await restart()).toEqual({ restarting: false, reason: 'shutting-down' });
     expect(exits).toBe(0);
+    expect(calls).toEqual([]);
+  });
+
+  // The 300ms between scheduleShutdownSequence and the orchestrator noticing:
+  // a /shutdown (exit 0) reserved in that window must still win.
+  test('refuses when another path has only reserved the shutdown so far', async () => {
+    reserveShutdown('[shutdown]', 0);
+    const restart = createRestartOnly({
+      ...deps,
+      isShuttingDown: () => anyShutdownPending(async () => false),
+    });
+    expect(await restart()).toEqual({ restarting: false, reason: 'shutting-down' });
+    expect(exits).toBe(0);
+    expect(calls).toEqual([]);
   });
 
   test('answers a repeated request as already restarting, without a second exit', async () => {
@@ -95,6 +167,39 @@ describe('createRestartOnly', () => {
     expect(exits).toBe(1);
   });
 
+  // The second request must not be told "already restarting" before the first
+  // has actually scheduled the exit.
+  test('an overlapping request shares the failure of the one in flight', async () => {
+    const held = gate();
+    exitGate = held.promise;
+    exitFails = true;
+    const restart = createRestartOnly(deps);
+    const first = restart();
+    const second = restart();
+    held.release();
+    // allSettled: awaiting one at a time would leave the other's rejection unhandled.
+    const [a, b] = await Promise.allSettled([first, second]);
+    for (const outcome of [a, b]) {
+      expect(outcome.status).toBe('rejected');
+      if (outcome.status === 'rejected') {
+        expect(String(outcome.reason)).toContain('shutdown module failed to load');
+      }
+    }
+    expect(exits).toBe(0);
+  });
+
+  test('an overlapping request shares a refusal of the one in flight', async () => {
+    const held = gate();
+    shuttingDownGate = held.promise;
+    shuttingDown = true;
+    const restart = createRestartOnly(deps);
+    const first = restart();
+    const second = restart();
+    held.release();
+    expect(await first).toEqual({ restarting: false, reason: 'shutting-down' });
+    expect(await second).toEqual({ restarting: false, reason: 'shutting-down' });
+  });
+
   // A request whose exit was never scheduled must not make every later one
   // answer "already restarting" while the process stays up.
   test('lets a later request try again when scheduling the exit failed', async () => {
@@ -118,10 +223,43 @@ describe('createRestartOnly', () => {
 
 // The point of this path is that it does not pull: no fetch, no tree check, no
 // fast-forward. Pinned on the source so a later "helpful" addition shows up.
+describe('anyShutdownPending', () => {
+  test('is false when nothing is reserved or running', async () => {
+    expect(await anyShutdownPending(async () => false)).toBe(false);
+  });
+
+  test('is true once the orchestrator is shutting down', async () => {
+    expect(await anyShutdownPending(async () => true)).toBe(true);
+  });
+
+  // The reservation alone answers; the orchestrator need not be loaded.
+  test('is true as soon as a shutdown is reserved', async () => {
+    reserveShutdown('[shutdown]', 0);
+    let asked = false;
+    expect(
+      await anyShutdownPending(async () => {
+        asked = true;
+        return false;
+      }),
+    ).toBe(true);
+    expect(asked).toBe(false);
+  });
+});
+
 describe('restart-only.ts', () => {
   test('does not reach for git', async () => {
     const source = await Bun.file(join(import.meta.dir, 'restart-only.ts')).text();
     expect(source).not.toContain('./git-io');
     expect(source).not.toMatch(/fastForward|fetchAndCountAhead|isWorkingTreeClean/);
+  });
+
+  // The process-wide handler is not built in these tests (it would load the
+  // orchestrator), so its wiring to the reservation and the marker is pinned.
+  test('wires the mounted handler to the reservation and the skip-pull marker', async () => {
+    const source = await Bun.file(join(import.meta.dir, 'restart-only.ts')).text();
+    const mounted = source.slice(source.indexOf('export const restartOnly'));
+    expect(mounted).toContain('isShuttingDown: () => anyShutdownPending()');
+    expect(mounted).toContain('markSkipPull: writeSkipPullMarker');
+    expect(mounted).toContain('unmarkSkipPull: clearSkipPullMarker');
   });
 });

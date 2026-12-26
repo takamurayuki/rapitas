@@ -197,6 +197,34 @@ describe('POST /deploy/restart', () => {
     expect(await res.json()).toEqual({ restarting: false, reason: 'no-restart-supervisor' });
   });
 
+  // Another path (e.g. /shutdown, exit 0) reserved the shutdown first.
+  test('answers 409 shutting-down when another shutdown is on its way', async () => {
+    restartResult = { restarting: false, reason: 'shutting-down' };
+    const res = await call('/deploy/restart', 'POST');
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ restarting: false, reason: 'shutting-down' });
+  });
+
+  // e.g. the skip-pull marker could not be written: nothing was scheduled, and
+  // the phone must see a failure it can retry, not a restart.
+  test('answers 500 when the restart could not be scheduled', async () => {
+    const failing = new Elysia().use(
+      createDeployRoutes({
+        startupCommit: () => 'cafe123',
+        deploy: async () => result,
+        inspect: async () => inspection,
+        diagnose: () => diagnose(),
+        restart: async () => {
+          throw new Error('EACCES: marker not writable');
+        },
+      }),
+    );
+    const res = await failing.handle(
+      new Request('http://localhost/deploy/restart', { method: 'POST' }),
+    );
+    expect(res.status).toBe(500);
+  });
+
   test('is not reachable with GET', async () => {
     const res = await call('/deploy/restart', 'GET');
     expect(res.status).toBe(404);
