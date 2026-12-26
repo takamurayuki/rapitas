@@ -39,6 +39,7 @@ process.env.DATABASE_URL = `file:${dbPath.split(sep).join('/')}`;
 
 const { prisma } = await import('../../config/database');
 const { runInWorkspace } = await import('./workspace-context');
+const { createChildWorkspaceExtension } = await import('./child-workspace-extension');
 const { resolvePrismaClientCtor } = await import('../../config/prisma-client-resolver');
 
 // No extensions: seeds parent rows exactly as written.
@@ -135,6 +136,40 @@ describe('scenarios', () => {
       data: { action: 'a', taskId: await task(1), workspaceId: 2 },
     });
     expect(row.workspaceId).toBe(2);
+  });
+
+  it('7: 明示した null を変えない', async () => {
+    const row = await prisma.activityLog.create({
+      data: { action: 'a', taskId: await task(1), workspaceId: null },
+    });
+    expect(row.workspaceId).toBeNull();
+  });
+
+  it('3: 左の親が読めなければ右の親で代用せず空のまま保存する', async () => {
+    const reads: string[] = [];
+    const extension = createChildWorkspaceExtension({
+      task: {
+        findFirst: async () => {
+          reads.push('task');
+          throw new Error('database is locked');
+        },
+      },
+      theme: {
+        findFirst: async () => {
+          reads.push('theme');
+          return { workspaceId: 2 };
+        },
+      },
+    });
+    let saved: unknown;
+    await extension.query.$allModels.$allOperations({
+      model: 'KnowledgeEntry',
+      operation: 'create',
+      args: { data: { taskId: 1, themeId: 2 } },
+      query: async (args) => (saved = args),
+    });
+    expect(saved).toEqual({ data: { taskId: 1, themeId: 2 } });
+    expect(reads).toEqual(['task']);
   });
 
   it('9: createMany の全行に入る', async () => {
