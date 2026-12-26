@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:rapitas_mobile/config/api_config.dart';
 import 'package:rapitas_mobile/models/rapi.dart';
+import 'package:rapitas_mobile/models/rapi_chat/rapi_status_card.dart';
 import 'package:rapitas_mobile/models/rapi_chat/saved_message.dart';
 import 'package:rapitas_mobile/services/api_client.dart';
 import 'package:rapitas_mobile/services/assistant_service.dart';
@@ -281,6 +282,15 @@ class FakeAssistant extends AssistantService {
   Never _write(String name) {
     writes.add(name);
     throw _offline(name);
+  }
+
+  /// 状況の取得の回数（記録の状況カードが取り直さないことの確認用。nav85）
+  int statusCalls = 0;
+
+  @override
+  Future<RapiStatusAnswer> status(String text) async {
+    statusCalls++;
+    throw _offline('/assistant/status');
   }
 
   @override

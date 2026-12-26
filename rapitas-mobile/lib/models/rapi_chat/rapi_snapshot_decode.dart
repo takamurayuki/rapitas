@@ -8,6 +8,7 @@ import 'dart:convert';
 import '../rapi.dart';
 import 'rapi_chat_cards.dart';
 import 'rapi_chat_message.dart';
+import 'rapi_status_card.dart';
 import 'rapi_snapshot_encode.dart' show rapiSnapshotVersion;
 import 'rapi_tidy_state.dart';
 import 'saved_message.dart';
@@ -26,6 +27,7 @@ RapiMessage decodeSavedMessage(SavedMessage s, {required int id}) {
     RapiTidyCard? tidy,
     RapiCompanionCard? companion,
     RapiCriteriaCard? criteria,
+    RapiStatusCard? status,
     bool unsupported = false,
     List<RapiNoteReference> noteReferences = const [],
   }) =>
@@ -39,6 +41,7 @@ RapiMessage decodeSavedMessage(SavedMessage s, {required int id}) {
         tidy: tidy,
         companion: companion,
         criteria: criteria,
+        status: status,
         taskId: s.taskId?.toString(),
         inHistory: s.inHistory,
         clientId: s.clientId,
@@ -68,6 +71,7 @@ RapiMessage decodeSavedMessage(SavedMessage s, {required int id}) {
       'tidy' => base(tidy: _tidy(json)),
       'companion' => base(companion: _companion(json)),
       'criteria' => base(criteria: _criteria(json)),
+      'status' => base(status: _status(json)),
       _ => base(unsupported: true),
     };
   } on Object {
@@ -88,6 +92,14 @@ int _int(Object? v) => v is num ? v.toInt() : 0;
 /// 段階の名前を引く。知らない名前は形の不一致として扱う（呼び出し側で unsupported になる）
 T _phase<T extends Enum>(List<T> values, Object? name) =>
     values.firstWhere((e) => e.name == name, orElse: () => throw const FormatException('phase'));
+
+/// 保存した状況カード。保存時点の回答のまま戻し、取り直さない（nav85 §6）。回答が無ければ形の不一致
+RapiStatusCard _status(Map<String, dynamic> j) {
+  final answer = j['answer'];
+  if (answer is! Map) throw const FormatException('status');
+  return RapiStatusCard(text: _str(j['text']) ?? '')
+      .loaded(RapiStatusAnswer.fromJson(Map<String, dynamic>.from(answer)));
+}
 
 RapiChangeCard _change(Map<String, dynamic> j) {
   final result = j['result'];

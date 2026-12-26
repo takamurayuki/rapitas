@@ -26,6 +26,7 @@ import 'rapi_reply_note_button.dart';
 import 'rapi_roadmap_card.dart';
 import 'rapi_space_widgets.dart';
 import 'rapi_spaces_sheet.dart';
+import 'rapi_status_card.dart';
 import 'rapi_tidy_card.dart';
 
 part 'rapi_composer.dart';
@@ -592,7 +593,7 @@ class _RapiScreenState extends ConsumerState<RapiScreen> {
     final card = _buildMessageBody(context, chat, m);
     final framed = m.archived &&
         (m.unsupported || m.answer != null || m.change != null || m.roadmap != null ||
-            m.tidy != null || m.companion != null || m.criteria != null);
+            m.tidy != null || m.companion != null || m.criteria != null || m.status != null);
     if (!framed) return card;
     return _spaced(RapiArchivedFrame(message: m, child: (card as Padding).child!));
   }
@@ -607,6 +608,9 @@ class _RapiScreenState extends ConsumerState<RapiScreen> {
     if (answer != null) {
       return _spaced(_AskAnswerCard(answer: answer, onOpen: _openTask));
     }
+    // 状況カード（nav85）。読むだけのカードで、記録でも描き方は同じ（取得はしない）
+    final status = m.status;
+    if (status != null) return _spaced(RapiStatusCardView(card: status));
     final change = m.change;
     if (change != null) {
       return _spaced(_ChangeCard(

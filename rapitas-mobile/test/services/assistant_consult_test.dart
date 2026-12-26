@@ -221,7 +221,7 @@ void main() {
       await say('このバグ、どこから調べればいい？');
 
       expect(client.bodiesOf('/assistant/route').single,
-          {'text': 'このバグ、どこから調べればいい？', 'hasOpenTask': false});
+          {'text': 'このバグ、どこから調べればいい？', 'hasOpenTask': false, 'acceptsIntents': ['status']});
       expect(client.paths, isNot(contains('/copilot/chat')));
       final picker = state().messages.last.consultPicker!;
       expect(picker.phase, RapiConsultPickPhase.choosing);
@@ -320,7 +320,9 @@ void main() {
 
       await say('こんにちは');
 
-      expect(client.bodiesOf('/assistant/route').last, {'text': 'こんにちは', 'hasOpenTask': false});
+      // NOTE: nav85 から route は status の規則の行き先を受け取ると宣言する
+      expect(client.bodiesOf('/assistant/route').last,
+          {'text': 'こんにちは', 'hasOpenTask': false, 'acceptsIntents': ['status']});
       final general = client.bodiesOf('/copilot/chat').last as Map;
       expect(general['taskId'], isNull);
       expect(general['message'], 'こんにちは');

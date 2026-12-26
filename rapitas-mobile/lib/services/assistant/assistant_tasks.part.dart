@@ -5,10 +5,18 @@ part of '../assistant_service.dart';
 
 mixin _AssistantTasks on _AssistantBase {
   /// 文の振り分け先を聞く。振り分けられなければ intent が null。
+  ///
+  /// NOTE: 規則の行き先は status だけを受け取ると宣言する（nav85 §4）。reply / operate は
+  /// モバイルに処理が無いので宣言しない。宣言すると change / create も規則で決まるようになる
+  /// （バックエンドの routeByRule の仕様。設計 Q3 で受け入れ済み）。
   Future<RoutedIntent> routeIntent(String text, {bool hasOpenTask = false}) async {
     final response = await _post(
       '/assistant/route',
-      {'text': text, 'hasOpenTask': hasOpenTask},
+      {
+        'text': text,
+        'hasOpenTask': hasOpenTask,
+        'acceptsIntents': const ['status'],
+      },
     );
     return RoutedIntent.fromJson(_body(response.data));
   }
@@ -74,6 +82,16 @@ mixin _AssistantTasks on _AssistantBase {
   Future<AskAnswer> ask(String text) async {
     final response = await _post('/assistant/ask', {'text': text});
     return AskAnswer.fromJson(_body(response.data));
+  }
+
+  /// 状況の確認（nav85）：送った文の焦点（自動実行・番号つきのタスク・回答待ちの質問・
+  /// 差し戻し・CI）を、バックエンドが DB とログから組み立てた節のまま返す（モデルを通らない）。
+  ///
+  /// @param text - 送った文（バックエンドが焦点を決め直す） / the sentence sent
+  /// @returns 節ごとの回答 / the answer, section by section
+  Future<RapiStatusAnswer> status(String text) async {
+    final response = await _post('/assistant/status', {'text': text});
+    return RapiStatusAnswer.fromJson(_body(response.data));
   }
 
   /// 見守り：手当てが要るタスクの棚卸し。
