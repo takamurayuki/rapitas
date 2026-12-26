@@ -133,3 +133,4 @@ routes/agents/supervision/acceptance-status.knowledge-bounce-free.test.ts
 routes/agents/supervision/acceptance-status.knowledge-stratified.test.ts
 routes/ai/assistant-status.notices.routes.test.ts
 routes/workflow/screen-result-diff.routes.test.ts
+routes/agents/agent-metrics/pareto-removed.routes.test.ts

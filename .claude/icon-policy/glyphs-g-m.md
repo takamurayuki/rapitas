@@ -20,7 +20,7 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `Gavel`                   | 敵対的レビュー判定（adversarial diff-review judge eval）カードタイトル |
 | `LayoutTemplate`          | テンプレート設定（タスク詳細メニュー。テンプレート実体は `FileStack`） |
 | `GitBranch`               | タスク詳細の「ワークフロー」セクション（`TaskWorkflowSection` カードヘッダー + quick-nav `td-workflow`。注: 同一glyphは実際のGitブランチ名フィールド/ピッカー(テーマ設定・ディレクトリピッカー等)でも多用されており、そちらは別の慣用（ブランチそのもの）として許容 — カード見出し文脈とフィールド文脈は視覚的に紛れないため） |
-| `Goal`                    | ビジネス目標の入力（効率フロンティアの what-if 推奨フォーム `GoalForm` 見出し。注: `Target` とは別概念） |
+| `Goal`                    | CLAUDE.md 生成ウィザードの目標を表すアイコン（`spec-generator/_components/wizard-icons.tsx`。注: `Target` とは別概念） |
 | `IterationCw`             | 品質ループレビュー（バックログ定期ジョブ loop_review — 差し戻し指標の週次自己観測と停滞の自動起票。カテゴリアイコンピッカー登録は中立的な再掲で対象外） |
 | `MonitorCheck`            | 本線 CI 監視（バックログ定期ジョブ ci_watch — 本線ブランチの赤ワークフローを懸念に自動起票） |
 | `MessageSquareHeart`      | 週1回の前進の振り返り（通知の種別「振り返りのうながし」goal_reflection_prompt と、`GoalReflectionModal` のモーダル見出し — 同一概念の再利用。注: `MessageSquarePlus`＝エージェントへの追加指示、`NotebookPen`＝ノートとは別概念） |
@@ -33,7 +33,7 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `Locate`                  | ラピの「このタスク」相談モード（ラピの会話の振り分け注記のグリフ — いま開いている1件に照準を合わせる。注: `Crosshair`＝ウィザードの別用途、`ScanSearch`＝検出漏れ兆候、`Search`＝知識ブラウザとは別概念） |
 | `LogIn`                   | ログイン（`/auth/login` ページ見出し・送信ボタン、およびヘッダのユーザーメニューからの導線 `header-toolbar` — 同一概念の再利用。既存の `LogOut`＝ログアウトと自然に対になる。ワークスペース分離の導入でアカウントに意味が生まれたため 2026-10-28 にヘッダ導線を復活させ、その際に正式登録） |
 | `MonitorX`                | アプリ内ブラウザ（Web 版）で「このサイトはアプリ内での表示を許可していません」の案内カード（`BrowserWebFrames`）。注: `ShieldOff`＝権限確認スキップのトグルとは別概念 |
-| `Mountain`                | ゴール（nav: /goals、ゴール一覧の見出し・空状態 — 同一概念の再利用。ゴール＝利用者側から見たプロジェクト。注: `Goal`グリフは pareto の最適化目標・CLAUDE.md 生成ウィザードで既に使われているため流用しない） |
+| `Mountain`                | ゴール（nav: /goals、ゴール一覧の見出し・空状態 — 同一概念の再利用。ゴール＝利用者側から見たプロジェクト。注: `Goal`グリフは CLAUDE.md 生成ウィザードで既に使われているため流用しない） |
 | `Milestone`               | 節目（ゴールの段階。ゴール詳細の「節目」見出し・未達成の節目カード、ゴール一覧カードの「次の節目」、ラピのロードマップ下書きで節目ごとにステップをまとめる見出し `RoadmapPlanList` — 同一概念の再利用） |
 | `Medal`                   | 節目の達成（ゴール詳細の「達成を確認」ボタン・確認ダイアログ・達成済みの節目カード — 本人が根拠を書いて確かめた達成。注: `Trophy`/`Award`＝今日のタスク進捗ウィジェットの達成演出とは別概念） |
 | `Megaphone` | 通知の種別「システム通知」（system。`NotificationBell`、#1510。`Bell`＝未知タイプのフォールバックと区別するため） |
