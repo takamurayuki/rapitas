@@ -88,6 +88,30 @@ function endsAsRequest(s: string): boolean {
   return /(て|んで|いで)$/.test(tail) && !TAIL_ASKING_TE_RE.test(tail);
 }
 
+// A unit or counter right after a number: "10分前から", "20件", "50%". Checked
+// on the normalized sentence, so ％ and full-width digits are already ASCII.
+const QUANTITY_UNIT_RE =
+  /^\s*(分|時間|時|秒|件|つ|個|回|%|円|日|週間|週|か月|ヶ月|ヵ月|カ月|ケ月|年|人|本|行|倍|度)/;
+
+/**
+ * The first task number of an auto-run sentence, skipping amounts.
+ *
+ * NOTE: the same matches as `taskIdsIn`, minus a number followed by a unit or
+ * counter — "自動実行は10分前から動いてる？" became taskId 10 (fix2, rereview
+ * should-fix). A `#` number is always a task. Only the auto-run route uses
+ * this; `taskIdsIn` and the other rules keep their numbers.
+ *
+ * @param s - The normalized sentence / 正規化した一文
+ * @returns The first number that is not an amount, or null / 数量でない最初の番号（無ければ null）
+ */
+function autoRunTaskId(s: string): number | null {
+  for (const m of s.matchAll(/(#?)(\d{2,6})/g)) {
+    const after = s.slice((m.index ?? 0) + m[0].length);
+    if (m[1] === '#' || !QUANTITY_UNIT_RE.test(after)) return Number(m[2]);
+  }
+  return null;
+}
+
 /**
  * Route a sentence naming the auto-run, at the running rule's place (design nav85 §4).
  *
@@ -98,13 +122,13 @@ function endsAsRequest(s: string): boolean {
  * desktop's numbered sentences without 自動実行 (fix1, review must-fix 1/2).
  *
  * @param s - The normalized sentence / 正規化した一文
- * @param taskId - The first task number in it / 文中の最初のタスク番号
  * @returns The status route, null for the model, or undefined when the sentence does not name the auto-run / 状況の振り分け（モデルへは null、自動実行の文でなければ undefined）
  */
-function autoRunRoute(s: string, taskId: number | null): RuleRoute | null | undefined {
+function autoRunRoute(s: string): RuleRoute | null | undefined {
   if (!s.includes('自動実行')) return undefined;
   if (AUTO_RUN_NOT_STATUS_RE.test(s) || LOOK_THEN_ACT_RE.test(s) || endsAsRequest(s)) return null;
   if (!AUTO_RUN_STATUS_RE.test(s) && !RUNNING_RE.test(s)) return null;
+  const taskId = autoRunTaskId(s);
   return taskId !== null
     ? { intent: 'status', focus: 'task', taskId }
     : { intent: 'status', focus: 'running', taskId: null };
@@ -158,7 +182,7 @@ export function classifyByRule(text: string): RuleRoute | null {
   if (QUESTIONS_RE.test(s)) return { intent: 'status', focus: 'questions', taskId: null };
   if (BOUNCE_RE.test(s)) return { intent: 'status', focus: 'bounces', taskId: null };
   if (CI_RE.test(s)) return { intent: 'status', focus: 'ci', taskId: null };
-  const autoRun = autoRunRoute(s, first);
+  const autoRun = autoRunRoute(s);
   if (autoRun !== undefined) return autoRun;
   if (RUNNING_RE.test(s)) return { intent: 'status', focus: 'running', taskId: null };
   return null;

@@ -103,6 +103,29 @@ describe('自動実行の語を含むが状況確認ではない文', () => {
     expect(classifyByRule(text)).toEqual({ intent: 'status', focus: 'task', taskId });
   });
 
+  // fix2 (rereview should-fix): a number followed by a unit or counter is an
+  // amount, not a task — "10分前から" used to become taskId 10.
+  test.each([
+    '自動実行は10分前から動いてる？',
+    '自動実行は 10 分前から動いてる？',
+    '自動実行は2時間前から動いてる？',
+    '自動実行は30秒前から動いてる？',
+    '自動実行で20件動いてる？',
+    '自動実行は3日前から動いてる？',
+    '自動実行は2週間動いてる？',
+    '自動実行は12ヶ月動いてる？',
+    '自動実行は50%動いてる？',
+  ])('数量の数値は番号ではない: %s → running', (text) => {
+    expect(classifyByRule(text)).toEqual({ intent: 'status', focus: 'running', taskId: null });
+  });
+
+  test.each([
+    ['自動実行は10分前から #1600 が動いてる？', 1600],
+    ['自動実行で #20 は動いてる？', 20],
+  ] as const)('数量の後の番号・# つきの番号は task: %s', (text, taskId) => {
+    expect(classifyByRule(text)).toEqual({ intent: 'status', focus: 'task', taskId });
+  });
+
   test('CI の文は ci のまま', () => {
     expect(classifyByRule('自動実行の CI の状況は？')).toMatchObject({
       intent: 'status',
