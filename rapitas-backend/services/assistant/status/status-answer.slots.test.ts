@@ -149,10 +149,33 @@ describe('最終エラー', () => {
     expect(lines[0]).toContain('[REDACTED]');
   });
 
-  test('秘密の形でない語はそのまま出す', async () => {
-    const lastError = 'max_tokens: 8192 exceeded; tokens used 9000';
+  // fix2 (rereview must-fix): a name=value rule that ran before the shared
+  // mask cut "token: Bearer x" to "token: [REDACTED] x" and left x out.
+  test.each([
+    ['token: Bearer …', 'push failed token: Bearer abcdef123456 rejected', 'abcdef123456'],
+    ['Authorization: Bearer …', 'GET /x Authorization: Bearer eyJhbGci.pay.sig 401', 'eyJhbGci'],
+    ['token: "Bearer …"', 'config token: "Bearer abcdef123456" invalid', 'abcdef123456'],
+    ['Authorization: Basic …', 'proxy Authorization: Basic dXNlcjpwYXNz= denied', 'dXNlcjpwYXNz'],
+    ['token: Basic …', 'auth token: Basic dXNlcjpwYXNz failed', 'dXNlcjpwYXNz'],
+    ['password="空白入り"', 'login password="my secret phrase" failed', 'secret phrase'],
+    ["secret='…'", "vault secret='hush hush42' bad", 'hush42'],
+    ['"api_key": "…"', 'body {"api_key": "qwertyKey42"} rejected', 'qwertyKey42'],
+    ['sk- の後に -', `openai: ${'sk-'}${body}-tailPart99 rejected`, 'tailPart99'],
+  ])('複合形式 %s でも秘密が残らない', async (_label, lastError, secret) => {
+    const lines = await slotLines({ themes: [theme({ lastError })], tasks: both });
+    expect(lines[0]).not.toContain(secret);
+    expect(lines[0]).toContain('[REDACTED]');
+  });
+
+  test.each([
+    'max_tokens: 8192 exceeded; tokens used 9000',
+    'password reset required before push',
+    'authorization failed (403) on push',
+    'token budget exceeded',
+  ])('秘密の形でない語はそのまま出す: %s', async (lastError) => {
     const lines = await slotLines({ themes: [theme({ lastError })], tasks: both });
     expect(lines[0]).toContain(lastError);
+    expect(lines[0]).not.toContain('[REDACTED]');
   });
 });
 

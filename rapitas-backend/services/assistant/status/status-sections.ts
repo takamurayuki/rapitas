@@ -84,24 +84,33 @@ export const LAST_ERROR_MAX_CHARS = 120;
 // card, so a leak there outlives the answer (fix1, review should-fix). Kept
 // here rather than in decision-trace/mask.ts, whose other callers (audit
 // records, error capture, plan deviation) would change what they persist.
-const LAST_ERROR_SECRET_RES: [RegExp, string][] = [
+// NOTE: these run BEFORE the shared mask. Each is a superset of a shared
+// shape (sk- with hyphens, every ghp_ length), so running the shared one first
+// would cut a key mid-way and leave its tail ("sk-<20>-tail" → "[REDACTED]-tail").
+const LAST_ERROR_TOKEN_RES: RegExp[] = [
   // sk-proj-… / sk-ant-api03-…: the shared /sk-[A-Za-z0-9]{20,}/ stops at the first hyphen.
-  [/sk-[A-Za-z0-9_-]{20,}/g, '[REDACTED]'],
-  [/github_pat_[A-Za-z0-9_]{20,}/g, '[REDACTED]'],
+  /sk-[A-Za-z0-9_-]{20,}/g,
+  /github_pat_[A-Za-z0-9_]{20,}/g,
   // gho_ / ghu_ / ghs_ / ghr_, and ghp_ of a length other than 36.
-  [/gh[pousr]_[A-Za-z0-9]{20,}/g, '[REDACTED]'],
-  // token=… / GITHUB_TOKEN=… / password: … / api_key="…" — the value only, the name stays.
-  [
-    /\b([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey))(\s*[=:]\s*)(["']?)[^\s"'&,;]+\3/gi,
-    '$1$2[REDACTED]',
-  ],
+  /gh[pousr]_[A-Za-z0-9]{20,}/g,
 ];
+
+// NOTE: runs AFTER the shared mask. Run first, it took the "Bearer" of
+// "token: Bearer x" as the value and left x, which the shared Bearer rule then
+// no longer saw (fix2, rereview must-fix). After it, "token: [REDACTED]" is
+// matched again and stays "[REDACTED]". The value is a quoted string (spaces
+// allowed), or an optional auth scheme plus one word, so "token: Basic x" and
+// password="a b" lose the whole value. The name may be quoted ("api_key": …).
+// The name stays; only the value is replaced.
+const LAST_ERROR_NAMED_VALUE_RE =
+  /\b([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))(["']?\s*[=:]\s*)(?:"[^"\n]*"|'[^'\n]*'|(?:(?:Bearer|Basic|Token|Digest)\s+)?[^\s"'&,;]+)/gi;
 
 /** The last error with secret-shaped values replaced, before any cut. */
 function maskLastError(text: string): string {
   let masked = text;
-  for (const [re, to] of LAST_ERROR_SECRET_RES) masked = masked.replace(re, to);
-  return maskStringValue(masked).masked;
+  for (const re of LAST_ERROR_TOKEN_RES) masked = masked.replace(re, '[REDACTED]');
+  masked = maskStringValue(masked).masked;
+  return masked.replace(LAST_ERROR_NAMED_VALUE_RE, '$1$2[REDACTED]');
 }
 
 /**
