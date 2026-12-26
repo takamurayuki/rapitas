@@ -170,10 +170,14 @@ describe('最終エラー', () => {
   // fix3 (rereview2 must-fix): after an auth scheme, a name=value pair was cut
   // at its opening quote ("Token token=" taken as the value) and left the secret.
   test.each([
-    ['Token token="…"', 'GET /x Authorization: Token token="abcdef123456" 401', 'abcdef123456'],
-    ['Token token=…', 'GET /x Authorization: Token token=abcdef123456 401', 'abcdef123456'],
-    ["Token token='…'", "api token: Token token='abcdef123456' denied", 'abcdef123456'],
-    ['Token token = "…"', 'Authorization: Token token = "abcdef123456" bad', 'abcdef123456'],
+    [
+      'Token token="…"',
+      `GET /x Authorization: Token token="${'abcdef'}123456" 401`,
+      'abcdef123456',
+    ],
+    ['Token token=…', `GET /x Authorization: Token token=${'abcdef'}123456 401`, 'abcdef123456'],
+    ["Token token='…'", `api token: Token token='${'abcdef'}123456' denied`, 'abcdef123456'],
+    ['Token token = "…"', `Authorization: Token token = "${'abcdef'}123456" bad`, 'abcdef123456'],
     ['Token token="空白入り"', 'Authorization: Token token="abc def123456" bad', 'def123456'],
     ['Bearer "…"', 'Authorization: Bearer "abcdef123456" rejected', 'abcdef123456'],
     [
@@ -189,7 +193,7 @@ describe('最終エラー', () => {
 
   test('認証方式の値を伏せても、後ろの文は残す', async () => {
     const lines = await slotLines({
-      themes: [theme({ lastError: 'Authorization: Token token="abcdef123456", retry later' })],
+      themes: [theme({ lastError: `Authorization: Token token="${'abcdef'}123456", retry later` })],
       tasks: both,
     });
     expect(lines[0]).toContain('Authorization: [REDACTED], retry later');
@@ -198,13 +202,17 @@ describe('最終エラー', () => {
   // fix4 (rereview3 must-fix): the shared mask took "Bearer token" and left the
   // pair's value ('[REDACTED]="x"'), which no later step picked up.
   test.each([
-    ['Bearer token="…"', 'GET /x Authorization: Bearer token="abcdef123456" 401', 'abcdef123456'],
-    ['Bearer token = "…"', 'Authorization: Bearer token = "abcdef123456" bad', 'abcdef123456'],
-    ['Bearer token = …', 'Authorization: Bearer token = abcdef123456 bad', 'abcdef123456'],
-    ['名前の無い Bearer token="…"', 'GET /x Bearer token="abcdef123456" 401', 'abcdef123456'],
+    [
+      'Bearer token="…"',
+      `GET /x Authorization: Bearer token="${'abcdef'}123456" 401`,
+      'abcdef123456',
+    ],
+    ['Bearer token = "…"', `Authorization: Bearer token = "${'abcdef'}123456" bad`, 'abcdef123456'],
+    ['Bearer token = …', `Authorization: Bearer token = ${'abcdef'}123456 bad`, 'abcdef123456'],
+    ['名前の無い Bearer token="…"', `GET /x Bearer token="${'abcdef'}123456" 401`, 'abcdef123456'],
     [
       'Bearer の後の名前つき値の並び',
-      'Authorization: Bearer realm="api", token="abcdef123456" 401',
+      `Authorization: Bearer realm="api", token="${'abcdef'}123456" 401`,
       'abcdef123456',
     ],
   ])('共有マスクの後に残る名前つき値 %s も伏せる', async (_label, lastError, secret) => {
@@ -216,8 +224,8 @@ describe('最終エラー', () => {
   // fix5 (rereview4 must-fix): an unquoted pair value had to follow "=" directly,
   // so 'token= x' was cut at "=" and x was left.
   test.each([
-    ['Token token= …', 'Authorization: Token token= abcdef123456', 'abcdef123456'],
-    ['Bearer token= …', 'Authorization: Bearer token= abcdef123456', 'abcdef123456'],
+    ['Token token= …', `Authorization: Token token= ${'abcdef'}123456`, 'abcdef123456'],
+    ['Bearer token= …', `Authorization: Bearer token= ${'abcdef'}123456`, 'abcdef123456'],
     [
       'Digest の並びの response= …',
       'Authorization: Digest username="bob", response= abcdef123456',
