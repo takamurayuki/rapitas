@@ -83,7 +83,9 @@ export function useTaskSpecEditor(task: Task, isDevelopment: boolean, onSaved?: 
           userAcceptanceChecks: toLines(userAcceptanceChecks),
           outOfScope: toLines(outOfScope),
           startConditions: toLines(startConditions),
-          deliverable,
+          // NOTE: omitted outside development projects — the server keeps what is
+          // stored when the key is absent, so nothing gets a 'pr' it never chose (#2326).
+          ...(isDevelopment && { deliverable }),
           expectedCriteriaRevision: task.criteriaRevision,
         }),
       });
