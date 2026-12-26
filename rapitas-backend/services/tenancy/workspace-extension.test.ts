@@ -87,31 +87,57 @@ describe('with a workspace in context', () => {
       create: { slug: 'x', t: 'new' },
       update: { t: 'changed' },
     };
+    const keyed = (id: unknown) => ({
+      where: { id },
+      create: { slug: 'x', t: 'new', workspaceId: WS },
+      update: { t: 'changed' },
+    });
+    // Note has a String id here, so "no such row" is the control-character id.
+    const NO_ROW = '\u0000no-row';
 
-    it('updates the row it finds, by id, never by the caller’s where', async () => {
+    /** A query that fails `failures` times before it writes. */
+    function failingQuery(...failures: unknown[]) {
+      return mock((a: unknown) => {
+        const next = failures.shift();
+        return next === undefined
+          ? Promise.resolve({ via: 'query', args: a })
+          : Promise.reject(next);
+      });
+    }
+
+    it('finds inside the workspace, then writes the caller’s upsert keyed by that id', async () => {
       const h = harness({ found: { id: 7 } });
       const out = await runInWorkspace(WS, () => h.run('Note', 'upsert', args));
       expect(h.findFirst).toHaveBeenCalledWith({
         where: { slug: 'x', workspaceId: WS },
         select: { id: true },
       });
-      expect(out).toEqual({
-        via: 'base.update',
-        args: { where: { id: 7 }, data: { t: 'changed' } },
-      });
+      // The write goes through `query` so it stays in the caller's transaction, and it is
+      // keyed by the id found inside the workspace, never by the caller's where.
+      expect(out).toEqual({ via: 'query', args: keyed(7) });
+      expect(h.update).not.toHaveBeenCalled();
       expect(h.create).not.toHaveBeenCalled();
-      // Going through `query` would hand Prisma the unscoped upsert back.
-      expect(h.query).not.toHaveBeenCalled();
     });
 
     it('creates with the workspace stamped on when nothing is there', async () => {
       const h = harness({ found: null });
       const out = await runInWorkspace(WS, () => h.run('Note', 'upsert', args));
-      expect(out).toEqual({
-        via: 'base.create',
-        args: { data: { slug: 'x', t: 'new', workspaceId: WS } },
-      });
-      expect(h.update).not.toHaveBeenCalled();
+      expect(out).toEqual({ via: 'query', args: keyed(NO_ROW) });
+    });
+
+    it('an Int-id model uses -1 as the id no row has', async () => {
+      const h = harness({ found: null });
+      const delegate = { findFirst: h.findFirst, update: h.update, create: h.create };
+      const ext = createWorkspaceExtension(OWNED, { category: delegate }, new Set());
+      const out = await runInWorkspace(WS, () =>
+        ext.query.$allModels.$allOperations({
+          model: 'Category',
+          operation: 'upsert',
+          args,
+          query: h.query,
+        }),
+      );
+      expect((out as { args: { where: unknown } }).args.where).toEqual({ id: -1 });
     });
 
     it('turns a lost race into the update branch', async () => {
@@ -119,41 +145,52 @@ describe('with a workspace in context', () => {
       // another caller created the row in between. A real upsert updates it,
       // so this must too rather than surfacing P2002 to the caller.
       let calls = 0;
-      const h = harness({ found: null, createThrows: { code: 'P2002' } });
       const findFirst = mock(() => Promise.resolve(calls++ === 0 ? null : { id: 9 }));
-      const base: BaseClientLike = {
-        note: { findFirst, update: h.update, create: h.create },
-      };
-      const ext = createWorkspaceExtension(OWNED, base);
+      const ext = createWorkspaceExtension(OWNED, { note: { findFirst } });
       const out = await runInWorkspace(WS, () =>
         ext.query.$allModels.$allOperations({
           model: 'Note',
           operation: 'upsert',
           args,
-          query: h.query,
+          query: failingQuery({ code: 'P2002' }),
         }),
       );
-      expect(out).toEqual({
-        via: 'base.update',
-        args: { where: { id: 9 }, data: { t: 'changed' } },
-      });
+      expect(out).toEqual({ via: 'query', args: keyed(9) });
     });
 
     it('reports a create failure that is not a lost race', async () => {
-      const h = harness({ found: null, createThrows: new Error('disk on fire') });
-      await expect(runInWorkspace(WS, () => h.run('Note', 'upsert', args))).rejects.toThrow(
-        'disk on fire',
-      );
+      const ext = createWorkspaceExtension(OWNED, {
+        note: { findFirst: mock(() => Promise.resolve(null)) },
+      });
+      await expect(
+        runInWorkspace(WS, () =>
+          ext.query.$allModels.$allOperations({
+            model: 'Note',
+            operation: 'upsert',
+            args,
+            query: failingQuery(new Error('disk on fire')),
+          }),
+        ),
+      ).rejects.toThrow('disk on fire');
     });
 
     it('reports P2002 as itself when the row is still not in this workspace', async () => {
       // The constraint fired, but a re-read inside the workspace still finds
       // nothing: the collision was with a constraint that is not workspace
       // aware, and pretending it was a race would hide that.
-      const h = harness({ found: null, createThrows: { code: 'P2002' } });
-      await expect(runInWorkspace(WS, () => h.run('Note', 'upsert', args))).rejects.toMatchObject({
-        code: 'P2002',
+      const ext = createWorkspaceExtension(OWNED, {
+        note: { findFirst: mock(() => Promise.resolve(null)) },
       });
+      await expect(
+        runInWorkspace(WS, () =>
+          ext.query.$allModels.$allOperations({
+            model: 'Note',
+            operation: 'upsert',
+            args,
+            query: failingQuery({ code: 'P2002' }),
+          }),
+        ),
+      ).rejects.toMatchObject({ code: 'P2002' });
     });
   });
 

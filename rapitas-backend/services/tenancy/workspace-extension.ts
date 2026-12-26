@@ -16,6 +16,7 @@
 import { createLogger } from '../../config/logger';
 import { currentWorkspaceId } from './workspace-context';
 import { scopeOperation } from './workspace-scope';
+import { getStringIdModels } from './owned-models';
 
 // NOTE: Re-exported so config/database keeps one edge into this layer (import-graph direction rule).
 export { createChildWorkspaceExtension } from './child-workspace-extension';
@@ -58,31 +59,48 @@ function isUniqueViolation(error: unknown): boolean {
   );
 }
 
+/** An id no row has: Int ids are autoincrement from 1, String ids are never a control character. */
+const noRowId = (stringId: boolean): number | string => (stringId ? '\u0000no-row' : -1);
+
 /**
- * Perform an upsert as scoped calls, since Prisma's own cannot take a
- * workspace. Every owned model has a single scalar `id` (checked against the
- * schema), so the row found inside the workspace can be re-keyed by it.
+ * Perform an upsert as a scoped find, then an upsert keyed by id.
  *
- * The create branch can lose a race, and the unique constraint is what says
- * so: `@@unique([workspaceId, ...])` makes a second insert for the same key in
- * the same workspace fail rather than duplicate. That failure is turned back
- * into the update branch once — which is the behaviour a real upsert has.
+ * Prisma's own upsert cannot take a workspace, so the row is looked up inside the
+ * workspace first (on the base client: a read never waits for a lock). The write is
+ * then the caller's own upsert, keyed by the found id — or by an id no row has, which
+ * makes it the create branch — and goes through `query`, so it stays inside the
+ * caller's transaction. Every owned model has a single scalar `id` (checked against
+ * the schema), so the found row can be re-keyed by it.
  *
- * @param delegate - The UNEXTENDED delegate for this model / 未拡張のデリゲート
+ * NOTE: The write used to go through the base client too. Inside an interactive
+ * transaction that is a second connection, which waited for the transaction's own
+ * write lock until the 5 s timeout: every signed-in answer that saved question.md
+ * rolled back (tasks 2320 and 2323, 2026-12-26).
+ *
+ * The create branch can lose a race, and the unique constraint is what says so:
+ * `@@unique([workspaceId, ...])` makes a second insert for the same key in the same
+ * workspace fail rather than duplicate. That failure is turned back into the update
+ * branch once — which is the behaviour a real upsert has.
+ *
+ * @param delegate - The UNEXTENDED delegate for this model, used for the find / 未拡張のデリゲート
  * @param decision - Where to look, and what to write / 探索条件と書き込み内容
+ * @param query - The caller's own operation, which keeps its transaction / 呼び出し元の操作
+ * @param stringId - Whether the model's id is a String / id が文字列か
  * @returns The updated or created row / 更新または作成された行
  */
 async function runEmulatedUpsert(
   delegate: Record<string, (args: unknown) => Promise<unknown>>,
   decision: { where: object; create: object; update: object; rest: object },
+  query: (args: unknown) => Promise<unknown>,
+  stringId: boolean,
 ): Promise<unknown> {
   const locate = { where: decision.where, select: { id: true } };
+  const write = (id: unknown) =>
+    query({ ...decision.rest, where: { id }, create: decision.create, update: decision.update });
   const found = (await delegate.findFirst(locate)) as { id: unknown } | null;
-  if (found !== null) {
-    return delegate.update({ ...decision.rest, where: { id: found.id }, data: decision.update });
-  }
+  if (found !== null) return write(found.id);
   try {
-    return await delegate.create({ ...decision.rest, data: decision.create });
+    return await write(noRowId(stringId));
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
     const raced = (await delegate.findFirst(locate)) as { id: unknown } | null;
@@ -90,7 +108,7 @@ async function runEmulatedUpsert(
     // the collision was with a global constraint, not with our own row.
     // Reporting the original error is the honest answer.
     if (raced === null) throw error;
-    return delegate.update({ ...decision.rest, where: { id: raced.id }, data: decision.update });
+    return write(raced.id);
   }
 }
 
@@ -112,11 +130,13 @@ async function runEmulatedUpsert(
  *
  * @param ownedModels - Models carrying their own workspaceId / 所有モデル集合
  * @param base - The unextended client, used to re-issue unique reads / 未拡張クライアント
+ * @param stringIdModels - Models whose id is a String / id が文字列のモデル
  * @returns A Prisma client extension / Prisma クライアント拡張
  */
 export function createWorkspaceExtension(
   ownedModels: ReadonlySet<string>,
   base: BaseClientLike,
+  stringIdModels: ReadonlySet<string> = getStringIdModels(),
 ): WorkspaceExtensionSpec {
   return {
     name: 'workspace-scope',
@@ -162,7 +182,7 @@ export function createWorkspaceExtension(
                 );
               }
               log.debug({ model }, '[tenancy] upsert performed as a scoped find-then-write');
-              return runEmulatedUpsert(delegate, decision);
+              return runEmulatedUpsert(delegate, decision, query, stringIdModels.has(model));
             }
             case 'reject':
               throw new Error(`[tenancy] ${decision.reason}`);
