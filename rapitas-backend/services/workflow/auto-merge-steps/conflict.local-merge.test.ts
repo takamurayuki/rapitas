@@ -123,7 +123,9 @@ function scenario(headFiles: [string, string][], baseFiles: [string, string][]):
   git(clone, 'checkout', 'develop');
   for (const [file, content] of baseFiles) commit(clone, file, content);
   git(clone, 'push', 'origin', 'develop');
-  git(root, 'clone', remote, writer);
+  // autocrlf must be off before the first checkout: a CRLF checkout under a global
+  // autocrlf=true reads as locally modified once the setting is turned off.
+  git(root, 'clone', '-c', 'core.autocrlf=false', remote, writer);
   configure(writer);
   git(writer, 'checkout', 'feature/x');
 
