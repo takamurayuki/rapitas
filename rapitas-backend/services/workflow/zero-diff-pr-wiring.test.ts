@@ -478,3 +478,13 @@ test('CLI の PR 未作成処理はブロック理由を遷移1件に記録す�
     taskStatusTo: 'blocked',
   });
 });
+
+test('UNKNOWN の直後でも CLI の本文検証が通過する', async () => {
+  const unknown = async () => JSON.stringify({ ...openPr, mergeable: 'UNKNOWN' });
+  gh.mockImplementationOnce(unknown);
+  const params = await prepareCli();
+  gh.mockImplementationOnce(unknown); // 完了直前の確認
+  expect(await resolveVerifyPhaseStatus(params)).toBe('completed');
+  gh.mockImplementationOnce(unknown); // HTTP 保存の本文検証
+  expect(await put((await fixture()).task.id)).toMatchObject({ workflowStatus: 'completed' });
+}, 25_000); // 本番の入口は実時間の5秒待ちを3回挟む

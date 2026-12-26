@@ -84,4 +84,20 @@ describe('conflict-union', () => {
       text.indexOf('git push origin feature/x'),
     );
   });
+
+  test('buildConflictInstruction: 一致0件の検索は件数で書くと指示する', () => {
+    const text = buildConflictInstruction({
+      prNumber: 9,
+      title: 't',
+      baseBranch: 'develop',
+      headBranch: 'feature/x',
+    });
+    expect(text).toContain('一致が0件だった検索(grep など)の終了コードを書かず、件数で書いて');
+    expect(text).toContain('変更不要: 競合解消は PR ブランチへ push 済み');
+  });
+
+  test('conflict-union: 起票した指示文に件数で書く指示が入る', async () => {
+    await handleMergeConflict(candidate, 'not mergeable', async () => {});
+    expect(String(created[0].description)).toContain('終了コードを書かず、件数で書いて');
+  });
 });
