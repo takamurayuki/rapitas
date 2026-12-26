@@ -277,3 +277,5 @@ services/workflow/workflow-case-context.files.sqlite.test.ts
 services/assistant/status/status-prisma-source.notices.sqlite.test.ts
 services/tenancy/child-workspace-parents.sqlite.test.ts
 services/agents/orchestrator/log-chunk-manager-workspace.sqlite.test.ts
+services/tenancy/default-workspace-stamp.sqlite.test.ts
+routes/system/tenancy-claim-default.sqlite.test.ts
