@@ -160,6 +160,9 @@ class RapiLoadFailedRow extends StatelessWidget {
   }
 }
 
+/// 記録の状況カードの注記（nav85）。保存時点の回答のままで、取り直していないことを示す
+const String rapiStatusArchivedNote = 'この時点の状況です（今と違うことがあります。もう一度聞くと取り直します）';
+
 /// 記録のカードの段階の注記（設計 5.2）。注記が要らなければ null
 (String, bool)? rapiArchivedNote(RapiMessage m) {
   const open = ('このときは確定していません', false);
@@ -194,6 +197,7 @@ class RapiLoadFailedRow extends StatelessWidget {
     };
   }
   if (m.answer != null) return ('この時点の結果です（件数は今と違うことがあります）', false);
+  if (m.status != null) return (rapiStatusArchivedNote, false);
   return null;
 }
 

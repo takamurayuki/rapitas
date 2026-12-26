@@ -6,6 +6,7 @@ import '../models/rapi.dart';
 import '../models/rapi_chat/rapi_chat_cards.dart';
 import '../models/rapi_chat/rapi_chat_message.dart';
 import '../models/rapi_chat/rapi_read_mark.dart';
+import '../models/rapi_chat/rapi_status_card.dart';
 import '../models/rapi_chat/rapi_tidy_state.dart';
 import '../models/task.dart';
 import '../services/assistant_service.dart';
@@ -18,6 +19,7 @@ import 'theme_data_provider.dart';
 export '../models/rapi_chat/rapi_chat_cards.dart';
 export '../models/rapi_chat/rapi_chat_message.dart';
 export '../models/rapi_chat/rapi_read_mark.dart';
+export '../models/rapi_chat/rapi_status_card.dart';
 export '../models/rapi_chat/rapi_tidy_state.dart';
 
 part 'rapi_chat/rapi_chat_external.part.dart';
@@ -227,5 +229,6 @@ abstract class _RapiChatBase extends Notifier<RapiChatState> {
   void _runTidy(String text);
   // ask / watch
   Future<void> _runAsk(String text);
+  Future<void> _runStatus(String text);
   Future<void> loadSurvey({bool propagateError = false});
 }

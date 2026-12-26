@@ -780,3 +780,4 @@ services/workflow/workflow-case-context.ranking.test.ts
 services/workflow/screen-mock/screen-mock-result-question.no-screen-diff.test.ts
 # Task 2315: local base merge for conflicts only GitHub sees (real git).
 services/workflow/auto-merge-steps/conflict.local-merge.test.ts
+services/assistant/status/status-intent.auto-run.test.ts

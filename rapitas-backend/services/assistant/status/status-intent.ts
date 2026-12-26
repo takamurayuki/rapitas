@@ -56,6 +56,83 @@ const TASK_STATUS_RE =
   /(なぜ|なんで|止ま|状況|状態|進捗|どうなって|どう\?|どこまで|(何|なに)を?(して|やって)(る|た|ます|い(る|た|ます))|(何|なに)に(詰ま|つま))/;
 const RUNNING_RE =
   /((いま|今|現在).*(動いて|実行中|走って|進んで|状況|状態))|何が動いて|動いているもの|実行中のタスク|タスクの状況/;
+// nav85: "自動実行の状況は？" — the auto-run named together with a word that asks how it is.
+const AUTO_RUN_STATUS_RE = /状況|状態|どうなって|進捗|動いて|止まって/;
+// NOTE: imperatives and how-to wording STOP_RE and the other rules do not catch
+// ("自動実行の状況を見てストップ", "…状況画面を開いて"). They share the words but
+// ask for something else, so the sentence is left to the model rather than
+// answered as a status card — the rule stays narrow on purpose (design nav85 §4).
+const AUTO_RUN_NOT_STATUS_RE =
+  /ストップ|停止(して|させ|する|を)|一時停止(?!中)|中止|中断|再開|開始(して|する|を)|始めて|はじめて|開いて|ひらいて|開けて|閉じて|切り替|切りかえ|設定|有効|無効|オンに|オフに|作成|追加|削除|どうやって|どこで|方法|やり方|仕組み/;
+// "状況を見て一時停止" / "見てキャンセル": a 見て followed by more words asks to
+// act after looking. 見てほしい / 見てください still ask to be shown.
+const LOOK_THEN_ACT_RE = /見て(?!(ほし|欲し|くだ|下さ|くれ|もら|ね|よ|$))\S/;
+const TAIL_PUNCT_RE = /[\s。．.!！?？〜~ー…]+$/;
+const TAIL_POLITE_RE =
+  /(ください|下さい|ほしい|欲しい|くれる|くれない|くれます|くれ|もらえる|もらえます|もらえない|おいて)$/;
+// The te-forms that end a question rather than a request: "教えて" asks to be
+// told, "どうなって？" / "動いて？" ask how it is, "…について" is a topic.
+const TAIL_ASKING_TE_RE =
+  /(教えて|見せて|聞かせて|知らせて|どうなって|動いて|止まって|走って|進んで|について)$/;
+
+/**
+ * Whether the sentence ends as a request ("…を開いて", "…を作成してほしい")
+ * other than one to be told. Such a sentence asks for an action the rules do
+ * not know, so it is left to the model whatever status words it carries.
+ */
+function endsAsRequest(s: string): boolean {
+  const tail = s
+    .replace(TAIL_PUNCT_RE, '')
+    .replace(/(か|かな|ね|よ)$/, '')
+    .replace(TAIL_POLITE_RE, '');
+  return /(て|んで|いで)$/.test(tail) && !TAIL_ASKING_TE_RE.test(tail);
+}
+
+// A unit or counter right after a number: "10分前から", "20件", "50%". Checked
+// on the normalized sentence, so ％ and full-width digits are already ASCII.
+const QUANTITY_UNIT_RE =
+  /^\s*(分|時間|時|秒|件|つ|個|回|%|円|日|週間|週|か月|ヶ月|ヵ月|カ月|ケ月|年|人|本|行|倍|度)/;
+
+/**
+ * The first task number of an auto-run sentence, skipping amounts.
+ *
+ * NOTE: the same matches as `taskIdsIn`, minus a number followed by a unit or
+ * counter — "自動実行は10分前から動いてる？" became taskId 10 (fix2, rereview
+ * should-fix). A `#` number is always a task. Only the auto-run route uses
+ * this; `taskIdsIn` and the other rules keep their numbers.
+ *
+ * @param s - The normalized sentence / 正規化した一文
+ * @returns The first number that is not an amount, or null / 数量でない最初の番号（無ければ null）
+ */
+function autoRunTaskId(s: string): number | null {
+  for (const m of s.matchAll(/(#?)(\d{2,6})/g)) {
+    const after = s.slice((m.index ?? 0) + m[0].length);
+    if (m[1] === '#' || !QUANTITY_UNIT_RE.test(after)) return Number(m[2]);
+  }
+  return null;
+}
+
+/**
+ * Route a sentence naming the auto-run, at the running rule's place (design nav85 §4).
+ *
+ * NOTE: it decides every 自動実行 sentence that reaches this point, before
+ * RUNNING_RE: "今の自動実行の状況画面を開いて" matched RUNNING_RE first and
+ * became a running card. A numbered sentence is about that task —
+ * TASK_STATUS_RE has no "動いて", and adding it there would also move the
+ * desktop's numbered sentences without 自動実行 (fix1, review must-fix 1/2).
+ *
+ * @param s - The normalized sentence / 正規化した一文
+ * @returns The status route, null for the model, or undefined when the sentence does not name the auto-run / 状況の振り分け（モデルへは null、自動実行の文でなければ undefined）
+ */
+function autoRunRoute(s: string): RuleRoute | null | undefined {
+  if (!s.includes('自動実行')) return undefined;
+  if (AUTO_RUN_NOT_STATUS_RE.test(s) || LOOK_THEN_ACT_RE.test(s) || endsAsRequest(s)) return null;
+  if (!AUTO_RUN_STATUS_RE.test(s) && !RUNNING_RE.test(s)) return null;
+  const taskId = autoRunTaskId(s);
+  return taskId !== null
+    ? { intent: 'status', focus: 'task', taskId }
+    : { intent: 'status', focus: 'running', taskId: null };
+}
 
 /** The option key a reply names: "A で答えて" → "A". */
 function replyKey(text: string): string | null {
@@ -105,6 +182,8 @@ export function classifyByRule(text: string): RuleRoute | null {
   if (QUESTIONS_RE.test(s)) return { intent: 'status', focus: 'questions', taskId: null };
   if (BOUNCE_RE.test(s)) return { intent: 'status', focus: 'bounces', taskId: null };
   if (CI_RE.test(s)) return { intent: 'status', focus: 'ci', taskId: null };
+  const autoRun = autoRunRoute(s);
+  if (autoRun !== undefined) return autoRun;
   if (RUNNING_RE.test(s)) return { intent: 'status', focus: 'running', taskId: null };
   return null;
 }

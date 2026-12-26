@@ -64,6 +64,12 @@ export interface StatusInquiryRecord {
 export interface ThemeSlots {
   themeId: number;
   themeName: string;
+  /** `ThemeAutoRun.status`: running / paused / stopping (idle themes are not listed). / 状態 */
+  status: string;
+  /** Tasks the auto-run has finished since it started. / 処理済み件数 */
+  processedCount: number;
+  /** The last task's error, or null. Unmasked as stored. / 最終エラー */
+  lastError: string | null;
   /** The head slot. Null when the theme holds none. / 先頭の枠 */
   currentTaskId: number | null;
   /** The second and later slots, oldest first. / 2件目以降の枠 */
