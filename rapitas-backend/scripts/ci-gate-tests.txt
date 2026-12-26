@@ -514,6 +514,7 @@ services/workflow/screen-mock/screen-mock-result-question.test.ts
 services/workflow/screen-mock/screen-mock-result-timeout.test.ts
 services/workflow/screen-mock/screen-mock-reread.test.ts
 services/workflow/screen-mock/screen-mock-settle.test.ts
+services/workflow/screen-mock/screen-mock-settle.broadcast.test.ts
 services/workflow/screen-mock/screen-mock-single-flow.test.ts
 services/workflow/screen-mock/screen-mock-single-answer.test.ts
 services/workflow/screen-mock/screen-mock-timeout.test.ts
