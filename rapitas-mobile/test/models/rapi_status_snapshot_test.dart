@@ -129,6 +129,31 @@ void main() {
         expect(m.status, isNull, reason: '$answer');
       }
     });
+
+    // fix1（レビュー should-fix）：状況カードはモデルへの履歴に入れない（§6）。保存値が true でも false で戻す
+    test('復元した状況カードは保存値によらず inHistory=false', () {
+      final payload = encodeRapiMessage(
+              _card(RapiStatusCard(text: 'a').loaded(_answer)), clientId: 'c1')!
+          .payload;
+      for (final p in [payload, '{broken']) {
+        final m = decodeSavedMessage(
+            SavedMessage(
+                clientId: 'c',
+                role: 'assistant',
+                kind: 'status',
+                text: '処理済み 2件',
+                payload: p,
+                inHistory: true),
+            id: 1);
+        expect(m.inHistory, isFalse, reason: p);
+      }
+      // 他の種類は従来どおり保存値のまま
+      final text = decodeSavedMessage(
+          const SavedMessage(
+              clientId: 'c', role: 'assistant', kind: 'text', text: 'はい', inHistory: true),
+          id: 2);
+      expect(text.inHistory, isTrue);
+    });
   });
 
   group('振り分けの案内と確認の印', () {

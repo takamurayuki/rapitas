@@ -43,7 +43,8 @@ RapiMessage decodeSavedMessage(SavedMessage s, {required int id}) {
         criteria: criteria,
         status: status,
         taskId: s.taskId?.toString(),
-        inHistory: s.inHistory,
+        // NOTE: 状況カードはモデルへの履歴に入れない（nav85 §6）。崩れた記録が true を持っていても戻さない
+        inHistory: s.kind == 'status' ? false : s.inHistory,
         clientId: s.clientId,
         archived: true,
         savedAt: s.createdAt ?? s.clientCreatedAt,
