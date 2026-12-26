@@ -138,3 +138,5 @@ routes/agents/agent-metrics/pareto-removed.routes.test.ts
 # 純関数寄りだが status-answer / status-prisma-source の import 範囲が広いので、カバレッジを測らないこちらに置く。
 services/assistant/status/status-answer.slots.test.ts
 services/assistant/status/status-prisma-source.themes.test.ts
+# nav85: 会話スペースの保存が status カードの行（kind 'status'）を受け付ける。
+services/rapi-chat/snapshot-limits.status-kind.test.ts

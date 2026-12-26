@@ -25,7 +25,17 @@ export const DEFAULT_PAGE_LIMIT = 50;
 export const MAX_PAGE_LIMIT = 100;
 
 export const MESSAGE_ROLES = ['user', 'assistant', 'system'] as const;
-export const MESSAGE_KINDS = ['text', 'answer', 'change', 'roadmap', 'tidy', 'companion'] as const;
+// NOTE: 'status' is the mobile app's status answer card (nav85). Without it the
+// save queue drops that row as invalid_kind and the card never reaches the space.
+export const MESSAGE_KINDS = [
+  'text',
+  'answer',
+  'change',
+  'roadmap',
+  'tidy',
+  'companion',
+  'status',
+] as const;
 
 export type MessageRole = (typeof MESSAGE_ROLES)[number];
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
