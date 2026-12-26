@@ -52,6 +52,7 @@ export const CI_LABELS: Record<string, string> = {
   auto_merge_failed: 'マージ失敗',
   auto_merge_blocked: 'マージ保留',
   auto_merge_recovered: '回復',
+  auto_merge_conflict_local_merged: '競合を手元で合わせて push 済み',
 };
 export const CI_CONFLICT_PREFIX = 'auto_merge_conflict';
 
@@ -83,9 +84,10 @@ export function hhmm(d: Date): string {
 
 /** One CI result line. */
 export function ciLine(r: StatusTransition): string {
-  const label = r.cause?.startsWith(CI_CONFLICT_PREFIX)
-    ? 'マージ失敗または保留（競合）'
-    : (CI_LABELS[r.cause ?? ''] ?? r.cause);
+  // An exact label wins over the prefix: not every conflict cause is a failure.
+  const label =
+    CI_LABELS[r.cause ?? ''] ??
+    (r.cause?.startsWith(CI_CONFLICT_PREFIX) ? 'マージ失敗または保留（競合）' : r.cause);
   const reason = reasonOf(r.metadata);
   return `#${r.taskId} ${label}${reason ? `: ${reason}` : ''}（${hhmm(r.createdAt)}）`;
 }

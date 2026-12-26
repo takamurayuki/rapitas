@@ -104,7 +104,10 @@ export default function Header() {
         filteredNavItems={navItems}
         expandedItems={h.expandedItems}
         toggleExpand={h.toggleExpand}
-        user={h.user}
+        // NOTE: The user is withheld until mount, like isAuthLoading: the server
+        // renders signed-out, and a user resolved before this tree hydrates made
+        // the account button's label and name differ (hydration error after sign-in).
+        user={h.hasMounted ? h.user : null}
         isAuthLoading={!h.hasMounted || h.isAuthLoading}
         handleLogout={h.handleLogout}
       />

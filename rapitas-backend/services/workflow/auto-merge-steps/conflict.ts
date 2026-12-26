@@ -11,6 +11,7 @@ import { countWithFailClosed } from '../../../utils/database/fail-closed-count';
 import { readMergeState } from '../auto-merge-checks';
 import { markExhausted } from '../auto-merge-exhaustion';
 import { notify } from '../auto-merge-notify';
+import { tryLocalBaseMerge } from './local-merge';
 import type { Candidate } from '../auto-merge-candidates';
 
 const log = createLogger('workflow:auto-merge-watcher');
@@ -94,6 +95,13 @@ export async function handleMergeConflict(
     // Can't author instructions without the head branch — fall back to block.
     return false;
   }
+
+  // GitHub ignores merge=union, so a clean local merge can settle it without a task.
+  const branches = {
+    headBranch: prRow.headBranch,
+    baseBranch: prRow.baseBranch || c.baseBranch,
+  };
+  if (await tryLocalBaseMerge(c, branches)) return true;
 
   const themeRow = await prisma.task
     .findUnique({ where: { id: c.taskId }, select: { themeId: true } })
