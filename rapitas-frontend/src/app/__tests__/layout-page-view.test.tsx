@@ -35,7 +35,6 @@ vi.mock('@/components/providers/ExternalLinksProvider', () => ({ default: throug
 vi.mock('@/components/common/AppContent', () => ({ default: through }));
 vi.mock('@/components/common/KeyboardShortcuts', () => ({ default: nothing }));
 vi.mock('@/components/providers/ScheduleReminderProvider', () => ({ default: nothing }));
-vi.mock('@/components/providers/UsageBudgetPromptProvider', () => ({ default: nothing }));
 vi.mock('@/components/notifications/notification-toaster', () => ({
   NotificationToaster: nothing,
 }));
