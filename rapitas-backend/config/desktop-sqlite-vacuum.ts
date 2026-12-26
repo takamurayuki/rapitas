@@ -1,11 +1,13 @@
 /**
  * desktop-sqlite-vacuum
  *
- * Compacts the desktop SQLite file at startup when it holds many free pages.
+ * Compacts the desktop SQLite file at startup when it holds many free pages,
+ * and refreshes the query planner statistics on the same pre-Prisma handle.
  * It never decides whether startup continues: every failure is swallowed.
  */
 import { statSync } from 'fs';
 import { createLogger } from './logger';
+import { refreshPlannerStats } from './desktop-sqlite-planner-stats';
 
 const log = createLogger('desktop-sqlite-vacuum');
 
@@ -67,6 +69,8 @@ export function vacuumIfFragmented(
     database = new Database(databasePath, { readwrite: true, create: false });
     // Fail fast instead of waiting on a leftover process that holds the file.
     database.exec('PRAGMA busy_timeout = 2000;');
+    // NOTE: Runs on this handle because it is the only one opened before the Prisma engine (#1000).
+    refreshPlannerStats(database);
     const freelist = (database.query('PRAGMA freelist_count').get() as { freelist_count: number })
       .freelist_count;
     const pages = (database.query('PRAGMA page_count').get() as { page_count: number }).page_count;
