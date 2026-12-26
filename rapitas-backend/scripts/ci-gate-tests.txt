@@ -419,6 +419,7 @@ routes/workflow/handlers/file-save/content-prep.claim-malformed.test.ts
 routes/workflow/theme-auto-run.scheduler-wiring.test.ts
 services/scheduling/auto-restart-merged-code/deploy-now.fetch-limit.test.ts
 services/scheduling/auto-restart-merged-code/restart-only.test.ts
+services/system/shutdown-reservation.test.ts
 services/scheduling/auto-restart-merged-code/shared-fetch.entries.test.ts
 services/scheduling/auto-restart-merged-code/shared-fetch.wait-timer.test.ts
 services/scheduling/origin-fetch/origin-fetch-owner.test.ts
