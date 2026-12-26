@@ -1,7 +1,8 @@
 /**
  * ChildWorkspaceExtension
  *
- * Gives a row created with no workspace in context its parent's workspace.
+ * Gives a row created with no workspace in context its parent's workspace, or
+ * the default-marked one when no parent supplies it. Never creates a workspace.
  * Only creates are touched; reads and their scoping belong to
  * workspace-extension, which stamps signed-in requests itself.
  */
@@ -27,7 +28,10 @@ export interface OwnerReader {
   agentExecution?: { findFirst: unknown };
   experiment?: { findFirst: unknown };
   category?: { findFirst: unknown };
+  workspace?: { findFirst: unknown };
 }
+
+type ParentDelegate = Exclude<keyof OwnerReader, 'workspace'>;
 
 /**
  * The unextended client. `_createItxClient` is Prisma's own way to bind its
@@ -44,13 +48,13 @@ interface ItxTransaction {
 
 /** One parent to consult: which delegate, which row, and how to read its owner. */
 interface ParentRef {
-  delegate: keyof OwnerReader;
+  delegate: ParentDelegate;
   id: unknown;
 }
 
 const WORKSPACE_ONLY = { workspaceId: true };
 const VIA_TASK = { task: { select: WORKSPACE_ONLY } };
-const SELECTS: Record<keyof OwnerReader, object> = {
+const SELECTS: Record<ParentDelegate, object> = {
   task: WORKSPACE_ONLY,
   theme: WORKSPACE_ONLY,
   // NOTE: DeveloperModeConfig.workspaceId stays NULL when made sessionless, so its task is read.
@@ -68,6 +72,7 @@ const themeRef = (id: unknown): ParentRef => ({ delegate: 'theme', id });
 const viaTaskId: ParentsOf = (row) => [taskRef(row.taskId)];
 const viaTaskThenTheme: ParentsOf = (row) => [taskRef(row.taskId), themeRef(row.themeId)];
 const viaThemeId: ParentsOf = (row) => [themeRef(row.themeId)];
+const noParent: ParentsOf = () => [];
 
 /** Parents of a row, in priority order, per model. */
 const PARENTS: Record<string, ParentsOf> = {
@@ -105,6 +110,15 @@ const PARENTS: Record<string, ParentsOf> = {
   GitHubPullRequest: (row) => [taskRef(row.linkedTaskId)],
   Note: (row) => [taskRef(row.sourceTaskId), themeRef(row.themeId)],
   Theme: (row) => [{ delegate: 'category', id: row.categoryId }],
+  // No column to inherit through, so only the default mark can own these.
+  TimelineEvent: noParent,
+  Notification: noParent,
+  MemoryTaskQueue: noParent,
+  LearningPattern: noParent,
+  ConsolidationRun: noParent,
+  KnowledgeGraphNode: noParent,
+  KnowledgeGraphEdge: noParent,
+  Category: noParent,
 };
 
 /** Read one parent's owner; `null` means the read failed, which is not "has no workspace". */
@@ -123,19 +137,45 @@ async function readOwner(client: OwnerReader, { delegate, id }: ParentRef): Prom
   }
 }
 
+/** The default-marked workspace; `{}` when none is marked, `null` when the read failed. */
+async function readDefaultOwner(client: OwnerReader): Promise<Owner | null> {
+  if (!client.workspace) return {};
+  try {
+    const reader = client.workspace as {
+      findFirst: (args: object) => Promise<{ id: number } | null>;
+    };
+    const row = await reader.findFirst({
+      where: { isDefault: true },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    });
+    return row ? { workspaceId: row.id } : {};
+  } catch (err) {
+    log.warn({ err }, '[tenancy] default workspace lookup failed — left unowned');
+    return null;
+  }
+}
+
+/** A readable parent without an owner falls back to the default; an unreadable one does not. */
+async function readOwnerOrDefault(client: OwnerReader, ref: ParentRef): Promise<Owner | null> {
+  const own = await readOwner(client, ref);
+  return own && own.workspaceId === undefined ? readDefaultOwner(client) : own;
+}
+
 /**
  * The `data` fragment an execution row takes from its session, for callers on
  * a client without extensions (the agent worker).
  *
  * @param client - Any client that can read agent sessions / セッションを読めるクライアント
  * @param sessionId - The execution's session / 実行が属するセッション
- * @returns `{ workspaceId }` when the session or its task has one, otherwise `{}` / 持ち主の断片
+ * @returns `{ workspaceId }` from the session, its task or the default mark, otherwise `{}`
+ *   / 持ち主の断片
  */
 export async function readSessionWorkspace(
   client: OwnerReader,
   sessionId: unknown,
 ): Promise<Owner> {
-  return (await readOwner(client, { delegate: 'agentSession', id: sessionId })) ?? {};
+  return (await readOwnerOrDefault(client, { delegate: 'agentSession', id: sessionId })) ?? {};
 }
 
 /**
@@ -143,14 +183,14 @@ export async function readSessionWorkspace(
  *
  * @param client - Any client that can read executions / 実行を読めるクライアント
  * @param executionId - The execution the rows belong to / 行が属する実行
- * @returns `{ workspaceId }`, `{}` when it has none, `null` when the read failed
- *   / 持ち主の断片。無ければ `{}`、読めなければ `null`
+ * @returns `{ workspaceId }` (its own or the default mark), `{}` when there is neither,
+ *   `null` when a read failed / 持ち主の断片。無ければ `{}`、読めなければ `null`
  */
 export async function readExecutionWorkspace(
   client: OwnerReader,
   executionId: number,
 ): Promise<Owner | null> {
-  return readOwner(client, { delegate: 'agentExecution', id: executionId });
+  return readOwnerOrDefault(client, { delegate: 'agentExecution', id: executionId });
 }
 
 /** Add the owner to one create payload, leaving an explicit workspaceId (null too) alone. */
@@ -173,7 +213,10 @@ async function stamp(
     if (found === null) return row;
     if (found.workspaceId !== undefined) return { ...data, ...found };
   }
-  return row;
+  const fallback = cache.get('default') ?? readDefaultOwner(base);
+  cache.set('default', fallback);
+  const owner = await fallback;
+  return owner?.workspaceId === undefined ? row : { ...data, ...owner };
 }
 
 /**

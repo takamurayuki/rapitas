@@ -146,3 +146,24 @@ export async function ensureDefaultWorkspace(
     return created;
   });
 }
+
+/**
+ * Mark `workspaceId` as the default, only when no workspace carries the mark.
+ *
+ * One conditional statement, so a concurrent caller cannot slip in between the
+ * check and the write.
+ *
+ * @param workspaceId - The workspace to mark / 印を付けるワークスペース
+ * @returns Whether the mark was put on it / 印を付けたら true
+ * @throws {Error} When the write fails or loses a serialization conflict / 書き込みに失敗した場合
+ */
+export async function markDefaultWorkspaceIfNone(workspaceId: number): Promise<boolean> {
+  const [updated] = await prisma.$transaction(
+    [
+      prisma.$executeRaw`UPDATE "Workspace" SET "isDefault" = true WHERE "id" = ${workspaceId} AND NOT EXISTS (SELECT 1 FROM "Workspace" WHERE "isDefault" = true)`,
+    ],
+    { isolationLevel: 'Serializable' },
+  );
+  if (updated === 1) log.info({ workspaceId }, 'marked the default workspace');
+  return updated === 1;
+}
