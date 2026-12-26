@@ -27,6 +27,16 @@ class _WorkflowFilesScreenState extends ConsumerState<WorkflowFilesScreen>
   late final TabController _tabs =
       TabController(length: WorkflowFileType.values.length, vsync: this);
 
+  // NOTE: go_router の pageKey はパスのパターン単位なので、別タスクの同じルートへ go すると State が再利用される。
+  // 新しいタスクの Provider は調査から始まるが、ref.listen は初期値を通知しないため、ここでタブを合わせ直す。
+  @override
+  void didUpdateWidget(WorkflowFilesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.taskId != widget.taskId) {
+      _tabs.index = ref.read(workflowFilesProvider(widget.taskId)).selected.index;
+    }
+  }
+
   @override
   void dispose() {
     _tabs.dispose();
