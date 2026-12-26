@@ -7,7 +7,7 @@
  * production.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
 const router = { push: vi.fn() };
@@ -57,6 +57,7 @@ vi.mock('@/feature/intelligence/components/RelatedSearchMissPanel', () => ({
 }));
 
 import NewTaskClient from '../NewTaskClient';
+import { useTaskFormActions } from '../hooks/useTaskFormActions';
 
 const posts: Array<Record<string, unknown>> = [];
 const THEMES = [
@@ -114,7 +115,7 @@ describe('the new-task page', () => {
     expect(deliverableGroup()).toBeNull();
   });
 
-  it('posts no deliverable for a non-development theme', async () => {
+  it('posts a non-development task from the page without a deliverable', async () => {
     await openPage('勉強テーマ');
     await submit();
     expect(posts).toHaveLength(1);
@@ -146,6 +147,49 @@ describe('the new-task page', () => {
     fireEvent.click(screen.getByRole('radio', { name: /deliverable\.report/ }));
     chooseTheme('勉強テーマ');
     await submit();
+    expect(posts).toHaveLength(1);
+    expect('deliverable' in posts[0]).toBe(false);
+  });
+});
+
+describe('the form actions submit', () => {
+  it('posts no deliverable for a non-development theme', async () => {
+    const values = {
+      title: '過去問を解く',
+      description: '',
+      priority: 'medium' as const,
+      themeId: 2,
+      selectedLabelIds: [],
+      estimatedHours: '',
+      dueDate: '',
+      workflowMode: 'comprehensive' as const,
+      isWorkflowModeOverride: false,
+      goals: '',
+      constraints: '',
+      acceptanceCriteria: '',
+      userAcceptanceChecks: '',
+      outOfScope: '',
+      startConditions: '',
+      deliverable: 'pr' as const,
+      selectedTheme: THEMES[1] as never,
+      globalSettings: null,
+    };
+    const noop = () => {};
+    const { result } = renderHook(() =>
+      useTaskFormActions(values, {
+        setTitle: noop,
+        setDescription: noop,
+        setPriority: noop,
+        setEstimatedHours: noop,
+        setSelectedLabelIds: noop,
+        setGoals: noop,
+        setConstraints: noop,
+        setAcceptanceCriteria: noop,
+      }),
+    );
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
     expect(posts).toHaveLength(1);
     expect('deliverable' in posts[0]).toBe(false);
   });

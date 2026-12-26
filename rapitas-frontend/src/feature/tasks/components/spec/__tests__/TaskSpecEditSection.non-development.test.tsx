@@ -109,6 +109,17 @@ describe('a non-development task', () => {
   });
 });
 
+describe('a task without a theme', () => {
+  it('neither shows nor saves a deliverable', async () => {
+    render(<CompactTaskDetailCard task={baseTask as unknown as Task} onStatusUpdate={vi.fn()} />);
+    fireEvent.click(screen.getByText('specTitle'));
+    expect(screen.queryByText('specDeliverable')).toBeNull();
+    edit();
+    await save();
+    expect('deliverable' in patches[0]).toBe(false);
+  });
+});
+
 describe('a development task', () => {
   it('names PR when none is stored', () => {
     renderDetail(true);
