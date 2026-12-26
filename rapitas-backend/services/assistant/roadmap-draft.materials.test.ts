@@ -113,7 +113,22 @@ const draft = async (round: RoadmapRound = {}) =>
     { today: TODAY, examLookup: async () => ({ exam: EXAM }), ...round },
   )) as RoadmapDraft;
 
+/** What the second call answers with, unlike the first, so its use shows. */
+const RANGE = `${BOOK.name}の第1章から第5章を読み終える`;
+const redrafted = model({
+  steps: [
+    step('第1章から第5章を読む', {
+      action: `${BOOK.name}の第1章から第5章を通読する`,
+      done: [RANGE, '章末問題を20問解く', '間違いを3件記録する'],
+      uses: [BOOK.name],
+      obtain: [BOOK.name],
+    }),
+  ],
+});
+
 const titles = (d: RoadmapDraft) => d.steps.map((s) => s.title);
+const described = (d: RoadmapDraft, title: string) =>
+  d.steps.find((s) => s.title === title)?.description ?? '';
 const asked = (d: RoadmapDraft) => d.questions.map((q) => q.question);
 const BOOK_QUESTION = 'どの参考書を使いますか';
 /** What the second drafting call was told. */
@@ -129,6 +144,8 @@ beforeEach(() => {
 
 describe('task 2327 scenes', () => {
   test('場面1: 2回目の指示に教材3件が入る', async () => {
+    replies = [model(), redrafted];
+
     const out = await draft();
 
     expect(drafts).toHaveLength(2);
@@ -136,6 +153,12 @@ describe('task 2327 scenes', () => {
     expect(second()).toContain('一般名');
     expect(second()).toContain(EXAM.end);
     expect(out.studyMaterials?.map((m) => m.name)).toEqual([BOOK.name, BOOK2.name, SITE.name]);
+    expect(titles(out)).toContain('第1章から第5章を読む');
+    expect(titles(out)).not.toContain('テクノロジ系を読む');
+    const text = described(out, '第1章から第5章を読む');
+    expect(text).toContain(`${BOOK.name}の第1章から第5章を通読する`);
+    expect(text).toContain(`- [ ] ${RANGE}`);
+    expect(asked(out)).toEqual([]);
   });
 
   test('場面2: URLの無い教材は一覧に入らない', async () => {
@@ -145,6 +168,8 @@ describe('task 2327 scenes', () => {
 
     expect(out.studyMaterials?.map((m) => m.name)).toEqual([BOOK.name, SITE.name]);
     expect(second()).not.toContain(BOOK2.name);
+    expect(described(out, 'テクノロジ系を読む')).toContain('テクノロジ系を読むを実行する');
+    expect(asked(out)).toEqual([]);
   });
 
   test('場面3: 参考書は本の名前の入手手順になる', async () => {
@@ -156,6 +181,8 @@ describe('task 2327 scenes', () => {
     expect(titles(out)).not.toContain(`${BOOK.name}を作る`);
     expect(titles(out).filter((t) => t.includes('参考書'))).toEqual([]);
     expect(out.steps.at(-1)!.materialNames).toEqual([BOOK.name]);
+    expect(described(out, `${BOOK.name}を入手する`)).toContain(`「${BOOK.name}」を入手する`);
+    expect(asked(out)).toEqual([]);
   });
 
   test('場面4: 0件なら質問を足し一般名は残す', async () => {
@@ -167,6 +194,7 @@ describe('task 2327 scenes', () => {
     expect(asked(out)).toEqual([BOOK_QUESTION]);
     expect(out.questions[0].options).toEqual(['手元の参考書を使う', 'これから選ぶ']);
     expect(titles(out)).toContain('参考書を入手する');
+    expect(described(out, '参考書を入手する')).toContain('「参考書」を入手する');
     expect(out.studyMaterials).toBeUndefined();
   });
 
@@ -177,6 +205,8 @@ describe('task 2327 scenes', () => {
 
     expect(lookups).toEqual([]);
     expect(asked(out)).toEqual([]);
+    expect(described(out, 'テクノロジ系を読む')).toContain('テクノロジ系を読むを実行する');
+    expect(titles(out)).toContain('参考書を入手する');
   });
 });
 

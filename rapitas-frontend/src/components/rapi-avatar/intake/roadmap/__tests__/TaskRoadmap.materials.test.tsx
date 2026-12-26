@@ -141,6 +141,17 @@ describe('a certification plan with study materials', () => {
     expect(screen.getByText(`${M}.create:1`)).toBeTruthy();
   });
 
+  // docs/design/ui-design-language.md §4: body 14px or more, captions 12px.
+  it('教材と手順の文字は本文14px・補足12px以上', async () => {
+    show();
+
+    const book = await screen.findByRole('link', { name: BOOK.name });
+    expect(book.className).toContain('text-sm');
+    expect(screen.getByText(/テクノロジ系を読む/).className).toContain('text-sm');
+    const panel = screen.getByText(`${M}.title`).closest('section')!;
+    expect(panel.outerHTML).not.toMatch(/text-\[1[01]px\]/);
+  });
+
   it('範囲が空の教材は範囲の行を出さない', async () => {
     show();
 
