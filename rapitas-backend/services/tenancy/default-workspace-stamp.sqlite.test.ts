@@ -25,6 +25,19 @@ mock.module('../../config/logger', () => ({
   getBackendLogFilePath: () => '',
 }));
 
+// The run-resource entry point would otherwise write execution log files.
+mock.module('../agents/execution-file-logger', () => ({
+  ExecutionFileLogger: class {
+    logExecutionStart() {}
+    logOutput() {}
+    logError() {}
+    logWarn() {}
+    logInfo() {}
+    logExecutionEnd() {}
+    async flush() {}
+  },
+}));
+
 const workDir = mkdtempSync(join(tmpdir(), 'default-ws-stamp-'));
 const dbPath = join(workDir, 'test.db');
 const schema = new Database(dbPath);
@@ -39,8 +52,10 @@ process.env.DATABASE_URL = `file:${dbPath.split(sep).join('/')}`;
 
 const { prisma } = await import('../../config/database');
 const { runInWorkspace } = await import('./workspace-context');
-const { createChildWorkspaceExtension, readExecutionWorkspace, readSessionWorkspace } =
+const { createChildWorkspaceExtension, readExecutionWorkspace } =
   await import('./child-workspace-extension');
+const { createExecutionResources, releaseExecutionResources } =
+  await import('../agents/orchestrator/task-executor-setup');
 const { createLogChunkManager } = await import('../agents/orchestrator/log-chunk-manager');
 const { resolvePrismaClientCtor } = await import('../../config/prisma-client-resolver');
 
@@ -245,7 +260,29 @@ describe('boundaries', () => {
 describe('worker reads on the unextended client', () => {
   it('持ち主の無いセッションの読み取りは印を返す', async () => {
     const { sessionId } = await unownedExecution();
-    expect(await readSessionWorkspace(plain, sessionId)).toEqual({ workspaceId: 1 });
+    const taskId = await task(null);
+    const ctx = {
+      prisma: plain,
+      activeExecutions: new Map(),
+      activeAgents: new Map(),
+    } as unknown as Parameters<typeof createExecutionResources>[0];
+    const { execution, logManager } = await createExecutionResources(
+      ctx,
+      { id: 'agent-default' } as unknown as Parameters<typeof createExecutionResources>[1],
+      { type: 'claude-code', name: 'a' } as unknown as Parameters<
+        typeof createExecutionResources
+      >[2],
+      undefined,
+      { id: taskId, title: 't' },
+      { taskId, sessionId },
+    );
+    await logManager.cleanup();
+    await releaseExecutionResources(ctx, {
+      executionId: execution.id,
+      agentIds: ['agent-default'],
+    });
+    const row = await plain.agentExecution.findUniqueOrThrow({ where: { id: execution.id } });
+    expect(row.workspaceId).toBe(1);
   });
 
   it('持ち主の無い実行の読み取りは印を返す', async () => {
