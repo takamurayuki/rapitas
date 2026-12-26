@@ -250,6 +250,32 @@ test('exit 75 with an unreadable restart-only marker skips the pull and warns', 
   assert.ok(warned.some((m) => m.includes('EISDIR')));
 });
 
+// A marker the restart could not delete is still there at the next exit 75
+// (here 30s later, inside the 2-minute limit); that restart must pull.
+test('an undeletable restart-only marker skips only the first exit-75 pull', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-stack-skip-pull-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const { control, seen, tick } = setup(t, { dataDir });
+  const marker = path.join(dataDir, '.restart-skip-pull-once');
+  fs.writeFileSync(marker, String(995_000));
+  const realRm = fs.rmSync;
+  t.mock.method(fs, 'rmSync', (target, ...rest) => {
+    if (target === marker) throw Object.assign(new Error('EBUSY: simulated'), { code: 'EBUSY' });
+    return realRm(target, ...rest);
+  });
+  control.startBackend();
+  exit(seen.spawned[0].child, 75);
+  await tick(0);
+  assert.deepEqual(seen.pulls, []);
+  assert.ok(fs.existsSync(marker));
+  const warned = console.warn.mock.calls.map((c) => String(c.arguments[0]));
+  assert.ok(warned.some((m) => m.includes('Could not delete') && m.includes('EBUSY')));
+  await tick(30_000);
+  exit(seen.spawned[1].child, 75);
+  await tick(0);
+  assert.deepEqual(seen.pulls, ['restart']);
+});
+
 test('non-zero and signal exits recover; the fourth crash in 30s stops', async (t) => {
   const { control, state, seen, tick } = setup(t);
   control.startBackend();
