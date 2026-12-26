@@ -41,7 +41,6 @@ import {
   Search,
   Workflow,
   ChartNoAxesCombined,
-  ChartScatter,
   GitGraph,
   ScanSearch,
   Stamp,
@@ -187,13 +186,6 @@ export function useHeaderNavItems(
               href: '/agents/growth',
               label: t('growthLedger'),
               icon: ChartNoAxesCombined,
-            },
-            // NOTE: ChartScatter = 効率フロンティア (ICON_POLICY glyphs-a-f) — the
-            // same glyph is reused on the /agents/pareto page (same concept).
-            {
-              href: '/agents/pareto',
-              label: t('paretoFrontier'),
-              icon: ChartScatter,
             },
             // NOTE: GitGraph = 失敗の系譜図 (ICON_POLICY glyphs-g-m).
             {
