@@ -22,6 +22,11 @@ describe('自動実行の状況確認 → running', () => {
     'いまの自動実行の状況を見せて',
     '状況はどう？自動実行の',
     '自動実行の状況はどうなっていますか',
+    // fix1: the imperative tail check must not turn a plain question away.
+    '自動実行の状況を教えてください',
+    '自動実行の状況について',
+    '自動実行はいまどうなって？',
+    '今の自動実行の状況は？',
   ])('%s', (text) => {
     expect(classifyByRule(text)).toEqual({ intent: 'status', focus: 'running', taskId: null });
   });
@@ -37,6 +42,15 @@ describe('自動実行の語を含むが状況確認ではない文', () => {
     '自動実行の状況を見て開始して',
     '自動実行の状態の設定を変えたい',
     '自動実行の状況はどうやって確認するの？',
+    // fix1 (review must-fix 2): requests no other rule catches, including the
+    // one RUNNING_RE used to take first ("今の…状況").
+    '自動実行の状況を見て一時停止',
+    '自動実行の状況を見てキャンセル',
+    '自動実行の進捗を表示するタスクを作成して',
+    '自動実行の進捗を表示するタスクを作成',
+    '今の自動実行の状況画面を開いて',
+    'いま自動実行で動いているものを一覧にして',
+    '自動実行の状況を確認してほしい',
     // Without a status word the wording stays with the model.
     '自動実行って何？',
     '自動実行',
@@ -77,6 +91,16 @@ describe('自動実行の語を含むが状況確認ではない文', () => {
       focus: 'task',
       taskId: 1601,
     });
+  });
+
+  // fix1 (review must-fix 1): TASK_STATUS_RE has no "動いて", so these used to
+  // become a running card and lose the task's own answer.
+  test.each([
+    ['自動実行で #1600 は動いてる？', 1600],
+    ['自動実行の 1600 は動いていますか', 1600],
+    ['今の自動実行で #1602 は動いてる？', 1602],
+  ] as const)('番号つきの「動いて」は task: %s', (text, taskId) => {
+    expect(classifyByRule(text)).toEqual({ intent: 'status', focus: 'task', taskId });
   });
 
   test('CI の文は ci のまま', () => {

@@ -63,11 +63,51 @@ const AUTO_RUN_STATUS_RE = /状況|状態|どうなって|進捗|動いて|止�
 // ask for something else, so the sentence is left to the model rather than
 // answered as a status card — the rule stays narrow on purpose (design nav85 §4).
 const AUTO_RUN_NOT_STATUS_RE =
-  /ストップ|停止(して|させ|する|を)|中止|中断|再開|開始(して|する|を)|始めて|はじめて|開いて|ひらいて|開けて|閉じて|切り替|切りかえ|設定|有効|無効|オンに|オフに|どうやって|どこで|方法|やり方|仕組み/;
+  /ストップ|停止(して|させ|する|を)|一時停止(?!中)|中止|中断|再開|開始(して|する|を)|始めて|はじめて|開いて|ひらいて|開けて|閉じて|切り替|切りかえ|設定|有効|無効|オンに|オフに|作成|追加|削除|どうやって|どこで|方法|やり方|仕組み/;
+// "状況を見て一時停止" / "見てキャンセル": a 見て followed by more words asks to
+// act after looking. 見てほしい / 見てください still ask to be shown.
+const LOOK_THEN_ACT_RE = /見て(?!(ほし|欲し|くだ|下さ|くれ|もら|ね|よ|$))\S/;
+const TAIL_PUNCT_RE = /[\s。．.!！?？〜~ー…]+$/;
+const TAIL_POLITE_RE =
+  /(ください|下さい|ほしい|欲しい|くれる|くれない|くれます|くれ|もらえる|もらえます|もらえない|おいて)$/;
+// The te-forms that end a question rather than a request: "教えて" asks to be
+// told, "どうなって？" / "動いて？" ask how it is, "…について" is a topic.
+const TAIL_ASKING_TE_RE =
+  /(教えて|見せて|聞かせて|知らせて|どうなって|動いて|止まって|走って|進んで|について)$/;
 
-/** Whether the sentence asks how the auto-run is doing (design nav85 §4). */
-function asksAutoRunStatus(s: string): boolean {
-  return s.includes('自動実行') && AUTO_RUN_STATUS_RE.test(s) && !AUTO_RUN_NOT_STATUS_RE.test(s);
+/**
+ * Whether the sentence ends as a request ("…を開いて", "…を作成してほしい")
+ * other than one to be told. Such a sentence asks for an action the rules do
+ * not know, so it is left to the model whatever status words it carries.
+ */
+function endsAsRequest(s: string): boolean {
+  const tail = s
+    .replace(TAIL_PUNCT_RE, '')
+    .replace(/(か|かな|ね|よ)$/, '')
+    .replace(TAIL_POLITE_RE, '');
+  return /(て|んで|いで)$/.test(tail) && !TAIL_ASKING_TE_RE.test(tail);
+}
+
+/**
+ * Route a sentence naming the auto-run, at the running rule's place (design nav85 §4).
+ *
+ * NOTE: it decides every 自動実行 sentence that reaches this point, before
+ * RUNNING_RE: "今の自動実行の状況画面を開いて" matched RUNNING_RE first and
+ * became a running card. A numbered sentence is about that task —
+ * TASK_STATUS_RE has no "動いて", and adding it there would also move the
+ * desktop's numbered sentences without 自動実行 (fix1, review must-fix 1/2).
+ *
+ * @param s - The normalized sentence / 正規化した一文
+ * @param taskId - The first task number in it / 文中の最初のタスク番号
+ * @returns The status route, null for the model, or undefined when the sentence does not name the auto-run / 状況の振り分け（モデルへは null、自動実行の文でなければ undefined）
+ */
+function autoRunRoute(s: string, taskId: number | null): RuleRoute | null | undefined {
+  if (!s.includes('自動実行')) return undefined;
+  if (AUTO_RUN_NOT_STATUS_RE.test(s) || LOOK_THEN_ACT_RE.test(s) || endsAsRequest(s)) return null;
+  if (!AUTO_RUN_STATUS_RE.test(s) && !RUNNING_RE.test(s)) return null;
+  return taskId !== null
+    ? { intent: 'status', focus: 'task', taskId }
+    : { intent: 'status', focus: 'running', taskId: null };
 }
 
 /** The option key a reply names: "A で答えて" → "A". */
@@ -118,9 +158,9 @@ export function classifyByRule(text: string): RuleRoute | null {
   if (QUESTIONS_RE.test(s)) return { intent: 'status', focus: 'questions', taskId: null };
   if (BOUNCE_RE.test(s)) return { intent: 'status', focus: 'bounces', taskId: null };
   if (CI_RE.test(s)) return { intent: 'status', focus: 'ci', taskId: null };
-  if (RUNNING_RE.test(s) || asksAutoRunStatus(s)) {
-    return { intent: 'status', focus: 'running', taskId: null };
-  }
+  const autoRun = autoRunRoute(s, first);
+  if (autoRun !== undefined) return autoRun;
+  if (RUNNING_RE.test(s)) return { intent: 'status', focus: 'running', taskId: null };
   return null;
 }
 
