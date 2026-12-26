@@ -7,6 +7,7 @@ import '../../providers/service_providers.dart';
 import '../../services/deploy_service.dart';
 import '../../services/sse_service.dart';
 import '../pairing/pairing_scanner_screen.dart';
+import 'restart_only_action.dart';
 
 /// 設定画面の「デスクトップとの接続」欄。接続先・トークン・リアルタイム接続の状態・接続テストを扱う。
 class ConnectionSection extends ConsumerWidget {
@@ -72,6 +73,12 @@ class ConnectionSection extends ConsumerWidget {
           title: const Text('デスクトップを再起動'),
           subtitle: const Text('更新の反映や不調のときに、バックエンドを再起動します'),
           onTap: () => _restartDesktop(context, ref),
+        ),
+        ListTile(
+          leading: const Icon(Icons.power_settings_new),
+          title: const Text(restartOnlyTitle),
+          subtitle: const Text(restartOnlySubtitle),
+          onTap: () => restartOnlyFlow(context, ref),
         ),
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, 8),

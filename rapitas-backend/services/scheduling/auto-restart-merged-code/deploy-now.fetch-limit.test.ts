@@ -37,7 +37,10 @@ mock.module('../../workflow/auto-merge-watcher', () => ({
 mock.module('../../communication/notification-service', () => ({
   createNotification: async () => {},
 }));
-mock.module('../../system/shutdown-sequence', () => ({ scheduleShutdownSequence: () => {} }));
+mock.module('../../system/shutdown-sequence', () => ({
+  scheduleShutdownSequence: () => {},
+  isShutdownScheduled: () => false,
+}));
 
 const { deployNow, inspectDeploy } = await import('./deploy-now');
 

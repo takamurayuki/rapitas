@@ -109,6 +109,7 @@ mock.module('../../communication/notification-service', () => ({
 }));
 
 mock.module('../../system/shutdown-sequence', () => ({
+  isShutdownScheduled: () => false,
   scheduleShutdownSequence: (tag: string) => {
     shutdown = tag;
   },
