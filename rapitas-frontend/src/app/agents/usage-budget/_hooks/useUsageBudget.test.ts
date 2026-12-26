@@ -1,8 +1,8 @@
 /**
  * useUsageBudget tests
  *
- * Verifies the initial load of usage / status / rules / themes, the error
- * state, and that a successful save re-fetches while a failed save does not.
+ * Verifies the initial load of usage / rules / themes, the error state, and
+ * that a successful save re-fetches while a failed save does not.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
@@ -24,11 +24,6 @@ function routes(putOk = true) {
         }),
       );
     }
-    if (url.includes('/usage-budget/status')) {
-      return Promise.resolve(
-        okJson({ success: true, data: { configured: false, suggestedShares: [] } }),
-      );
-    }
     if (url.includes('/usage-budget/rules')) {
       return Promise.resolve(okJson({ success: true, data: [] }));
     }
@@ -45,13 +40,13 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('useUsageBudget', () => {
-  it('loads usage, status, rules and themes', async () => {
+  it('loads usage, rules and themes without the budget status', async () => {
     const { result } = renderHook(() => useUsageBudget());
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.error).toBe(false);
-    expect(result.current.status?.configured).toBe(false);
     expect(result.current.themes).toEqual([{ id: 1, name: 'Alpha' }]);
     expect(String(fetchMock.mock.calls[0][0])).toContain('days=14&tzOffsetMinutes=');
+    expect(fetchMock.mock.calls).toHaveLength(3);
   });
 
   it('reports an error when an API call fails', async () => {
@@ -66,7 +61,7 @@ describe('useUsageBudget', () => {
     const before = fetchMock.mock.calls.length;
     let ok = false;
     await act(async () => {
-      ok = await result.current.saveBudget({ unit: 'tokens', monthlyLimit: 100, shares: [] });
+      ok = await result.current.saveRules([]);
     });
     expect(ok).toBe(true);
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before + 1));
