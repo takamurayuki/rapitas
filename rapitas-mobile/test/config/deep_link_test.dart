@@ -61,6 +61,7 @@ void main() {
         '/tasks/new',
         '/tasks/123',
         '/tasks/123/edit',
+        '/tasks/123/workflow-files',
         '/executions',
         '/approvals',
         '/themes/5/edit',
