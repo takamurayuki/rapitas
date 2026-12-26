@@ -64,6 +64,9 @@ const PARENTS: Record<string, (row: Row) => ParentRef[]> = {
   WorkflowTransition: (row) => [{ delegate: 'task', id: row.taskId }],
   WorkflowFile: (row) => [{ delegate: 'task', id: row.taskId }],
   WorkflowFileVersion: (row) => [{ delegate: 'task', id: row.taskId }],
+  // NOTE: A config left NULL was hidden from every signed-in read, so the execution panel
+  // got "No execution history" and showed the run settings instead of the live log.
+  DeveloperModeConfig: (row) => [{ delegate: 'task', id: row.taskId }],
   AgentSession: (row) => [{ delegate: 'developerModeConfig', id: row.configId }],
   AgentExecution: (row) => [{ delegate: 'agentSession', id: row.sessionId }],
 };
