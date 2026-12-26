@@ -7,7 +7,9 @@ const db = {
   task: { count: countMock, findUnique: findUniqueMock },
 };
 mock.module('../../config', () => ({ prisma: db }));
-mock.module('../../config/logger', () => ({ createLogger: () => ({ info() {}, error() {} }) }));
+mock.module('../../config/logger', () => ({
+  createLogger: () => ({ info() {}, warn() {}, error() {} }),
+}));
 mock.module('../../services/observability', () => ({ logCycleEvent() {} }));
 mock.module('../../services/workflow/auto-run/theme-auto-run-scheduler', () => ({
   ThemeAutoRunScheduler: { getInstance: () => ({ start: mock(() => {}) }) },
@@ -24,6 +26,10 @@ mock.module('../../services/agents/stop-task-agents', () => ({ stopThemeAgents: 
 mock.module('../../services/agents/settle-stopped-tasks', () => ({ settleStoppedTasks: mock() }));
 
 const { themeAutoRunRoutes } = await import('./theme-auto-run');
+const { eligibleTopLevelTodoWhere } =
+  await import('../../services/workflow/auto-run/auto-run-eligibility');
+const { createPostSaveRelease, resetPostSaveWait } =
+  await import('../../services/workflow/verify-post-save-wait');
 
 beforeEach(() => {
   countMock.mockClear();
@@ -64,6 +70,40 @@ test('remainingCount where clause matches selectNextTask eligibility conditions'
   expect(where.parentId).toBeNull();
   expect(where.themeId).toBe(1);
   expect(where.status).toEqual({ in: ['todo', 'in-progress'] });
+});
+
+// Task 2341: four remaining tasks all waited on unfinished prerequisites, yet the
+// strip showed "4 remaining" while selection found nothing (all_blocked).
+test('remainingCount excludes dependency-waiting and halted tasks like selection does', async () => {
+  await request();
+  const where = countMock.mock.calls[0][0].where;
+
+  expect(where.dependencies).toEqual({ none: { dependsOn: { status: { not: 'done' } } } });
+  expect(where.haltReason).toBeNull();
+  expect(where).toEqual(eligibleTopLevelTodoWhere(1));
+});
+
+test('remainingCount excludes a task whose post-save pipeline is detached', async () => {
+  createPostSaveRelease(42, new Promise(() => {}));
+  try {
+    await request();
+    expect(countMock.mock.calls[0][0].where.AND).toContainEqual({ id: { notIn: [42] } });
+  } finally {
+    resetPostSaveWait();
+  }
+});
+
+test('remainingCount reports zero when nothing is selectable', async () => {
+  countMock.mockImplementationOnce(async () => 0);
+  const body = (await (await request()).json()) as { remainingCount: number };
+  expect(body.remainingCount).toBe(0);
+});
+
+test('a failing count returns 500 instead of a made-up number', async () => {
+  countMock.mockImplementationOnce(async () => {
+    throw new Error('db down');
+  });
+  expect((await request()).status).toBe(500);
 });
 
 test('GET does not mutate task or auto-run state', async () => {

@@ -24,7 +24,9 @@ const db = {
   },
 };
 mock.module('../../config', () => ({ prisma: db }));
-mock.module('../../config/logger', () => ({ createLogger: () => ({ info() {}, error() {} }) }));
+mock.module('../../config/logger', () => ({
+  createLogger: () => ({ info() {}, warn() {}, debug() {}, error() {} }),
+}));
 mock.module('../../services/observability', () => ({ logCycleEvent() {} }));
 mock.module('../../services/workflow/auto-run/theme-auto-run-scheduler', () => ({
   ThemeAutoRunScheduler: { getInstance: () => ({ start: mock(() => {}) }) },
