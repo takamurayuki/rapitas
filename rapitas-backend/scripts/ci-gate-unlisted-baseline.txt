@@ -1006,7 +1006,7 @@ services/security/canary-service.test.ts
 services/self-improvement/bounce-reason-classifier.machine-negation.test.ts
 services/self-improvement/bounce-reason-classifier.test.ts
 services/self-improvement/ci-green-keeper-jobs.test.ts
-services/self-improvement/ci-green-keeper.test.ts
+-services/self-improvement/ci-green-keeper.test.ts
 services/self-improvement/completion-rows/completion-count.test.ts
 services/self-improvement/detection-miss-ledger.test.ts
 services/self-improvement/diff-review-reason-classifier.test.ts
