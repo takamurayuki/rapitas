@@ -21,6 +21,9 @@ const TEST_NAME_RES: readonly RegExp[] = [
   /(^|\/)tests\/[^/]+\.rs$/, // Rust integration tests
   /(^|\/)src\/test\/.+(Test|Tests|Spec)\.(java|kt)$/, // JVM
   /_spec\.rb$/, // Ruby (RSpec)
+  // NOTE: Flutter's runner takes only *_test.dart under test/; without this the
+  // entry-point check held a mobile task whose test passed (2329, 2026-12-28).
+  /(^|\/)test\/(.+\/)?[^/]+_test\.dart$/, // Dart / Flutter
 ];
 
 /** Files that don't need a paired test (declarations / config / stories). */
