@@ -173,5 +173,13 @@ test.each([false, true])('分割後続への除外継承は手動の除外に限
     expectedQuestion: { pauseTransitionId: pause.id, content: file.content },
     timeoutDedicatedAnswer: { updatedAt: file.updatedAt, timeoutMs: 900_000, note: '' },
   });
-  expect(await children(task.id)).toMatchObject([{ autoRunExcluded: !held }]);
+  // NOTE: A person's exclusion is no longer copied onto the part; the part waits for the task
+  // instead (2324). This part already declares that wait, so it is there either way; the wait
+  // added for an undeclared part is covered in task-fit-split.test.ts.
+  const [child] = await children(task.id);
+  expect(child).toMatchObject({ autoRunExcluded: false });
+  const waits = await db.taskDependency.count({
+    where: { taskId: child.id, dependsOnTaskId: task.id },
+  });
+  expect(waits).toBe(1);
 });

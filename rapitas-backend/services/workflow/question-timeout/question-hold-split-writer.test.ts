@@ -2,8 +2,9 @@
  * question-hold-split-writer.test
  *
  * The split writer (task-fit-split.ts) and a question hold (task 1654): the
- * parts of a task excluded ONLY by a question hold are not left excluded,
- * while the parts of a task a human excluded still are. Mocks mirror
+ * parts of a task excluded ONLY by a question hold are not left excluded and
+ * add no wait, while the parts of a task a human excluded wait for it instead
+ * of copying the exclusion (2324). Mocks mirror
  * task-fit-split.test.ts.
  */
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
@@ -14,6 +15,7 @@ let original: Row = {};
 let nextId = 100;
 const filed: Row[] = [];
 let holdRow: Row | null = null;
+const waits: [number, number[]][] = [];
 const byId = (id: number) => (id === ORIGINAL ? original : filed.find((t) => t.id === id));
 
 mock.module('../../../config', () => ({
@@ -50,7 +52,10 @@ mock.module('../../task/task-mutations', () => ({
   },
 }));
 mock.module('../../task/task-dependencies', () => ({
-  setPrerequisites: async (_id: number, ids: number[]) => ({ ok: true, ids }),
+  setPrerequisites: async (id: number, ids: number[]) => {
+    waits.push([id, ids]);
+    return { ok: true, ids };
+  },
 }));
 
 const { runTaskFitSplit } = await import('../task-fit/auto-split/task-fit-split');
@@ -84,6 +89,7 @@ beforeEach(() => {
   nextId = 100;
   filed.length = 0;
   holdRow = null;
+  waits.length = 0;
 });
 
 describe('task-fit-split and a question hold', () => {
@@ -91,9 +97,10 @@ describe('task-fit-split and a question hold', () => {
     ['an active question hold only', 'question_held_no_recommendation', false],
     ['a human (no hold row)', null, true],
     ['a human who took the hold over (expired)', 'question_hold_expired', true],
-  ])('a parent excluded by %s → parts excluded: %s', async (_who, cause, expected) => {
+  ])('a parent excluded by %s (hold row %s) → parts wait for it: %s', async (_who, cause, wait) => {
     holdRow = cause ? { id: 1, cause, createdAt: new Date(), metadata: '{}' } : null;
     await runTaskFitSplit(ORIGINAL, parts());
-    expect(filed.map((t) => t.autoRunExcluded)).toEqual([expected]);
+    expect(filed.map((t) => t.autoRunExcluded)).toEqual([false]);
+    expect(waits).toEqual(wait ? [[100, [ORIGINAL]]] : []);
   });
 });
