@@ -36,8 +36,10 @@ Future<void> _settle(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 500));
 }
 
+/// テーマだけで絞る。状態は「すべて」にする（nav86 から既定は「実行中」で、停止中のカードが隠れるため）
 Future<void> _showOnly(WidgetTester tester, String? themeId) async {
-  _container.read(execFilterProvider.notifier).state = ExecFilter(themeIds: {if (themeId != null) themeId});
+  _container.read(execFilterProvider.notifier).state =
+      ExecFilter(themeIds: {if (themeId != null) themeId}, status: ExecStatusFilter.all);
   await _settle(tester);
 }
 
@@ -98,6 +100,9 @@ void main() {
     await _showOnly(tester, '2');
     await _showOnly(tester, null);
     expect(service.fetched, isEmpty);
-    expect(find.text('自動実行中：【ダミー】rapitas 開発'), findsOneWidget);
+    // NOTE: nav86 で「自動実行中：<テーマ名>」の行は削除したので、再取得なしで状態が残ったことは見出しの状態ラベルで見る
+    expect(
+        find.descendant(of: find.byKey(const ValueKey('auto-run-theme-1')), matching: find.text('自動実行中')),
+        findsOneWidget);
   });
 }

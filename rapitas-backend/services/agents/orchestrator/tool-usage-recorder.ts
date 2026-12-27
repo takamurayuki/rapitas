@@ -6,6 +6,7 @@
  * result (the output parsers do) or for reading the rows back.
  */
 import { createLogger } from '../../../config/logger';
+import { readExecutionWorkspace } from '../../tenancy/child-workspace-extension';
 import { setToolResultListener, TOOL_USAGE_LOG_TYPE } from '../tool-usage-log';
 import type { OutputHandlerContext } from './execution-helpers-types';
 import type { LogChunkManager } from './log-chunk-manager';
@@ -67,6 +68,8 @@ async function persist(
     }
     await ctx.prisma.agentExecutionLog.create({
       data: {
+        // NOTE: The agent worker's client has no extensions, so the row is stamped here.
+        ...(await readExecutionWorkspace(ctx.prisma, ctx.executionId)),
         executionId: ctx.executionId,
         logChunk,
         logType: TOOL_USAGE_LOG_TYPE,

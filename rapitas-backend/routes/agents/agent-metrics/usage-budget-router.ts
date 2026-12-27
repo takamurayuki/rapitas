@@ -2,9 +2,8 @@
  * Usage Budget Router
  *
  * Elysia sub-router (mounted under /agent-metrics) for the daily × theme usage
- * view, the advisory monthly budget, threshold evaluation, prompt responses and
- * classification rules. Thin layer: validation errors map to 400, everything
- * else is delegated. Never blocks or throttles an execution.
+ * view and its classification rules. Thin layer: validation errors map to 400,
+ * everything else is delegated. Never blocks or throttles an execution.
  */
 
 import { Elysia } from 'elysia';
@@ -25,10 +24,7 @@ const MAX_DAYS = 90;
 
 /** Collaborators of the router, injectable for tests. */
 export interface UsageBudgetRouterDeps {
-  service: Pick<
-    UsageBudgetService,
-    'getStatus' | 'evaluate' | 'updateBudget' | 'respondToPrompt' | 'getRules' | 'replaceRules'
-  >;
+  service: Pick<UsageBudgetService, 'getRules' | 'replaceRules'>;
   getThemeUsage: typeof getThemeUsage;
 }
 
@@ -72,30 +68,6 @@ export function createUsageBudgetRouter(deps: UsageBudgetRouterDeps) {
       if (tz === null) return badRequest(set, 'tzOffsetMinutes must be an integer -840..840');
       return handle(set, 'aggregate theme usage', async () =>
         deps.getThemeUsage({ days, tzOffsetMinutes: tz, rules: await deps.service.getRules() }),
-      );
-    })
-    .get('/usage-budget/status', async ({ query, set }) => {
-      const tz = parseTzOffset(query.tzOffsetMinutes);
-      if (tz === null) return badRequest(set, 'tzOffsetMinutes must be an integer -840..840');
-      return handle(set, 'read usage budget status', () => deps.service.getStatus(tz));
-    })
-    .post('/usage-budget/evaluate', async ({ query, set }) => {
-      const tz = parseTzOffset(query.tzOffsetMinutes);
-      if (tz === null) return badRequest(set, 'tzOffsetMinutes must be an integer -840..840');
-      return handle(set, 'evaluate usage budget', () => deps.service.evaluate(tz));
-    })
-    .put('/usage-budget', async ({ query, body, set }) => {
-      const tz = parseTzOffset(query.tzOffsetMinutes);
-      if (tz === null) return badRequest(set, 'tzOffsetMinutes must be an integer -840..840');
-      const b = (body ?? {}) as { unit?: unknown; monthlyLimit?: unknown; shares?: unknown };
-      return handle(set, 'save usage budget', () => deps.service.updateBudget(b, tz));
-    })
-    .post('/usage-budget/prompt-response', async ({ query, body, set }) => {
-      const tz = parseTzOffset(query.tzOffsetMinutes);
-      if (tz === null) return badRequest(set, 'tzOffsetMinutes must be an integer -840..840');
-      const b = (body ?? {}) as { action?: unknown; monthlyLimit?: unknown };
-      return handle(set, 'record usage budget prompt response', () =>
-        deps.service.respondToPrompt(b, tz),
       );
     })
     .get('/usage-budget/rules', async ({ set }) =>

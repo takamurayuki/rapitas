@@ -8,7 +8,6 @@
     "services-must-not-import-routes: rapitas-backend/services/agents/worker-health/worker-health-alert-service.ts -> rapitas-backend/routes/agents/agent-metrics/queries/worker-health/worker-health-config.ts",
     "services-must-not-import-routes: rapitas-backend/services/scheduling/auto-restart-merged-code/deploy-now.ts -> rapitas-backend/routes/agents/system/agent-system-router.ts",
     "services-must-not-import-routes: rapitas-backend/services/scheduling/auto-restart-merged-code/index.ts -> rapitas-backend/routes/agents/system/agent-system-router.ts",
-    "services-must-not-import-routes: rapitas-backend/services/usage-budget/index.ts -> rapitas-backend/routes/agents/agent-metrics/queries/theme-usage/index.ts",
     "services-must-not-import-routes: rapitas-backend/services/workflow/blocked-pr-retry-recovery.ts -> rapitas-backend/routes/workflow/workflow-auto-commit.ts",
     "services-must-not-import-routes: rapitas-backend/services/workflow/subtask-completion-handler.ts -> rapitas-backend/routes/workflow/workflow-auto-commit.ts",
     "services-must-not-import-routes: rapitas-backend/services/workflow/workflow-cli-executor-epilogue.ts -> rapitas-backend/routes/workflow/handlers/file-save/critic-gate.ts",

@@ -54,6 +54,7 @@ mock.module('../../../workflow/auto-merge-watcher', () => ({
   AutoMergeWatcher: { getInstance: () => ({ isMerging: () => true }) },
 }));
 mock.module('../../../system/shutdown-sequence', () => ({
+  isShutdownScheduled: () => false,
   scheduleShutdownSequence: () => {
     shutdowns += 1;
   },

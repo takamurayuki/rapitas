@@ -16,7 +16,9 @@ enum ExecSort { newest, oldest }
 /// 自動実行カードでの意味は [applyAutoRunThemeFilter] を参照
 enum ExecStatusFilter { all, running, waitingForInput }
 
-/// 実行画面の絞り込み条件。既定値は「絞り込みなし・新しい順」
+/// 実行画面の絞り込み条件。既定値は「状態＝実行中・テーマと検索の絞り込みなし・新しい順」（nav86 で状態の既定を
+/// 「すべて」から「実行中」に変えた）。既定判定（[isDefault] / [filtersExecuting] / [filtersAutoRun]）は
+/// 状態が実行中のときを既定とみなす
 class ExecFilter {
   /// タスク名（自動実行カードはテーマ名）の部分一致。空なら絞らない
   final String query;
@@ -24,13 +26,15 @@ class ExecFilter {
   /// 選択中のテーマIDの集合。空は「すべて」（nav71 で単一の themeId から複数選択に変えた）
   final Set<String> themeIds;
   final ExecSort sort;
+
+  /// 状態の絞り込み。既定は [ExecStatusFilter.running]（初期表示から実行中だけを出す）
   final ExecStatusFilter status;
 
   const ExecFilter({
     this.query = '',
     this.themeIds = const {},
     this.sort = ExecSort.newest,
-    this.status = ExecStatusFilter.all,
+    this.status = ExecStatusFilter.running,
   });
 
   bool get hasQuery => query.trim().isNotEmpty;
@@ -54,18 +58,20 @@ class ExecFilter {
     return copyWith(themeIds: next);
   }
 
-  /// 実行中リストを絞る条件があるか（並び順は件数を変えないので含めない）
-  bool get filtersExecuting => hasQuery || hasThemes || status != ExecStatusFilter.all;
+  /// 状態が既定（実行中）から変わっているか。「すべて」も既定と異なる条件として数える
+  bool get hasNonDefaultStatus => status != ExecStatusFilter.running;
+
+  /// 実行中リストに既定と異なる条件があるか（件数行と「条件に合うものなし」を出す目安。並び順は件数を変えないので含めない）
+  bool get filtersExecuting => hasQuery || hasThemes || hasNonDefaultStatus;
 
   /// 再開可能を絞る条件があるか（状態は対象外）
   bool get filtersOthers => hasQuery || hasThemes;
 
-  /// 自動実行カードを絞る条件があるか（nav73 から状態も含む。並び順は件数を変えないので含めない）
-  bool get filtersAutoRun => hasQuery || hasThemes || status != ExecStatusFilter.all;
+  /// 自動実行カードに既定と異なる条件があるか（nav73 から状態も含む。並び順は件数を変えないので含めない）
+  bool get filtersAutoRun => hasQuery || hasThemes || hasNonDefaultStatus;
 
-  /// 既定から変わっているか（クリア操作を出す目安。並び順の変更も含む）
-  bool get isDefault =>
-      !hasQuery && !hasThemes && sort == ExecSort.newest && status == ExecStatusFilter.all;
+  /// 既定のままか（クリア操作を出す目安。並び順の変更も含む）
+  bool get isDefault => !hasQuery && !hasThemes && sort == ExecSort.newest && !hasNonDefaultStatus;
 
   ExecFilter copyWith({
     String? query,

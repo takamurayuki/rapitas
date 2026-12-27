@@ -19,6 +19,8 @@ const EXEMPT = new Set(['Workspace', 'WorkspaceMember']);
 
 interface DmmfField {
   name: string;
+  type?: string;
+  isId?: boolean;
 }
 interface DmmfModel {
   name: string;
@@ -26,6 +28,16 @@ interface DmmfModel {
 }
 
 let cached: ReadonlySet<string> | null = null;
+let cachedStringIds: ReadonlySet<string> | null = null;
+
+function dmmfModels(): DmmfModel[] {
+  const mod = (
+    dbProvider === 'SQLite'
+      ? require('../../generated/prisma-sqlite')
+      : require('../../generated/prisma-postgres')
+  ) as { Prisma: { dmmf: { datamodel: { models: DmmfModel[] } } } };
+  return mod.Prisma.dmmf.datamodel.models;
+}
 
 /**
  * Model names that carry `workspaceId` and should be scoped.
@@ -40,13 +52,8 @@ let cached: ReadonlySet<string> | null = null;
  */
 export function getOwnedModels(): ReadonlySet<string> {
   if (cached) return cached;
-  const mod = (
-    dbProvider === 'SQLite'
-      ? require('../../generated/prisma-sqlite')
-      : require('../../generated/prisma-postgres')
-  ) as { Prisma: { dmmf: { datamodel: { models: DmmfModel[] } } } };
   const owned = new Set<string>();
-  for (const m of mod.Prisma.dmmf.datamodel.models) {
+  for (const m of dmmfModels()) {
     if (EXEMPT.has(m.name)) continue;
     if (m.fields.some((f) => f.name === 'workspaceId')) owned.add(m.name);
   }
@@ -57,6 +64,24 @@ export function getOwnedModels(): ReadonlySet<string> {
 /** Test seam: forget the memoised set so a test can assert it is recomputed. */
 export function resetOwnedModelsCache(): void {
   cached = null;
+}
+
+/**
+ * Models whose `id` is a String, read from the same generated client.
+ *
+ * The emulated upsert keys its write by id and needs an id no row can have,
+ * which differs by type (-1 for Int, a control character for String).
+ *
+ * @returns Names of models with a String id, computed once / id が文字列のモデル名
+ */
+export function getStringIdModels(): ReadonlySet<string> {
+  if (cachedStringIds) return cachedStringIds;
+  const ids = new Set<string>();
+  for (const m of dmmfModels()) {
+    if (m.fields.some((f) => f.isId === true && f.type === 'String')) ids.add(m.name);
+  }
+  cachedStringIds = ids;
+  return ids;
 }
 
 export { EXEMPT as TENANCY_OWN_MODELS };

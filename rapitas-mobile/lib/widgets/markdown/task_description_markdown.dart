@@ -96,6 +96,31 @@ MarkdownStyleSheet buildTaskDescriptionStyleSheet(ThemeData theme) {
   );
 }
 
+/// Image builder that shows the alt text instead of loading the image.
+///
+/// Used where the Markdown is written by agents (workflow files), so that
+/// merely displaying it never fetches from an outside server.
+///
+/// @param uri - image source (never fetched) / 画像の URL（読み込まない）
+/// @param title - image title / 画像のタイトル
+/// @param alt - alt text from the Markdown / 代替テキスト
+/// @returns a muted text placeholder / 代替テキストの表示
+Widget markdownImageAsAltText(Uri uri, String? title, String? alt) {
+  final label = alt?.trim() ?? '';
+  return Builder(
+    builder: (context) {
+      final theme = Theme.of(context);
+      return Text(
+        label.isEmpty ? '［画像］' : '［画像：$label］',
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+          fontStyle: FontStyle.italic,
+        ),
+      );
+    },
+  );
+}
+
 /// Markdown rendering of a task description (headings, emphasis, lists,
 /// task-list checkboxes, code, quotes, links and tables).
 class TaskDescriptionMarkdown extends StatelessWidget {
@@ -111,12 +136,17 @@ class TaskDescriptionMarkdown extends StatelessWidget {
   /// 追加の要素 builder（[inlineSyntaxes] が作る要素の描画）。
   final Map<String, MarkdownElementBuilder> builders;
 
+  /// 画像の描き方。null なら flutter_markdown_plus の既定（画像を読み込んで出す）。
+  /// 表示しただけで外部へ通信させたくない画面は [markdownImageAsAltText] を渡す。
+  final MarkdownImageBuilder? imageBuilder;
+
   const TaskDescriptionMarkdown({
     super.key,
     required this.data,
     this.launcher = _launchExternally,
     this.inlineSyntaxes,
     this.builders = const <String, MarkdownElementBuilder>{},
+    this.imageBuilder,
   });
 
   @override
@@ -134,6 +164,7 @@ class TaskDescriptionMarkdown extends StatelessWidget {
       onTapLink: (text, href, title) => _openLink(context, href),
       inlineSyntaxes: inlineSyntaxes,
       builders: builders,
+      imageBuilder: imageBuilder,
     );
   }
 

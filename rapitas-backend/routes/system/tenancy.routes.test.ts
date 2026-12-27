@@ -22,6 +22,9 @@ let claims: number[] = [];
 let ensured: [number, string][] = [];
 let cacheClears = 0;
 let adoptions = 0;
+let marks: number[] = [];
+let claimError: Error | null = null;
+let markResult: boolean | Error = true;
 let knownUser: { id: number; username: string } | null = { id: 7, username: 'alice' };
 let claimResult: BackfillResult = {
   workspaceId: 1,
@@ -49,10 +52,16 @@ const app = new Elysia().use(
     },
     claim: async (workspaceId) => {
       claims.push(workspaceId);
+      if (claimError) throw claimError;
       return claimResult;
     },
     onClaimed: () => {
       cacheClears += 1;
+    },
+    markDefault: async (workspaceId) => {
+      marks.push(workspaceId);
+      if (markResult instanceof Error) throw markResult;
+      return markResult;
     },
     adoptSubtasks: async () => {
       adoptions += 1;
@@ -75,6 +84,9 @@ beforeEach(() => {
   ensured = [];
   cacheClears = 0;
   adoptions = 0;
+  marks = [];
+  claimError = null;
+  markResult = true;
   knownUser = { id: 7, username: 'alice' };
   claimResult = {
     workspaceId: 1,
@@ -121,6 +133,35 @@ describe('POST /tenancy/claim', () => {
     expect(res.status).toBe(404);
     expect(ensured).toEqual([]);
     expect(claims).toEqual([]);
+  });
+
+  test('404 では印を付けない', async () => {
+    knownUser = null;
+    await post({ username: 'nobody' });
+    expect(marks).toEqual([]);
+  });
+
+  test('claim が例外なら印を付けない', async () => {
+    claimError = new Error('database is locked');
+    const res = await post({ username: 'alice' });
+    expect(res.status).toBe(500);
+    expect(marks).toEqual([]);
+  });
+
+  test('印の付与が失敗したら 207 と failed', async () => {
+    markResult = new Error('database is locked');
+    const res = await post({ username: 'alice' });
+    const body = (await res.json()) as { claimed: boolean; defaultWorkspace: string };
+    expect(res.status).toBe(207);
+    expect(body.claimed).toBe(true);
+    expect(body.defaultWorkspace).toBe('failed');
+  });
+
+  test('207 でも印を付ける', async () => {
+    claimResult = { ...claimResult, failed: [{ model: 'Note', claimed: 0, error: 'boom' }] };
+    const res = await post({ username: 'alice' });
+    expect(res.status).toBe(207);
+    expect(marks).toEqual([1]);
   });
 
   test('reports 207 when some models failed, not a flat success', async () => {

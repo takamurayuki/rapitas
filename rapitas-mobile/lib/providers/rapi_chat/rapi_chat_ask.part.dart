@@ -14,6 +14,37 @@ mixin _RapiAskOps on _RapiChatBase {
     _add((id) => RapiMessage(id: id, role: RapiRole.assistant, answer: answer));
   }
 
+  // ---- 状況の確認（nav85）----
+
+  /// 送った文 [text] で POST /assistant/status を1回だけ呼び、カードに入れる。
+  ///
+  /// カードは取得中の形で先に出し、届いたら節を入れる。取得は送信ごとにここで1回だけ行い、
+  /// カードの描画（rapi_status_card.dart）は取得しない（描き直し・記録の読み込みで取り直さない）。
+  /// 全体の取得に失敗したらカードを失敗の形にしたうえで投げ直し、send() の失敗処理
+  /// （_sendFailed：印を外し、文を欄に戻す）に任せる。
+  @override
+  Future<void> _runStatus(String text) async {
+    late final int cardId;
+    _add((id) {
+      cardId = id;
+      return RapiMessage(id: id, role: RapiRole.assistant, status: RapiStatusCard(text: text));
+    });
+    void set(RapiStatusCard Function(RapiStatusCard) update) {
+      state = state.copyWith(messages: [
+        for (final m in state.messages)
+          m.id == cardId && m.status != null ? m.withStatus(update(m.status!)) : m,
+      ]);
+    }
+
+    try {
+      final answer = await ref.read(assistantServiceProvider).status(text);
+      set((c) => c.loaded(answer));
+    } catch (_) {
+      set((c) => c.failed());
+      rethrow;
+    }
+  }
+
   // ---- 見守り ----
 
   /// 見守りの読み込み。読み込み中に呼ばれたら進行中のものに合流する。

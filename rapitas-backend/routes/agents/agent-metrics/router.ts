@@ -20,7 +20,6 @@ import {
   getAgentUtilization,
 } from './queries';
 import { getUsdJpyRate } from './currency-config';
-import { paretoFrontierRouter } from './pareto-frontier-router';
 import { workerHealthRouter } from './worker-health-router';
 import { usageBudgetRouter } from './usage-budget-router';
 import { roleModelOutcomesRouter } from './role-model-outcomes-router';
@@ -46,7 +45,12 @@ function parseDateRange(query: Record<string, unknown>): DateRange {
 }
 
 export const agentMetricsRouter = new Elysia({ prefix: '/agent-metrics' })
-  .use(paretoFrontierRouter) // NOTE: before `/:agentId` so the static paths are never captured
+  // NOTE: The Pareto frontier endpoints were removed. This stub stays before `/:agentId`,
+  // which would otherwise answer the old path with 200 and 'Invalid agentId'.
+  .get('/pareto-frontier', ({ set }) => {
+    set.status = 404;
+    return { error: 'Not found' };
+  })
   .use(workerHealthRouter)
   .use(usageBudgetRouter)
   .use(roleModelOutcomesRouter)

@@ -214,9 +214,26 @@ describe('filing', () => {
     expect(applied?.[0].metadata).toMatchObject({ stage: 'research', unassignedCriteria: [] });
   });
 
-  it('keeps follow-ups excluded when the task itself is excluded', async () => {
+  // 2324 kept a copied exclusion after its excluded parent 2319 merged; nothing lifted it.
+  it('makes follow-ups wait for an excluded task instead of copying its exclusion', async () => {
     original.autoRunExcluded = true;
     await runTaskFitSplit(ORIGINAL, parts());
+    expect(filed.map((t) => t.autoRunExcluded)).toEqual([false, false]);
+    expect(setPrerequisites.mock.calls).toEqual([
+      [101, [100]],
+      [100, [ORIGINAL]],
+      [101, [100, ORIGINAL]],
+    ]);
+  });
+
+  it('keeps follow-ups excluded when waiting for the excluded task is refused', async () => {
+    original.autoRunExcluded = true;
+    setPrerequisites.mockImplementation(async (id: number, ids: number[]) =>
+      ids.includes(ORIGINAL) ? ({ ok: false, ids: [] } as never) : { ok: true, ids },
+    );
+    const result = await runTaskFitSplit(ORIGINAL, parts());
+    setPrerequisites.mockImplementation(async (_id: number, ids: number[]) => ({ ok: true, ids }));
+    expect(result.ok).toBe(false);
     expect(filed.map((t) => t.autoRunExcluded)).toEqual([true, true]);
   });
 

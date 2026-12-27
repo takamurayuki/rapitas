@@ -49,6 +49,7 @@ services/ai/smart-model-router.decision-trace.test.ts
 services/scheduling/decision-trace-consistency-scheduler.test.ts
 config/cache-ttl.test.ts
 config/db-provider.test.ts
+config/desktop-sqlite-planner-stats.test.ts
 services/agents/abstraction/agent-retry.test.ts
 services/agents/abstraction/retry-policy.test.ts
 services/agents/orchestrator/git-operations/worktree/dependency-installer.test.ts
@@ -153,7 +154,6 @@ services/supervision/post-merge-defect-deadline.test.ts
 tests/schema/workspace-tenancy.test.ts
 tests/schema/prisma-unique-writes.test.ts
 services/usage-budget/usage-budget-schema-drift.test.ts
-services/usage-budget/usage-sample-cache.test.ts
 services/self-improvement/pr-risk/pr-risk-schema-drift.test.ts
 routes/system/auth/google-oauth.test.ts
 tests/routes/system/auth-routes.test.ts
@@ -417,6 +417,9 @@ services/workflow/verify-claim.unreadable-detail.test.ts
 routes/workflow/handlers/file-save/content-prep.claim-malformed.test.ts
 routes/workflow/theme-auto-run.scheduler-wiring.test.ts
 services/scheduling/auto-restart-merged-code/deploy-now.fetch-limit.test.ts
+services/scheduling/auto-restart-merged-code/restart-only.test.ts
+services/scheduling/auto-restart-merged-code/skip-pull-marker.test.ts
+services/system/shutdown-reservation.test.ts
 services/scheduling/auto-restart-merged-code/shared-fetch.entries.test.ts
 services/scheduling/auto-restart-merged-code/shared-fetch.wait-timer.test.ts
 services/scheduling/origin-fetch/origin-fetch-owner.test.ts
@@ -513,6 +516,7 @@ services/workflow/screen-mock/screen-mock-result-question.test.ts
 services/workflow/screen-mock/screen-mock-result-timeout.test.ts
 services/workflow/screen-mock/screen-mock-reread.test.ts
 services/workflow/screen-mock/screen-mock-settle.test.ts
+services/workflow/screen-mock/screen-mock-settle.broadcast.test.ts
 services/workflow/screen-mock/screen-mock-single-flow.test.ts
 services/workflow/screen-mock/screen-mock-single-answer.test.ts
 services/workflow/screen-mock/screen-mock-timeout.test.ts
@@ -778,3 +782,4 @@ services/workflow/workflow-case-context.ranking.test.ts
 services/workflow/screen-mock/screen-mock-result-question.no-screen-diff.test.ts
 # Task 2315: local base merge for conflicts only GitHub sees (real git).
 services/workflow/auto-merge-steps/conflict.local-merge.test.ts
+services/assistant/status/status-intent.auto-run.test.ts

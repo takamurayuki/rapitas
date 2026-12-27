@@ -3,7 +3,9 @@ const db = {
   theme: { findUnique: async () => ({ id: 1, isDevelopment: true, workingDirectory: '/test' }) },
 };
 mock.module('../../config', () => ({ prisma: db }));
-mock.module('../../config/logger', () => ({ createLogger: () => ({ info() {}, error() {} }) }));
+mock.module('../../config/logger', () => ({
+  createLogger: () => ({ info() {}, warn() {}, debug() {}, error() {} }),
+}));
 mock.module('../../services/observability', () => ({ logCycleEvent() {} }));
 const startScheduler = mock((_processQueue?: boolean) => {});
 mock.module('../../services/workflow/auto-run/theme-auto-run-scheduler', () => ({

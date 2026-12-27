@@ -105,6 +105,10 @@ mixin _RapiSendOps on _RapiChatBase {
       case 'ask':
         _system(took(rapiRoutedLabels['ask']!));
         await _runAsk(text);
+      case 'status':
+        // 状況の確認（nav85）：取得の完了を待ち、失敗は send() の失敗処理へ伝える（watch と同じ）
+        _system(took(rapiRoutedLabels['status']!));
+        await _runStatus(text);
       case 'watch':
         _system(took(rapiRoutedLabels['watch']!));
         // 読み込み完了を待ち、失敗は send() の失敗処理へ伝える

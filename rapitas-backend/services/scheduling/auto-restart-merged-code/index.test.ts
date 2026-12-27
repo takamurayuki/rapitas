@@ -117,6 +117,7 @@ mock.module('../../workflow/auto-merge-watcher', () => ({
 }));
 
 mock.module('../../system/shutdown-sequence', () => ({
+  isShutdownScheduled: () => false,
   scheduleShutdownSequence: (prefix: string, exitCode: number) => {
     callOrder.push(`scheduleShutdownSequence:${prefix}:${exitCode}`);
   },

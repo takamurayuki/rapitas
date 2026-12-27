@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'api_client.dart';
 import '../models/rapi.dart';
+import '../models/rapi_chat/rapi_status_card.dart';
 
 part 'assistant/assistant_base.part.dart';
 part 'assistant/assistant_tasks.part.dart';

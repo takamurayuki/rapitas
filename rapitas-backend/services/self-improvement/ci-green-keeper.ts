@@ -108,6 +108,20 @@ export interface CiWatchDeps {
   logFailed(cwd: string, runId: number): Promise<string | null>;
 }
 
+/**
+ * Whether every non-green job of a run was cancelled before running a single step.
+ *
+ * @param jobs - jobs of one run / 1回分のジョブ一覧
+ * @returns true when at least one such job exists and no other job is non-green / 段0の取り消しだけが非緑ならtrue
+ */
+export function onlyRunnerlessCancellations(jobs: CiJob[]): boolean {
+  const nonGreen = jobs.filter((j) => j.conclusion !== 'success' && j.conclusion !== 'skipped');
+  return (
+    nonGreen.length > 0 &&
+    nonGreen.every((j) => j.conclusion === 'cancelled' && (j.steps?.length ?? 0) === 0)
+  );
+}
+
 /** Guard: run ids are interpolated into a shell command line. */
 function safeRunId(runId: number): boolean {
   return Number.isSafeInteger(runId) && runId > 0;
@@ -193,6 +207,17 @@ export async function runCiWatchWith(deps: CiWatchDeps): Promise<number> {
       const blocking = failedJobs.filter(
         (j) => j.conclusion !== 'failure' || !advisoryNames?.includes(j.name ?? ''),
       );
+      // NOTE: A job cancelled before any step ran never got a runner (GitHub-side
+      // capacity, 12-26 macos). Nothing in the repo can fix that, so a red run whose
+      // only non-green jobs are such cancellations files nothing (2343).
+      if (failing && view && failedJobs.length === 0 && onlyRunnerlessCancellations(view.jobs)) {
+        log.info(
+          { themeId: theme.id, workflow: run.workflowName, runId: run.databaseId },
+          '[ci-green-keeper] red run only has jobs cancelled before any step ran; not filed',
+        );
+        red++;
+        continue;
+      }
       if (failing && (!view || failedJobs.length === 0 || blocking.length > 0)) {
         red++;
         const detail = describeJobs(view, view ? blocking : null);

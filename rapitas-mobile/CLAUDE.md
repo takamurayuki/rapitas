@@ -109,6 +109,7 @@ Deep links use `rapitas://app/<path>`; for example `rapitas://app/rapi?compose=1
 | Task list | `task_list/` | Task list with a search mode shaped like the executions screen's (search icon swaps the AppBar for a field; the visible list is narrowed in place by title or description on the phone, no server search) and a filter sheet (category, theme, status, priority) |
 | Task detail | `task_detail/` | Description (Markdown), subtasks, inline edits, linked notes, execute / stop / resume controls, the execution log sheet (実行ログ on the execution card) |
 | Task form | `task_form/` | Create and edit tasks |
+| Workflow files | `workflow_files/` | Read-only view of the workflow artifacts (`/tasks/:id/workflow-files`, opened from task detail only when `workflowStatus` is set). Five fixed tabs 調査 / Q&A / 計画 / 報告 / 検証, each read on open with `GET /workflow/tasks/:id/files/:fileType` (`WorkflowFileService`); manual refresh only. Repair-feedback blocks are stripped as on the desktop, images show their alt text instead of loading, and bodies over 50,000 chars are shown as plain monospace text. No decision or edit controls |
 | Decision | `decision/` | Plan approval, revise-plan request, answer an agent question, resolve a review hold, release a halt (`/tasks/:id/decide`) |
 | Executions | `agent_execution/` | Theme auto-run for development themes (state, current task, start / pause / stop), running and resumable executions, execution logs (see Execution log below). Search mode plus a filter sheet (themes, multiple selection; status; sort) |
 | Approvals | `approvals/` | Two sections: approval requests (approve, or reject with an optional reason) first, then agent questions (executions waiting for input, oldest first, with the question text or 入力待ちです when there is none). A question is answered in place through `POST /tasks/:id/agent-respond`, by tapping one of the agent's options (はい / いいえ when it gave none; single choice, as on the desktop) or by typing, which takes precedence; on success the card leaves the list, on failure the typed answer stays and the error is shown. Voice numbering (「2番目を承認」) counts approval requests only |
@@ -117,9 +118,9 @@ Deep links use `rapitas://app/<path>`; for example `rapitas://app/rapi?compose=1
 | Themes / categories | `themes/`, `categories/` | CRUD, reorder, set default |
 | Backlog | `backlog/` | Ideas (CRUD, filter), concerns (create, delete), hypotheses (status override, delete) |
 | Notes | `notes/` | List, view, create and edit notes; link a note to a task; 「フォルダに整理」 (run the automatic folder organizer, show the moves and the previous run). The list does not show folders |
-| Rapi chat | `rapi/` | Assistant chat with multiple conversation spaces, task drafts, criteria and roadmap cards, tidy/delete proposals, companion digest, copy a text reply's Markdown source from the icon at its top right, save a text reply as a note (the answer only, titled and tidied by `POST /notes/draft-from-reply`), linked to the task in a consult |
+| Rapi chat | `rapi/` | Assistant chat with multiple conversation spaces, a status card (「自動実行の状況は？」 etc.: `POST /assistant/route` declares `acceptsIntents: ['status']`, then `POST /assistant/status` once per send; its sections, notes and check time are shown as the backend wrote them), task drafts, criteria and roadmap cards, tidy/delete proposals, companion digest, copy a text reply's Markdown source from the icon at its top right, save a text reply as a note (the answer only, titled and tidied by `POST /notes/draft-from-reply`), linked to the task in a consult |
 | Pairing | `pairing/` | QR scanner that pairs the phone with a desktop |
-| Settings | `settings/` | Connection (pair, manual URL and token, re-discover, connection test, restart desktop backend), AI agent configs, theme mode, voice command mode, voice learning |
+| Settings | `settings/` | Connection (pair, manual URL and token, re-discover, connection test, restart desktop backend, restart only without pulling), AI agent configs, theme mode, voice command mode, voice learning |
 
 ### Execution log
 
@@ -175,18 +176,18 @@ This is the full list from `lib/services/` (all relative to the base URL). Do no
 | Execution | `POST /tasks/:id/execute`, `POST /tasks/:id/stop-execution`, `POST /agents/executions/:id/resume`, `POST /tasks/:id/agent-respond`, `GET /tasks/executing` (each row carries `question` and `questionDetails`, both null unless the row is waiting for input), `GET /agents/resumable-executions`, `GET /tasks/:id/execution-logs` |
 | Agent configs | `GET/POST /agents`, `GET/PATCH/DELETE /agents/:id`, `POST/DELETE /agents/:id/api-key`, `POST /agents/:id/test-connection` |
 | Approvals | `GET /approvals`, `GET /approvals/:id`, `POST /approvals/:id/approve`, `POST /approvals/:id/reject` |
-| Workflow decisions | `GET /workflow/tasks/:id/files/:fileType`, `GET /workflow/tasks/:id/review-hold`, `POST /workflow/tasks/:id/approve-plan`, `.../revise-plan`, `.../answer-question`, `.../review-hold/resolve`, `.../release-halt` |
+| Workflow decisions / files | `GET /workflow/tasks/:id/files/:fileType` (decision screen and workflow files screen), `GET /workflow/tasks/:id/review-hold`, `POST /workflow/tasks/:id/approve-plan`, `.../revise-plan`, `.../answer-question`, `.../review-hold/resolve`, `.../release-halt` |
 | Notifications | `GET /notifications`, `PATCH /notifications/:id/read`, `DELETE /notifications/:id` |
 | Themes | `GET/POST /themes`, `PATCH/DELETE /themes/:id`, `PATCH /themes/:id/set-default`, `PATCH /themes/reorder` |
 | Theme auto-run | `GET /themes/:id/auto-run`, `POST /themes/:id/auto-run` (`{action: start\|pause\|stop, order?: priority\|created}`) |
 | Categories | `GET/POST /categories`, `PATCH/DELETE /categories/:id`, `GET /categories/default-category`, `PATCH /categories/:id/set-default`, `PATCH /categories/reorder` |
 | Backlog | `GET/POST /idea-box`, `PATCH/DELETE /idea-box/:id`, `GET/POST /concerns`, `DELETE /concerns/:id`, `GET /hypotheses`, `PUT /hypotheses/:id/status`, `DELETE /hypotheses/:id` |
 | Notes | `GET /notes`, `GET/PUT/DELETE /notes/:id`, `POST /notes/:id/links`, `POST /notes/draft-from-reply`, `POST /notes/organize`, `GET /notes/organize/runs` |
-| Rapi assistant | `POST /assistant/route`, `/assistant/task-draft`, `/assistant/task-create`, `/assistant/ask`, `GET /assistant/supervision`, `POST /assistant/update-draft`, `/assistant/task-update` (+ `/revert`), `/assistant/criteria-draft`, `/assistant/task-criteria` (+ `/revert`), `/assistant/criteria/review`, `/assistant/companion/draft`, `/assistant/companion/start`, `/assistant/companion/stop`, `/assistant/roadmap/draft`, `/assistant/roadmap/commit`, `/assistant/delete-filter`, `/assistant/delete-draft`, `/assistant/task-delete`, `POST /task-trash/:id/restore` |
+| Rapi assistant | `POST /assistant/route`, `/assistant/task-draft`, `/assistant/task-create`, `/assistant/ask`, `/assistant/status`, `GET /assistant/supervision`, `POST /assistant/update-draft`, `/assistant/task-update` (+ `/revert`), `/assistant/criteria-draft`, `/assistant/task-criteria` (+ `/revert`), `/assistant/criteria/review`, `/assistant/companion/draft`, `/assistant/companion/start`, `/assistant/companion/stop`, `/assistant/roadmap/draft`, `/assistant/roadmap/commit`, `/assistant/delete-filter`, `/assistant/delete-draft`, `/assistant/task-delete`, `POST /task-trash/:id/restore` |
 | Companion digest | `GET /assistant/companion/digest`, `POST /assistant/companion/digest/seen` |
 | Copilot chat | `POST /copilot/chat`, `GET /copilot/chat/:id/history` |
 | Chat spaces | `GET/POST /rapi-chat/spaces`, `DELETE /rapi-chat/spaces/:id`, `GET/PUT /rapi-chat/spaces/:id/messages` |
-| System | `GET /settings` (connection test), `GET /deploy/status`, `POST /deploy/now` (restart the desktop backend) |
+| System | `GET /settings` (connection test), `GET /deploy/status`, `POST /deploy/now` (pull merged code and restart the desktop backend), `POST /deploy/restart` (restart only, without pulling) |
 | Pairing | `POST /mobile-link/claim` |
 | Real-time | `GET /events/stream` (SSE) |
 

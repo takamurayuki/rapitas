@@ -274,6 +274,43 @@ describe('runCiWatchWith (real SQLite + real submitConcern)', () => {
     expect(await concerns()).toHaveLength(1);
   });
 
+  // 12-26: a macos job never got a runner (0 steps, cancelled at 15 min), the run
+  // concluded "failure", and an unfixable task (2343) was filed.
+  it('files nothing when the only non-green job was cancelled before any step ran', async () => {
+    const d = deps({
+      runs: [run({ databaseId: 9, workflowName: 'Build Tauri App', conclusion: 'failure' })],
+    });
+    d.viewJobs = async () => ({
+      jobs: [
+        {
+          name: 'Build (ubuntu-latest)',
+          conclusion: 'success',
+          steps: [{ name: 'a', conclusion: 'success' }],
+        },
+        { name: 'Build (macos-latest)', conclusion: 'cancelled', steps: [] },
+        { name: 'Create Release', conclusion: 'skipped', steps: [] },
+      ],
+    });
+    expect(await runCiWatchWith(d)).toBe(0);
+    expect(await concerns()).toHaveLength(0);
+  });
+
+  it('still files when a cancelled job had started running steps', async () => {
+    const d = deps({
+      runs: [run({ databaseId: 10, workflowName: 'Build Tauri App', conclusion: 'failure' })],
+    });
+    d.viewJobs = async () => ({
+      jobs: [
+        {
+          name: 'Build (macos-latest)',
+          conclusion: 'cancelled',
+          steps: [{ name: 'Build', conclusion: 'cancelled' }],
+        },
+      ],
+    });
+    expect(await runCiWatchWith(d)).toBe(1);
+  });
+
   it('advisoryジョブのタイムアウトは従来のworkflowキーで通知する', async () => {
     const d = deps({ runs: [run({ conclusion: 'timed_out' })] });
     d.viewJobs = async () => ({
