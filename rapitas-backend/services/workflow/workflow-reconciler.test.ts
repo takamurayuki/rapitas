@@ -175,6 +175,9 @@ mock.module('./self-incident-watcher', () => ({
 mock.module('./workflow-reconciler-zero-progress', () => ({
   detectZeroProgressWhileRunning: mock(() => Promise.resolve(0)),
 }));
+// A mock round a restart left at "generating" is drawn again by this pass (2323, 12-26).
+const recoverStrandedMockRounds = mock((_nowMs?: number) => Promise.resolve(0));
+mock.module('./screen-mock/screen-mock-recovery', () => ({ recoverStrandedMockRounds }));
 
 // Import AFTER all mock.module calls — reconcileOnce()'s module-level
 // `import { prisma } from '../../config/database'` binds at first import.
@@ -264,6 +267,12 @@ describe('reconcileOnce — blocked-task pass ordering (task 802)', () => {
     taskFindMany.mockClear();
     taskUpdate.mockClear();
     workflowTransitionFindFirst.mockClear();
+  });
+
+  test('runs the stranded mock round recovery', async () => {
+    recoverStrandedMockRounds.mockClear();
+    await reconcileOnce();
+    expect(recoverStrandedMockRounds).toHaveBeenCalledTimes(1);
   });
 
   test('healBlockedStatusDesync heals status BEFORE requeueBlockedTasks sees it — no draft reset', async () => {

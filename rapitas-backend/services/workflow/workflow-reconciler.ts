@@ -169,6 +169,12 @@ export async function reconcileOnce(): Promise<{
       const { autoAnswered } = await healStaleQuestionAutoAnswer(new Date(nowMs));
       return autoAnswered;
     });
+    // A mock round is drawn inside the process; one a restart cut off stayed at
+    // "generating" with only 作り直す until a person pressed it (2323/2325/2332, 12-26).
+    await runHealPass('recoverStrandedMockRounds', async () => {
+      const { recoverStrandedMockRounds } = await import('./screen-mock/screen-mock-recovery');
+      return recoverStrandedMockRounds(nowMs);
+    });
     const orphanTasks = await runHealPass('flagOrphanTasks', () => flagOrphanTasks(nowMs));
     // Re-run auto-approval lost by a save request that died mid-flight
     // (critic-gate wall time > client timeout) — plan_created + active
