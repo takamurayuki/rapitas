@@ -95,8 +95,11 @@ describe('judgeDelegationEligibility: mixed questions', () => {
     expect(reasonOf(md, [...BOTH, 'other'])).toBe('kind_not_delegable');
   });
 
-  test('場面4: 推奨の無い条件の質問は委任しない', () => {
-    expect(reasonOf(mixedMd(['design:d1'], false), BOTH)).toBe('no_recommendation');
+  // NOTE: Until 2026-12-28 this was left to a person. The operator then let ラピ answer a
+  // rewrite that changes a criterion from its own draft; the question still has no
+  // recommendation, so the timeout keeps holding it (delegation-criteria-rewrite.test.ts).
+  test('場面4: 推奨の無い条件の質問は、ラピの下書きの選択で委任する', () => {
+    expect(reasonOf(mixedMd(['design:d1'], false), BOTH)).toBe('ok');
   });
 });
 

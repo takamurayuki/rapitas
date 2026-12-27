@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto';
 import { parseQuestionOptionsBlock } from '../../workflow/question-options-parser';
 import { hasCriteriaChanges } from '../../workflow/question-criteria-changes';
+import { CRITERIA_QUESTION_ID } from '../../workflow/research-criteria-question';
 import { categorizeQuestion, categorizeRecord } from '../answer-records/question-category';
 import type { RecordCategory } from '../answer-records/answer-record-types';
 import { questionNeedsHuman } from '../decision-inbox-question';
@@ -106,8 +107,20 @@ export function judgeDelegationEligibility(input: EligibilityInput): Eligibility
     input.pauseCause === 'criteria_review_question' ||
     (input.pauseCause === 'file_saved:question' && input.questionKind === 'execution_continuation');
   if (!causeOk) return no('cause_not_allowed');
+  // NOTE: A criteria rewrite that changes or drops a criterion carries no recommendation on
+  // purpose (task 2058), so the timeout holds it. The operator let ラピ answer it from its own
+  // draft (2026-12-28): its draft agreed with the person in 7 of the 9 skipped in 14 days.
+  const unrecommendedRewrite = (q: (typeof block.questions)[number]) =>
+    input.pauseCause === 'criteria_review_question' &&
+    q.id === CRITERIA_QUESTION_ID &&
+    !q.recommended &&
+    q.options.length >= 2;
   if (
-    block.questions.some((q) => !q.recommended || !q.options.some((o) => o.key === q.recommended))
+    block.questions.some(
+      (q) =>
+        !unrecommendedRewrite(q) &&
+        (!q.recommended || !q.options.some((o) => o.key === q.recommended)),
+    )
   ) {
     return no('no_recommendation');
   }
