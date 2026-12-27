@@ -4,7 +4,8 @@
  * Task 2223 scenes 4 and 5 on a real SQLite database: the follow-ups of a
  * task-fit split, the planned subtasks and the carve-out follow-up carry the
  * parent's goal (projectId) and milestone, driven through their production
- * entries.
+ * entries. Also: the parts of an operator-excluded task wait for it rather
+ * than copying its exclusion (2324).
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -22,6 +23,7 @@ const { runTaskFitSplit } = await import('./task-fit-split');
 const { writeSplitInTransaction } = await import('./task-fit-split-writes');
 const { createSubtasksFromPlan } = await import('../../subtask-splitter');
 const { carveOutGrowth } = await import('../../plan-growth/plan-carve-out');
+const { UNMET_DEPENDENCIES_EXCLUDED } = await import('../../../task/task-dependencies');
 
 afterAll(async () => {
   if (previousDataDir === undefined) delete process.env.RAPITAS_DATA_DIR;
@@ -90,6 +92,37 @@ describe('task-fit split', () => {
     );
     expect(await linksOf(written.followUpTaskIds)).toEqual([link, link]);
   });
+
+  // 2324 kept the exclusion copied from 2319 after 2319 merged. Both write paths now make
+  // the parts wait for an operator-excluded task, selectable exactly when it is done.
+  test.each(['runTaskFitSplit', 'writeSplitInTransaction'])(
+    '%s: parts of an excluded task wait for it instead of copying the exclusion',
+    async (path) => {
+      const parent = await seedParent({});
+      await db.task.update({ where: { id: parent.id }, data: { autoRunExcluded: true } });
+      const ids =
+        path === 'runTaskFitSplit'
+          ? (await runTaskFitSplit(parent.id, threeParts())).followUpTaskIds
+          : (
+              await db.$transaction((tx) =>
+                writeSplitInTransaction(
+                  tx as unknown as Parameters<typeof writeSplitInTransaction>[0],
+                  parent.id,
+                  threeParts(),
+                  {},
+                ),
+              )
+            ).followUpTaskIds;
+      expect(ids).toHaveLength(2);
+      const rows = await db.task.findMany({ where: { id: { in: ids } } });
+      expect(rows.map((r) => r.autoRunExcluded)).toEqual([false, false]);
+      const selectable = () =>
+        db.task.count({ where: { id: { in: ids }, ...UNMET_DEPENDENCIES_EXCLUDED } });
+      expect(await selectable()).toBe(0);
+      await db.task.update({ where: { id: parent.id }, data: { status: 'done' } });
+      expect(await selectable()).toBe(2);
+    },
+  );
 
   test('a mismatched parent is copied as is', async () => {
     const own = await seedGoal();

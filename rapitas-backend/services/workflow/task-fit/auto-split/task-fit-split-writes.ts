@@ -82,6 +82,7 @@ export async function writeSplitInTransaction(
     parts,
     followUpTaskIds,
     decisions,
+    (id, waits) => setPrerequisitesInTransaction(tx, id, waits),
   );
   await tx.workflowTransition.create({
     data: {
@@ -253,6 +254,19 @@ export async function narrowSplit(
   if (!written.ok) throw new Error(`criteria refused: ${written.reason}`);
 }
 
+/**
+ * Release the parts into auto-run and write the split's decision line.
+ *
+ * @param db - Prisma client or transaction client / Prismaクライアント
+ * @param taskId - The task that was split / 分割元タスク
+ * @param autoRunExcluded - The task's exclusion flag / 分割元の除外フラグ
+ * @param parts - All parts, the kept one first / 全パート（先頭が残す側）
+ * @param followUps - Ids of the filed parts 2.. / 起票した後続のID
+ * @param decisions - Recorded fit decisions / 記録済みの判断
+ * @param setPrerequisites - Writes a task's full prerequisite set / 依存の全体を書く関数
+ * @returns The decision text and what the task excluded / 判断の文と除外した範囲
+ * @throws {Error} When a part could not be made to wait for an excluded task / 待ちの登録が拒否された時
+ */
 export async function finishSplit(
   db: SplitDb,
   taskId: number,
@@ -260,12 +274,23 @@ export async function finishSplit(
   parts: SplitPart[],
   followUps: number[],
   decisions: FitDecision[],
+  setPrerequisites: (id: number, waits: number[]) => Promise<{ ok: boolean }>,
 ) {
-  // A question hold alone must not be inherited by the parts (task 1654).
-  if (!(await isExcludedByOperator(db, taskId, autoRunExcluded))) {
-    for (const id of followUps) {
-      await db.task.update({ where: { id }, data: { autoRunExcluded: false } });
+  // NOTE: A person's exclusion of the task used to be copied onto the parts, and no writer
+  // lifted the copy when the task was released or done (2324 stayed out after 2319 merged).
+  // The parts now wait for the task instead, so they become selectable when it is done.
+  // A question hold alone was never inherited (task 1654) and adds no wait.
+  if (await isExcludedByOperator(db, taskId, autoRunExcluded)) {
+    const ids = [taskId, ...followUps];
+    for (const [i, id] of followUps.entries()) {
+      const declared = parts[i + 1].dependsOn.map((j) => ids[j]).filter((x) => x !== undefined);
+      const waits = [...new Set([...declared, taskId])];
+      const linked = await setPrerequisites(id, waits);
+      if (!linked.ok) throw new Error(`wait of #${id} on excluded #${taskId} refused`);
     }
+  }
+  for (const id of followUps) {
+    await db.task.update({ where: { id }, data: { autoRunExcluded: false } });
   }
   const text = decisionText(parts, followUps);
   const exclusion = parentExclusion(parts, followUps, decisions);
