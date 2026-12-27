@@ -119,6 +119,7 @@ mock.module('../../../utils/database/fail-closed-count', () => ({
 }));
 
 const { AutoMergeWatcher } = await import('../auto-merge-watcher');
+const { processCandidate } = await import('../auto-merge/process-candidate');
 
 const candidate = {
   taskId: 1672,
@@ -210,9 +211,10 @@ describe('cancelled jobs that never ran a step', () => {
 
 // Task 2348: through process-candidate's cancelled branch, a job that never got a
 // runner is re-run on the run's first attempt only.
+const step = () => processCandidate(candidate, new Set([MAC, LINT]));
 describe('the run attempt bounds the re-run of step-less jobs', () => {
   test('runner が付かない取り消しは1回やり直す', async () => {
-    await tick();
+    expect(await step()).toBe('hold');
     expect(reruns()).toBe(1);
     expect(transitions.map((t) => t.cause)).toEqual(['auto_merge_cancelled_rerun']);
     expect(mockAttemptCiRepair).not.toHaveBeenCalled();
@@ -220,7 +222,7 @@ describe('the run attempt bounds the re-run of step-less jobs', () => {
 
   test('手順0の取り消しは2回目をやり直さず知らせる', async () => {
     runAttempt = 2;
-    await tick();
+    expect(await step()).toBe('hold');
     expect(reruns()).toBe(0);
     expect(transitions).toEqual([]);
     expect(notifications.map((n) => n.type)).toEqual(['auto_merge_runner_unavailable']);
