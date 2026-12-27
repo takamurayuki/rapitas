@@ -15,7 +15,8 @@ import type { ExamFacts } from './research-official';
 
 /** The category a theme sits under, or the one to create for a new theme. */
 export type CategoryChoice =
-  { kind: 'existing'; id: number; name: string } | { kind: 'new'; name: string; icon: string };
+  | { kind: 'existing'; id: number; name: string }
+  | { kind: 'new'; name: string; icon: string };
 
 /** Where the work should go, once the invented ids are stripped out. */
 export type Placement =

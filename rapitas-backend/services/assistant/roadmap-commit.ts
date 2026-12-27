@@ -40,7 +40,8 @@ const logger = createLogger('assistant-roadmap-commit');
 
 /** The category a new theme goes under, as the approved plan states it. */
 export type ApprovedCategory =
-  { kind: 'existing'; id: number; name?: string } | { kind: 'new'; name: string; icon?: string };
+  | { kind: 'existing'; id: number; name?: string }
+  | { kind: 'new'; name: string; icon?: string };
 
 /** Where a step's work goes, as the approved plan states it. */
 export type ApprovedPlacement =
