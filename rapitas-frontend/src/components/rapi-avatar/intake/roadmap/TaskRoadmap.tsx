@@ -58,8 +58,12 @@ export function TaskRoadmap({ handedOver }: TaskRoadmapProps = {}) {
     research,
   } = useRoadmap(handedOver);
 
-  const placement = (p: Placement) =>
-    p.kind === 'none' ? t('noProject') : `${p.name ?? '—'}${p.kind === 'new' ? t('isNew') : ''}`;
+  const placement = ({ kind, name, category }: Placement) => {
+    if (kind === 'none') return t('noProject');
+    const mark = category?.kind === 'new' ? t('newCategory') : '';
+    const above = category ? `${category.name}${mark} > ` : '';
+    return `${above}${name ?? '—'}${kind === 'new' ? t('isNew') : ''}`;
+  };
 
   return (
     <section className="space-y-2 p-2">
@@ -94,10 +98,10 @@ export function TaskRoadmap({ handedOver }: TaskRoadmapProps = {}) {
           <p className="text-xs font-medium text-zinc-800 dark:text-zinc-100">{draft.goal}</p>
 
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            {t('placement', {
-              theme: placement(draft.themeChoice),
-              project: placement(draft.projectChoice),
-            })}
+            {t('placement')}{' '}
+            <strong className="font-semibold text-zinc-900 dark:text-zinc-100">
+              {placement(draft.themeChoice)}
+            </strong>
           </p>
 
           <RoadmapQuestions questions={asked} answers={answers} setAnswers={setAnswers} />

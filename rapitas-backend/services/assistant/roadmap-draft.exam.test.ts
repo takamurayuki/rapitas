@@ -14,6 +14,7 @@ mock.module('../../config/database', () => ({
   ensureDatabaseConnection: () => Promise.resolve(),
   prisma: {
     userSettings: { findFirst: async () => null },
+    category: { findMany: async () => [] },
     theme: { findMany: async () => [] },
     project: { findMany: async () => [] },
   },

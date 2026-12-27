@@ -13,10 +13,14 @@ import type { CriteriaQuality, ProposedCriterion } from './criteria-proposal';
 import type { RoadmapMilestone } from '../goals/roadmap-milestones';
 import type { ExamFacts } from './research-official';
 
+/** The category a theme sits under, or the one to create for a new theme. */
+export type CategoryChoice =
+  { kind: 'existing'; id: number; name: string } | { kind: 'new'; name: string; icon: string };
+
 /** Where the work should go, once the invented ids are stripped out. */
 export type Placement =
-  | { kind: 'existing'; id: number; name: string }
-  | { kind: 'new'; name: string; reason: string }
+  | { kind: 'existing'; id: number; name: string; category?: CategoryChoice }
+  | { kind: 'new'; name: string; reason: string; category?: CategoryChoice }
   | { kind: 'none'; reason: string };
 
 export interface RoadmapStep {

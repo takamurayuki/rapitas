@@ -16,6 +16,8 @@ export interface Placement {
   id?: number;
   name?: string;
   reason?: string;
+  /** Themes only: the category it sits under, or the one to create. */
+  category?: { kind: 'existing' | 'new'; id?: number; name: string; icon?: string };
 }
 
 export interface Question {
