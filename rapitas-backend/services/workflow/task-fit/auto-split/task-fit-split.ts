@@ -101,6 +101,7 @@ async function split(
       parts,
       followUps,
       decisions,
+      setPrerequisites,
     );
     await recordTaskFit(
       taskId,

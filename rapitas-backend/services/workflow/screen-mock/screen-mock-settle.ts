@@ -10,6 +10,7 @@
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import { writeWorkflowFile } from '../workflow-file-utils';
+import { realtimeService } from '../../communication/realtime-service';
 import { notifyIntakeQuestionPending } from '../../communication/notification-service';
 import { extractTaskFit } from '../task-fit/task-fit';
 import {
@@ -131,6 +132,9 @@ export async function askScreenMock(task: MockTask, input: AskScreenMockInput): 
       log.warn({ taskId: task.id, round }, '[screen-mock] dropped a result of an older round');
       return true;
     }
+    // NOTE: awaiting_question is polled by no viewer, so without this the open page kept the
+    // generating question (only 作り直す) after the mocks were saved (task 2329).
+    realtimeService.sendTaskUpdate(task.id, 'task_updated', { reason: 'screen_mock_question' });
     await notifyIntakeQuestionPending({ taskId: task.id, taskTitle: task.title }).catch(() => {});
   } catch (err) {
     // NOTE: Not rethrown — the task is already awaiting_question, which stops the plan; a

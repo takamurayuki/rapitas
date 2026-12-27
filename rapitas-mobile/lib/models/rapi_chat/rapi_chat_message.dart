@@ -4,6 +4,7 @@
 
 import '../rapi.dart';
 import 'rapi_chat_cards.dart';
+import 'rapi_status_card.dart';
 import 'rapi_tidy_state.dart';
 
 enum RapiRole { user, assistant, system }
@@ -84,6 +85,10 @@ class RapiMessage {
   /// 完了条件の変更カード（段E）
   final RapiCriteriaCard? criteria;
 
+  /// 状況カード（nav85）。問い合わせの回答（[answer]）と同じく会話スペースに保存するが、
+  /// copilot/chat の履歴には入れない（古い状況を今の事実として引き継がせないため）
+  final RapiStatusCard? status;
+
   /// 相談スレッドの発言なら、そのタスクの id（一般の会話の履歴には含めない）
   final String? consultTaskId;
 
@@ -133,6 +138,7 @@ class RapiMessage {
     this.tidy,
     this.companion,
     this.criteria,
+    this.status,
     this.consultTaskId,
     this.taskId,
     this.inHistory = false,
@@ -154,6 +160,7 @@ class RapiMessage {
     RapiTidyCard? tidy,
     RapiCompanionCard? companion,
     RapiCriteriaCard? criteria,
+    RapiStatusCard? status,
     bool? inHistory,
     Object? readAs = _unset,
   }) =>
@@ -169,6 +176,7 @@ class RapiMessage {
         tidy: tidy ?? this.tidy,
         companion: companion ?? this.companion,
         criteria: criteria ?? this.criteria,
+        status: status ?? this.status,
         consultTaskId: consultTaskId,
         taskId: taskId,
         inHistory: inHistory ?? this.inHistory,
@@ -202,6 +210,8 @@ class RapiMessage {
   RapiMessage withCompanion(RapiCompanionCard companion) => _copy(companion: companion);
 
   RapiMessage withCriteria(RapiCriteriaCard criteria) => _copy(criteria: criteria);
+
+  RapiMessage withStatus(RapiStatusCard status) => _copy(status: status);
 }
 
 const Object _unset = Object();

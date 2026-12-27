@@ -65,6 +65,7 @@ pnpm run dev
 - ローカルが upstream と分岐している
 - オフラインである
 - `--no-pull` または `RAPITAS_DEV_PULL=0` で無効にしている
+- スマホの「再起動だけ（更新しない）」（`POST /deploy/restart`）からの再起動である。バックエンドが終了前にデータディレクトリ（`rapitas-desktop/.data`）へ一回限りの印 `.restart-skip-pull-once` を置き、`dev.js` はそれを読んだら消して、その回だけ取り込みを省略する（`scripts/dev-stack/backend/skip-pull-marker.cjs`）。2 分より古い印は無視して消す。印があるのに読めない場合（EACCES など）は、警告を出して取り込みを省略する。印を消せなかった場合は警告を出し、同じ `dev.js` の中では同じ印をもう一度使わない
 
 > [!NOTE]
 > 取り込んだ中に `dev.js` 自体や `scripts/dev-stack/` の変更があっても、動いている `dev.js` には反映されません。反映するには再起動ではなく、`pnpm run dev` を起動し直してください。

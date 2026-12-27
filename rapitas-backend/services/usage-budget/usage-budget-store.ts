@@ -1,28 +1,12 @@
 /**
  * usage-budget-store
  *
- * Persistence for the usage budget through a narrow `UsageBudgetDb` interface
- * (only the delegates this feature uses) and the `UsageBudgetStore` the
- * service depends on. NOT responsible for thresholds, forecasts or validation.
+ * Persistence for the classification rules through a narrow `UsageBudgetDb`
+ * interface (only the delegates this feature uses) and the `UsageBudgetStore`
+ * the service depends on. NOT responsible for validation.
  */
 import { prisma } from '../../config/database';
-import {
-  USAGE_BUDGET_UNITS,
-  type BudgetConfig,
-  type ClassificationRule,
-  type ThemeShare,
-  type UsageBudgetUnit,
-} from './usage-budget-types';
-
-const BUDGET_ID = 1;
-
-interface BudgetRow {
-  unit: string;
-  monthlyLimit: number;
-  snoozedUntil: Date | null;
-  acknowledgedKey: string | null;
-  lastNotifiedKey: string | null;
-}
+import type { ClassificationRule } from './usage-budget-types';
 
 interface RuleRow {
   id: number;
@@ -32,27 +16,8 @@ interface RuleRow {
   enabled: boolean;
 }
 
-type BudgetPatch = Partial<Omit<BudgetRow, 'unit'>> & { unit?: UsageBudgetUnit };
-
 /** Only the Prisma delegates this feature touches. */
 export interface UsageBudgetDb {
-  usageBudget: {
-    findUnique(args: { where: { id: number } }): Promise<BudgetRow | null>;
-    upsert(args: {
-      where: { id: number };
-      create: BudgetPatch & { id: number; unit: UsageBudgetUnit; monthlyLimit: number };
-      update: BudgetPatch;
-    }): Promise<unknown>;
-    updateMany(args: {
-      where: Record<string, unknown>;
-      data: BudgetPatch;
-    }): Promise<{ count: number }>;
-  };
-  usageBudgetThemeShare: {
-    findMany(args: { where: { budgetId: number } }): Promise<ThemeShare[]>;
-    deleteMany(args: { where: { budgetId: number } }): Promise<unknown>;
-    create(args: { data: ThemeShare & { budgetId: number } }): Promise<unknown>;
-  };
   usageClassificationRule: {
     findMany(args: { orderBy: Array<Record<string, 'asc' | 'desc'>> }): Promise<RuleRow[]>;
     deleteMany(args: Record<string, never>): Promise<unknown>;
@@ -63,18 +28,6 @@ export interface UsageBudgetDb {
 
 /** Persistence operations the usage-budget service depends on. */
 export interface UsageBudgetStore {
-  getConfig(): Promise<BudgetConfig | null>;
-  getShares(): Promise<ThemeShare[]>;
-  saveBudget(p: {
-    unit: UsageBudgetUnit;
-    monthlyLimit: number;
-    shares?: ThemeShare[];
-  }): Promise<void>;
-  updateConfig(patch: BudgetPatch): Promise<void>;
-  /** CAS: set lastNotifiedKey to `key` only when it differs. true = this caller won. */
-  claimNotification(key: string): Promise<boolean>;
-  /** Undo a claim whose notification failed, only if nobody re-claimed since. */
-  releaseNotification(key: string, previous: string | null): Promise<void>;
   getRules(): Promise<ClassificationRule[]>;
   replaceRules(rules: ClassificationRule[]): Promise<void>;
 }
@@ -90,17 +43,11 @@ const defaultDb = prisma as unknown as UsageBudgetDb;
  * Prisma client predates usage-budget.prisma.
  */
 function assertDelegates(db: UsageBudgetDb): void {
-  if (!db.usageBudget || !db.usageBudgetThemeShare || !db.usageClassificationRule) {
+  if (!db.usageClassificationRule) {
     throw new Error(
       'UsageBudget models are missing from the Prisma client — restart the server to regenerate it',
     );
   }
-}
-
-function toUnit(raw: string): UsageBudgetUnit {
-  return (USAGE_BUDGET_UNITS as readonly string[]).includes(raw)
-    ? (raw as UsageBudgetUnit)
-    : 'tokens';
 }
 
 /**
@@ -116,65 +63,6 @@ export function createUsageBudgetStore(db: UsageBudgetDb = defaultDb): UsageBudg
   };
 
   return {
-    async getConfig() {
-      const row = await ready().usageBudget.findUnique({ where: { id: BUDGET_ID } });
-      if (!row) return null;
-      return {
-        unit: toUnit(row.unit),
-        monthlyLimit: row.monthlyLimit,
-        snoozedUntil: row.snoozedUntil,
-        acknowledgedKey: row.acknowledgedKey,
-        lastNotifiedKey: row.lastNotifiedKey,
-      };
-    },
-
-    async getShares() {
-      const rows = await ready().usageBudgetThemeShare.findMany({ where: { budgetId: BUDGET_ID } });
-      return rows.map((r) => ({ themeId: r.themeId, sharePercent: r.sharePercent }));
-    },
-
-    async saveBudget({ unit, monthlyLimit, shares }) {
-      await ready().$transaction(async (tx) => {
-        await tx.usageBudget.upsert({
-          where: { id: BUDGET_ID },
-          create: { id: BUDGET_ID, unit, monthlyLimit },
-          update: { unit, monthlyLimit },
-        });
-        if (shares) {
-          await tx.usageBudgetThemeShare.deleteMany({ where: { budgetId: BUDGET_ID } });
-          for (const s of shares) {
-            await tx.usageBudgetThemeShare.create({
-              data: { budgetId: BUDGET_ID, themeId: s.themeId, sharePercent: s.sharePercent },
-            });
-          }
-        }
-      });
-    },
-
-    async updateConfig(patch) {
-      await ready().usageBudget.updateMany({ where: { id: BUDGET_ID }, data: patch });
-    },
-
-    async claimNotification(key) {
-      // NOTE: `{ not: key }` alone never matches NULL in SQL, so the first-ever
-      // claim (lastNotifiedKey IS NULL) needs its own OR branch.
-      const { count } = await ready().usageBudget.updateMany({
-        where: {
-          id: BUDGET_ID,
-          OR: [{ lastNotifiedKey: null }, { lastNotifiedKey: { not: key } }],
-        },
-        data: { lastNotifiedKey: key },
-      });
-      return count === 1;
-    },
-
-    async releaseNotification(key, previous) {
-      await ready().usageBudget.updateMany({
-        where: { id: BUDGET_ID, lastNotifiedKey: key },
-        data: { lastNotifiedKey: previous },
-      });
-    },
-
     async getRules() {
       const rows = await ready().usageClassificationRule.findMany({
         orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],

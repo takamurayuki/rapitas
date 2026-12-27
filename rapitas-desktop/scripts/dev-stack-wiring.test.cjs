@@ -33,6 +33,7 @@ const MODULES = [
   'backend/stop',
   'backend/dependency-sync',
   'backend/restart',
+  'backend/skip-pull-marker',
   'frontend/index',
   'frontend/next-cache',
   'frontend/process',

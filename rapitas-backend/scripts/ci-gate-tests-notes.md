@@ -290,3 +290,9 @@ Task 2077: appendEvent retries a P1008 once, so a transient SQLite lock wait no 
 ## `routes/tasks/task-retry-handler.non-convergence.test.ts`
 
 Task 2290: a retry after a repair-loop cutoff resumes with the implementer and hands it the last finding
+
+## `services/assistant/status/status-intent.auto-run.test.ts`
+
+nav85: 「自動実行の状況は？」を status の running に当てる規則と、同じ語を含む操作・起票・番号つき・CI・質問の文の競合ケース。
+既存の `status-intent.test.ts` は据え置きリスト（ci-gate-unlisted-baseline.txt）にあり、どのゲートも実行しないため、新しい規則のテストは別ファイルにしてここへ登録した。
+import は status-intent.ts と url-extraction だけの純関数なので、カバレッジの床への影響は小さい。

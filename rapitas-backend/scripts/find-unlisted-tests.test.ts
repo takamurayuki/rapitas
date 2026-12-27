@@ -375,6 +375,11 @@ describe('this repository', () => {
     };
     const code = runCheck(BACKEND_DIR, pins, (line) => lines.push(line));
     expect({ code, lines: code === 0 ? [] : lines }).toEqual({ code: 0, lines: [] });
+    // A deleted test is retired with '-' rather than removed, which keeps the baseline hash.
+    const committed = readFileSync(join(BACKEND_DIR, 'scripts/ci-gate-unlisted-baseline.txt'));
+    expect(parseBaseline(committed.toString()).disabled).toContain(
+      'services/usage-budget/usage-budget-notify.test.ts',
+    );
   });
 
   it('would have reported the ordering test before it was added to the gate', () => {
