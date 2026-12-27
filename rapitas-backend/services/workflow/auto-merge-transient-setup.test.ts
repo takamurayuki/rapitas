@@ -325,3 +325,98 @@ describe('runner が付かない取り消し', () => {
     expect(notifications).toEqual([]);
   });
 });
+
+// Constraint 1 is per run: a step-ran cancellation in ANOTHER run must not give
+// a step-less run that was already re-run one more attempt.
+describe('異なる run の取り消しが混在する場合', () => {
+  const STEPLESS: unknown[] = [];
+  const RAN = [step('Set up job', 'success')];
+  const MID_TEST = [step('Run backend gate suite with coverage', 'cancelled')];
+  /** [run id, steps of its cancelled job, attempt (null = gh reports none)] */
+  type Run = [number, unknown[], number | null];
+
+  function cancel(runs: Run[]) {
+    runStates = Object.fromEntries(
+      runs.map(([id, steps, attempt]) => [
+        id,
+        {
+          jobs: [{ databaseId: id, steps }],
+          status: 'completed',
+          ...(attempt === null ? {} : { attempt }),
+        },
+      ]),
+    );
+    return runs.map(([id]) => ({ name: `Job ${id}`, bucket: 'cancel', link: link(id, id) }));
+  }
+
+  test.each<[string, Run[], number[]]>([
+    [
+      '再実行済みの手順0と手順実行済み',
+      [
+        [777, STEPLESS, 2],
+        [888, RAN, 1],
+      ],
+      [888],
+    ],
+    [
+      '手動再実行後の手順0とテスト途中の取り消し',
+      [
+        [777, STEPLESS, 2],
+        [888, MID_TEST, 1],
+      ],
+      [888],
+    ],
+    [
+      'attempt 3 の手順0と手順実行済み',
+      [
+        [777, STEPLESS, 3],
+        [888, RAN, 1],
+      ],
+      [888],
+    ],
+    [
+      '再実行済みの手順0が2件と手順実行済み',
+      [
+        [777, STEPLESS, 2],
+        [888, STEPLESS, 2],
+        [999, RAN, 1],
+      ],
+      [999],
+    ],
+    [
+      '初回の手順0と手順実行済み',
+      [
+        [777, STEPLESS, 1],
+        [888, RAN, 1],
+      ],
+      [777, 888],
+    ],
+  ])('再実行してよい run だけやり直す: %s', async (_n, runs, expected) => {
+    expect(await handleCancelledChecks(candidate, cancel(runs))).toBeNull();
+    expect(reruns()).toEqual(expected.map((id) => `gh run rerun ${id} --failed`));
+    expect(transitions).toHaveLength(1);
+    expect((transitions[0].metadata as { runIds?: string[] }).runIds).toEqual(expected.map(String));
+    expect(mockAttemptCiRepair).not.toHaveBeenCalled();
+  });
+
+  test('attempt が読めない手順0があれば、手順実行済みの run も含めて待つ', async () => {
+    const cancelled = cancel([
+      [777, STEPLESS, null],
+      [888, RAN, 1],
+    ]);
+    expect(await handleCancelledChecks(candidate, cancelled)).toBeNull();
+    expect(reruns()).toEqual([]);
+    expect(transitions).toEqual([]);
+  });
+
+  test('jobs が読めない run があれば、手順実行済みの run も含めて待つ', async () => {
+    const cancelled = cancel([
+      [777, STEPLESS, 2],
+      [888, RAN, 1],
+    ]);
+    delete runStates['777'];
+    expect(await handleCancelledChecks(candidate, cancelled)).toBeNull();
+    expect(reruns()).toEqual([]);
+    expect(transitions).toEqual([]);
+  });
+});

@@ -4,7 +4,7 @@
  * Handles the case where a BLOCKING auto-merge check is `cancelled` rather than
  * genuinely failed: re-runs the workflow (bounded per head SHA) instead of
  * bouncing the task to ci_repair, and waits while the run is still unfinished.
- * When no cancelled job ran a step, a run is re-run only on its first attempt.
+ * A run whose cancelled jobs ran no step is re-run only on its first attempt.
  * Checks that can no longer be re-run are settled by cancelled-jobs (a job that
  * never ran a step is not a code failure). NOT responsible for real CI failures
  * — those stay with auto-merge-ci-failure — nor for deciding the aggregate check
@@ -111,11 +111,12 @@ async function rerunsSpentFor(taskId: number, headSha: string): Promise<number> 
 }
 
 /**
- * The runs that may be re-run. Jobs that never ran a step (no runner) get one
- * re-run per run, counted by the run's attempt.
+ * The runs that may be re-run, judged run by run. A run whose cancelled jobs
+ * never ran a step (no runner) gets one re-run, counted by its attempt; a run
+ * where a job ran a step stays under the per-head budget.
  *
- * @returns Every run when some job ran a step, only first attempts when none
- *   did, or null when that cannot be read yet. / 再実行してよい run。読めなければ null
+ * @returns The allowed runs, or null when any run cannot be judged yet. /
+ *   再実行してよい run。判定できない run があれば null
  */
 async function rerunnableRunIds(
   cwd: string,
@@ -123,16 +124,21 @@ async function rerunnableRunIds(
   runIds: string[],
 ): Promise<string[] | null> {
   const { ran, unreadable } = await classifyCancelledJobs(cwd, cancelled);
-  if (ran.length > 0) return runIds;
   if (unreadable.length > 0) return null;
-  const first: string[] = [];
+  // NOTE: per run — a step-ran job in one run must not re-run another run that
+  // already had its one re-run.
+  const ranRuns = new Set(rerunRunIdsFromChecks(ran));
+  const allowed: string[] = [];
   for (const runId of runIds) {
-    const attempt = (await readRunState(cwd, runId))?.attempt;
-    // Without the attempt a second re-run cannot be ruled out.
-    if (attempt == null) return null;
-    if (attempt === 1) first.push(runId);
+    if (!ranRuns.has(runId)) {
+      const attempt = (await readRunState(cwd, runId))?.attempt;
+      // Without the attempt a second re-run cannot be ruled out.
+      if (attempt == null) return null;
+      if (attempt !== 1) continue;
+    }
+    allowed.push(runId);
   }
-  return first;
+  return allowed;
 }
 
 /**
