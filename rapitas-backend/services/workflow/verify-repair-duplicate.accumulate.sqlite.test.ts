@@ -51,6 +51,7 @@ await stub('./worktree-rebuild-recovery', {
   tryRecoverFromHistoryContamination: async () => ({ recovered: false }),
 });
 const { attemptVerifyRepair } = await import('./verify-self-repair');
+const { CLAIM_MISSING_REASON } = await import('./verify-claim-unreadable');
 
 const claim = (overall: 'success' | 'failure', sha: string) =>
   `# verify\n\n\`\`\`json:verify-claim\n${JSON.stringify({
@@ -188,6 +189,15 @@ describe('claim shapes', () => {
     expect(none.attempt).toBe(2);
     expect(await count('verify_repair')).toBe(2);
     expect(await count('verify_repair_duplicate')).toBe(0);
+  });
+
+  // 2348 (12-28): bounce 2 was only a missing claim; the verifier then saved the same round with
+  // its claim and no implementer in between, and that was counted as bounce 3.
+  test('申告の欠落だけで戻した後、実装役なしで申告付きの保存が来たら重複にする', async () => {
+    await firstBounce('# verify without any claim', CLAIM_MISSING_REASON);
+    await lateDuplicate(ONE);
+    expect(await count('verify_repair')).toBe(1);
+    expect(await count('verify_repair_duplicate')).toBe(1);
   });
 });
 
