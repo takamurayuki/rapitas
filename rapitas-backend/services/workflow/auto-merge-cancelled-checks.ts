@@ -4,6 +4,7 @@
  * Handles the case where a BLOCKING auto-merge check is `cancelled` rather than
  * genuinely failed: re-runs the workflow (bounded per head SHA) instead of
  * bouncing the task to ci_repair, and waits while the run is still unfinished.
+ * When no cancelled job ran a step, a run is re-run only on its first attempt.
  * Checks that can no longer be re-run are settled by cancelled-jobs (a job that
  * never ran a step is not a code failure). NOT responsible for real CI failures
  * — those stay with auto-merge-ci-failure — nor for deciding the aggregate check
@@ -28,6 +29,8 @@ import type { PrCheck } from './auto-merge-checks';
 import type { Candidate } from './auto-merge-candidates';
 import { readHoldStatus } from './auto-merge-steps/hold-status';
 import { settleUnrerunnable } from './cancelled-jobs';
+import { classifyCancelledJobs } from './cancelled-jobs/job-steps';
+import { readRunState, RUN_UNFINISHED_STDERR } from './auto-merge-transient-setup';
 
 const execAsync = promisify(exec);
 const log = createLogger('workflow:auto-merge-cancelled-checks');
@@ -35,9 +38,8 @@ const log = createLogger('workflow:auto-merge-cancelled-checks');
 /** WorkflowTransition.cause recording one rerun of cancelled checks. */
 export const CANCELLED_RERUN_CAUSE = 'auto_merge_cancelled_rerun';
 
-/** gh stderr meaning "the run has not finished yet" — transient, unlike a refusal. */
-const RUN_UNFINISHED_STDERR =
-  /already running|still (running|in progress)|is in progress|not (yet )?completed/i;
+// NOTE: RUN_UNFINISHED_STDERR moved to auto-merge-transient-setup so both rerun
+// paths read a refusal the same way.
 
 /**
  * Reruns allowed per head SHA before the cancelled jobs are inspected instead.
@@ -109,6 +111,31 @@ async function rerunsSpentFor(taskId: number, headSha: string): Promise<number> 
 }
 
 /**
+ * The runs that may be re-run. Jobs that never ran a step (no runner) get one
+ * re-run per run, counted by the run's attempt.
+ *
+ * @returns Every run when some job ran a step, only first attempts when none
+ *   did, or null when that cannot be read yet. / 再実行してよい run。読めなければ null
+ */
+async function rerunnableRunIds(
+  cwd: string,
+  cancelled: PrCheck[],
+  runIds: string[],
+): Promise<string[] | null> {
+  const { ran, unreadable } = await classifyCancelledJobs(cwd, cancelled);
+  if (ran.length > 0) return runIds;
+  if (unreadable.length > 0) return null;
+  const first: string[] = [];
+  for (const runId of runIds) {
+    const attempt = (await readRunState(cwd, runId))?.attempt;
+    // Without the attempt a second re-run cannot be ruled out.
+    if (attempt == null) return null;
+    if (attempt === 1) first.push(runId);
+  }
+  return first;
+}
+
+/**
  * Re-run the workflows behind cancelled blocking checks instead of bouncing.
  *
  * Waits (returns null) while a run is unfinished — `gh run rerun` refuses it,
@@ -151,9 +178,13 @@ export async function handleCancelledChecks(
     return settleUnrerunnable(c, cancelled);
   }
 
+  const targets = await rerunnableRunIds(c.cwd, cancelled, runIds);
+  if (targets === null) return null;
+  if (targets.length === 0) return settleUnrerunnable(c, cancelled);
+
   const rerun: string[] = [];
   let stillRunning = false;
-  for (const runId of runIds) {
+  for (const runId of targets) {
     try {
       // --failed re-runs only the cancelled/failed jobs, so a passing matrix
       // leg is not paid for twice.

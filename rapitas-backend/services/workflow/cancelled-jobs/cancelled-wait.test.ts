@@ -86,7 +86,8 @@ const check = (bucket: string, runId = 777, jobId = 1): PrCheck => ({
   link: `https://github.com/o/r/actions/runs/${runId}/job/${jobId}`,
 });
 
-const jobs = (...steps: unknown[]) => JSON.stringify({ jobs: [{ databaseId: 1, steps }] });
+const jobs = (...steps: unknown[]) =>
+  JSON.stringify({ jobs: [{ databaseId: 1, steps }], attempt: 1 });
 
 beforeEach(() => {
   execCalls.length = 0;
@@ -119,11 +120,12 @@ describe('waiting for the run to finish', () => {
     expect(recorded).toHaveLength(1);
   });
 
-  test('a rerun refused as in progress records nothing and does not inspect jobs', async () => {
+  test('a rerun refused as in progress records and notifies nothing', async () => {
     rerunFailure = 'run 777 is still in progress';
     expect(await handleCancelledChecks(candidate, [check('cancel')])).toBeNull();
     expect(recorded).toEqual([]);
-    expect(execCalls).toHaveLength(1);
+    expect(notifications).toEqual([]);
+    expect(execCalls.filter((c) => c.includes('run rerun'))).toHaveLength(1);
   });
 
   test('the last rerun inside the budget is still dispatched', async () => {
@@ -142,6 +144,7 @@ describe('runner unavailable', () => {
         { databaseId: 1, steps: [] },
         { databaseId: 2, steps: [] },
       ],
+      attempt: 1,
     });
     const rest = await handleCancelledChecks(candidate, [check('cancel'), check('cancel', 777, 2)]);
     expect(rest).toBeNull();

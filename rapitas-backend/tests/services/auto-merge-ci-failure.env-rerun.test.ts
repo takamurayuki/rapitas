@@ -275,9 +275,11 @@ describe('handleCiFailure — 環境要因の再実行履歴を取得できな�
   test.each([
     { name: '単発の取得失敗', responses: [null], reruns: 0 },
     { name: '同じ head での連続取得失敗', responses: [null, null], reruns: 0 },
-    { name: '復旧後に同じ head の記録あり', responses: [null, recorded], reruns: 0 },
+    // Task 2348: a spent head still reads the checks and logs (a transient
+    // failure of another run is bounded by its attempt, not by this budget).
+    { name: '復旧後に同じ head の記録あり', responses: [null, recorded], reruns: 0, reads: 1 },
     { name: '復旧後に記録なし', responses: [null, []], reruns: 1 },
-  ])('$name', async ({ responses, reruns }) => {
+  ])('$name', async ({ responses, reruns, reads }) => {
     mockAptFailure();
     const findMany = mockPrisma.workflowTransition.findMany;
     for (const [index, rows] of responses.entries()) {
@@ -291,8 +293,9 @@ describe('handleCiFailure — 環境要因の再実行履歴を取得できな�
       expect(ghCalls.filter((cmd) => cmd.includes('run rerun'))).toEqual(
         expectedReruns === 0 ? [] : ['gh run rerun 900 --failed'],
       );
-      expect(mockReadPrChecks).toHaveBeenCalledTimes(2 * expectedReruns);
-      if (expectedReruns === 0) expect(ghCalls).toEqual([]);
+      const expectedReads = evaluations === responses.length ? (reads ?? 2 * reruns) : 0;
+      expect(mockReadPrChecks).toHaveBeenCalledTimes(expectedReads);
+      if (expectedReads === 0) expect(ghCalls).toEqual([]);
       expect(mockRecordTransition).toHaveBeenCalledTimes(expectedReruns);
       expect(mockAttemptCiRepair).toHaveBeenCalledTimes(evaluations - expectedReruns);
     }

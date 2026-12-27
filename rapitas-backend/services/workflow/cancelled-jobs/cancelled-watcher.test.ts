@@ -31,7 +31,9 @@ const execMock = mock((cmd: string, optsOrCb: unknown, cb?: ExecCallback) => {
     callback(Object.assign(new Error('Command failed'), { stderr: rerunFailure }));
     return;
   }
-  const stdout = cmd.includes('--json jobs') ? JSON.stringify({ jobs: jobsFixture }) : '[]';
+  const stdout = cmd.includes('--json jobs')
+    ? JSON.stringify({ jobs: jobsFixture, attempt: 1 })
+    : '[]';
   callback(null, { stdout, stderr: '' });
 });
 mock.module('node:child_process', () => ({ exec: execMock, execFile: execMock }));
