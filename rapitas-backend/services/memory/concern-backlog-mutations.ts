@@ -13,8 +13,9 @@ import { specForConcernSource, type ConcernTaskSpec } from './concern-task-spec'
 import { resolveDefaultThemeId } from './theme-resolution';
 import { orderAfterSameReviewTask } from './concern-review-order';
 import { isValidConcernId, toConcernEntry, CONCERN_SELECT } from './concern-backlog-queries';
-import type { ConcernType, ConcernSeverity } from './concern-backlog-types';
+import type { ConcernType, ConcernSeverity, ConcernEntry } from './concern-backlog-types';
 import { withTypePrefix } from './concern-task-title';
+import { CiRedDuplicateError, findCiRedBlocker } from '../self-improvement/ci-green-keeper-task';
 
 const log = createLogger('memory:concern-backlog');
 
@@ -94,19 +95,87 @@ const TYPE_PREFIX: Record<ConcernType, string> = {
   other: '[Concern]',
 };
 
+// One conversion at a time: the CI watch and the promoter may convert concerns of
+// the same red together, and "no unfinished task" must hold until the task exists.
+let conversionTail: Promise<unknown> = Promise.resolve();
+
+/** What the CI watch already knows about the red run behind a concern. */
+interface CiRunFacts {
+  workflow?: string;
+  observedAt?: Date;
+}
+
+/**
+ * Refuse to convert a CI-red concern whose workflow already has a repair, and
+ * link the concern to that task so the promoter does not pick it again.
+ *
+ * @throws {CiRedDuplicateError} When the repair exists / 修正タスクがある場合
+ */
+async function assertNoCiRedRepair(
+  concern: ConcernEntry,
+  themeId: number,
+  run: CiRunFacts,
+): Promise<void> {
+  let workflow = run.workflow;
+  if (!workflow) {
+    const [theme, row] = await Promise.all([
+      prisma.theme.findUnique({ where: { id: themeId }, select: { id: true, name: true } }),
+      prisma.knowledgeEntry.findUnique({
+        where: { id: concern.id },
+        select: { contentHash: true },
+      }),
+    ]);
+    // Loaded on demand: the filing module imports the concern service (cycle).
+    const { parseCiRedTitle } = await import('../self-improvement/ci-green-keeper-filing');
+    workflow = theme
+      ? parseCiRedTitle(concern.title, theme, row?.contentHash ?? null)?.workflow
+      : undefined;
+  }
+  if (!workflow) {
+    log.warn({ concernId: concern.id }, 'CI-red concern names no workflow — not checked');
+    return;
+  }
+  const blocker = await findCiRedBlocker({
+    themeId,
+    workflow,
+    observedAt: run.observedAt ?? concern.createdAt,
+  });
+  if (!blocker) return;
+  await prisma.knowledgeEntry.updateMany({
+    where: { id: concern.id, sourceId: 'open' },
+    data: { sourceId: `task_${blocker.taskId}` },
+  });
+  throw new CiRedDuplicateError(blocker);
+}
+
 /**
  * Converts a concern into a dedicated task (deterministically, no AI), then
  * marks the concern as task_created.
  *
  * @param concernId - Concern id / 懸念ID
  * @param specOverride - Spec used only when the origin has none of its own (auto-promotion) / 出所に仕様が無いときだけ使う仕様
+ * @param run - Red-run facts of a CI concern; derived from the concern when omitted / 赤runの情報
  * @returns Created task id, or null on failure / 作成タスクID
+ * @throws {CiRedDuplicateError} When the CI workflow already has a repair task / 修正タスクがある場合
  */
 export async function convertConcernToTask(
   concernId: number,
   specOverride?: ConcernTaskSpec,
+  run: CiRunFacts = {},
 ): Promise<number | null> {
   if (!isValidConcernId(concernId)) return null;
+  const job = () => convert(concernId, specOverride, run);
+  const next = conversionTail.then(job, job);
+  conversionTail = next.catch(() => {});
+  return next;
+}
+
+/** The conversion itself; only {@link convertConcernToTask} may call it. */
+async function convert(
+  concernId: number,
+  specOverride: ConcernTaskSpec | undefined,
+  run: CiRunFacts,
+): Promise<number | null> {
   const row = await prisma.knowledgeEntry.findFirst({
     where: { id: concernId, sourceType: 'concern' },
     select: CONCERN_SELECT,
@@ -128,6 +197,10 @@ export async function convertConcernToTask(
       { concernId, themeId },
       'Concern had no theme — assigning default theme on conversion',
     );
+  }
+
+  if (concern.source === 'ci_watch' && themeId != null) {
+    await assertNoCiRedRepair(concern, themeId, run);
   }
 
   // Without a spec the intake gate stops and asks an operator (tasks 700/702).
