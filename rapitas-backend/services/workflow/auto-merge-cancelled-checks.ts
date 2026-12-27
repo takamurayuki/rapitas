@@ -115,8 +115,9 @@ async function rerunsSpentFor(taskId: number, headSha: string): Promise<number> 
  * never ran a step (no runner) gets one re-run, counted by its attempt; a run
  * where a job ran a step stays under the per-head budget.
  *
- * @returns The allowed runs, or null when any run cannot be judged yet. /
- *   再実行してよい run。判定できない run があれば null
+ * @returns The allowed runs (one that cannot be judged is left out), or null
+ *   when some run cannot be judged and no run had a job that ran a step. /
+ *   再実行してよい run。手順が走った run が無く判定できない run があれば null
  */
 async function rerunnableRunIds(
   cwd: string,
@@ -124,21 +125,22 @@ async function rerunnableRunIds(
   runIds: string[],
 ): Promise<string[] | null> {
   const { ran, unreadable } = await classifyCancelledJobs(cwd, cancelled);
-  if (unreadable.length > 0) return null;
   // NOTE: per run — a step-ran job in one run must not re-run another run that
-  // already had its one re-run.
+  // already had its one re-run, nor may an unreadable run hold it back.
   const ranRuns = new Set(rerunRunIdsFromChecks(ran));
+  const unreadRuns = new Set(rerunRunIdsFromChecks(unreadable));
   const allowed: string[] = [];
+  let undetermined = false;
   for (const runId of runIds) {
     if (!ranRuns.has(runId)) {
-      const attempt = (await readRunState(cwd, runId))?.attempt;
+      const attempt = unreadRuns.has(runId) ? null : (await readRunState(cwd, runId))?.attempt;
       // Without the attempt a second re-run cannot be ruled out.
-      if (attempt == null) return null;
+      if (attempt == null) undetermined = true;
       if (attempt !== 1) continue;
     }
     allowed.push(runId);
   }
-  return allowed;
+  return undetermined && ranRuns.size === 0 ? null : allowed;
 }
 
 /**

@@ -399,24 +399,71 @@ describe('異なる run の取り消しが混在する場合', () => {
     expect(mockAttemptCiRepair).not.toHaveBeenCalled();
   });
 
-  test('attempt が読めない手順0があれば、手順実行済みの run も含めて待つ', async () => {
-    const cancelled = cancel([
-      [777, STEPLESS, null],
-      [888, RAN, 1],
-    ]);
-    expect(await handleCancelledChecks(candidate, cancelled)).toBeNull();
-    expect(reruns()).toEqual([]);
-    expect(transitions).toEqual([]);
+  // An unreadable run is skipped, not the whole batch, once another run ran a step.
+  /** `ids`: runs whose jobs cannot be read at all. */
+  const unreadable = (runs: Run[], ids: number[]) => {
+    const cancelled = cancel(runs);
+    for (const id of ids) delete runStates[String(id)];
+    return cancelled;
+  };
+
+  test.each<[string, Run[], number[], number[]]>([
+    [
+      'attempt が読めない手順0と手順実行済み',
+      [
+        [777, STEPLESS, null],
+        [888, RAN, 1],
+      ],
+      [],
+      [888],
+    ],
+    [
+      'jobs が読めない run と手順実行済み',
+      [
+        [777, STEPLESS, 2],
+        [888, RAN, 1],
+      ],
+      [777],
+      [888],
+    ],
+    [
+      '読めない run・初回の手順0・手順実行済み',
+      [
+        [777, STEPLESS, 1],
+        [888, STEPLESS, 1],
+        [999, RAN, 1],
+      ],
+      [777],
+      [888, 999],
+    ],
+  ])('読めない run だけを飛ばしてやり直す: %s', async (_n, runs, broken, expected) => {
+    expect(await handleCancelledChecks(candidate, unreadable(runs, broken))).toBeNull();
+    expect(reruns()).toEqual(expected.map((id) => `gh run rerun ${id} --failed`));
+    expect((transitions[0].metadata as { runIds?: string[] }).runIds).toEqual(expected.map(String));
+    expect(mockAttemptCiRepair).not.toHaveBeenCalled();
   });
 
-  test('jobs が読めない run があれば、手順実行済みの run も含めて待つ', async () => {
-    const cancelled = cancel([
-      [777, STEPLESS, 2],
-      [888, RAN, 1],
-    ]);
-    delete runStates['777'];
-    expect(await handleCancelledChecks(candidate, cancelled)).toBeNull();
+  test.each<[string, Run[], number[]]>([
+    [
+      'jobs が読めない',
+      [
+        [777, STEPLESS, 1],
+        [888, STEPLESS, 1],
+      ],
+      [777],
+    ],
+    [
+      'attempt が読めない',
+      [
+        [777, STEPLESS, null],
+        [888, STEPLESS, 1],
+      ],
+      [],
+    ],
+  ])('手順が走った run が無ければ全体を待つ: %s', async (_n, runs, broken) => {
+    expect(await handleCancelledChecks(candidate, unreadable(runs, broken))).toBeNull();
     expect(reruns()).toEqual([]);
     expect(transitions).toEqual([]);
+    expect(notifications).toEqual([]);
   });
 });
