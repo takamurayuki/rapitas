@@ -2,8 +2,8 @@
  * retro-cause-counts tests
  *
  * Pins that requirement replans count as replans (not repairs), and that the
- * effect reaches runProcessRetro and the experiment metrics. Imports go through
- * the production entry points so the assertions hold across the module split.
+ * effect reaches the completion handler (recordTaskOutcome) and the experiment
+ * metrics. Imports go through the production entry points so the assertions hold across the module split.
  */
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'fs';
@@ -21,7 +21,7 @@ mock.module('../../../config/logger', () => ({
 const findMany = mock((): Promise<RetroTransitionRow[]> => Promise.resolve([]));
 mock.module('../../../config/database', () => ({
   prisma: {
-    workflowTransition: { findMany },
+    workflowTransition: { findMany, count: () => Promise.resolve(0) },
     task: { findUnique: () => Promise.resolve({ title: 'test task' }) },
     userSettings: { findFirst: () => Promise.resolve(null) },
   },
@@ -34,6 +34,31 @@ mock.module('../../memory/concern-backlog-service', () => ({
   submitConcern: () => Promise.resolve(1),
 }));
 mock.module('../../memory/timeline', () => ({ appendEvent: () => Promise.resolve() }));
+// The other completion-handler steps are stubbed so only the retrospective runs for real.
+mock.module('../outcome-ideation-calibration', () => ({
+  recordIdeationCalibration: () => Promise.resolve(),
+}));
+mock.module('../../memory/outcome-reinforcement', () => ({
+  applyOutcomeReinforcement: () => Promise.resolve(),
+  parseKnowledgeUsage: () => undefined,
+  mergeKnowledgeUsage: () => undefined,
+}));
+mock.module('../../decision-ledger', () => ({ settleDecisions: () => Promise.resolve() }));
+mock.module('../../memory/decision-journal', () => ({
+  calibratePlanDecisionsForTask: () => Promise.resolve(),
+}));
+mock.module('../../memory/hypothesis-outcome-validation', () => ({
+  validateHypothesesForTaskOutcome: () => Promise.resolve(),
+}));
+mock.module('../../self-learning/task-learning-recorder', () => ({
+  recordTaskLearningArtifacts: () => Promise.resolve(),
+}));
+mock.module('../../self-learning/experiment-loop/experiment-lifecycle', () => ({
+  updateExperimentProgress: () => Promise.resolve(),
+}));
+mock.module('../../memory/playbook/playbook-generate', () => ({
+  maybeGeneratePlaybook: () => Promise.resolve(),
+}));
 
 const previousDataDir = process.env.RAPITAS_DATA_DIR;
 const dataDir = mkdtempSync(join(tmpdir(), 'retro-cause-counts-test-'));
@@ -41,7 +66,7 @@ process.env.RAPITAS_DATA_DIR = dataDir;
 
 const { buildEvidenceBundle, countCauses, isRoutineBudgetedRepair } =
   await import('./retro-evidence');
-const { runProcessRetro } = await import('./retro-review');
+const { recordTaskOutcome } = await import('../outcome-telemetry');
 const { writeRetroReviewEnabled } = await import('./retro-settings-store');
 const { computeTaskMetrics } =
   await import('../../self-learning/experiment-loop/experiment-metrics');
@@ -105,7 +130,7 @@ describe('requirement replan cause counts', () => {
   test('runProcessRetro calls the AI for a task with only a requirement replan', async () => {
     findMany.mockResolvedValue([row('requirement_evidence_replan')]);
 
-    await runProcessRetro(1);
+    await recordTaskOutcome(1, 'completed');
 
     expect(sendAIMessage).toHaveBeenCalledTimes(1);
   });
