@@ -67,7 +67,7 @@ export function buildTriagedTestCheck(input: TriagedTestCheckInput): Verificatio
       errorCount: 0,
       details: [
         `${commandCount} test command(s) failed, but the baseline comparison was indeterminate`,
-        '(merge-base / baseline worktree unavailable after retries), so the failures could not be',
+        '(no usable baseline, its runs disagreed, or item names not comparable), so the failures could not be',
         'attributed to this change. Skipped as a hard gate; reported to the concern backlog.',
         `Unattributed scoped test files: ${unattributed.join(', ')}`,
         '',
@@ -104,14 +104,17 @@ export function buildTriagedTestCheck(input: TriagedTestCheckInput): Verificatio
   const base = newOk
     ? `${commandCount} test command(s): passed (${preExisting.length} pre-existing failure(s) excluded)`
     : rawDetail.slice(0, maxDetailChars);
-  // NOTE: Without a baseline the file names go first: `details` is cut at the tail.
+  // NOTE: With unattributed files the names go first: `details` is cut at the tail.
   const { unattributed } = triage;
+  const disagreed = triage.unattributedReason === 'baseline-disagreed';
   const attribution =
     unattributed === undefined
       ? ''
       : [
-          `Failing test files added by this change: ${newFailures.join(', ')}`,
-          `Unattributed (baseline unavailable): ${unattributed.join(', ') || 'none'}`,
+          disagreed
+            ? `New failing test files: ${newFailures.join(', ') || 'none'}`
+            : `Failing test files added by this change: ${newFailures.join(', ')}`,
+          `Unattributed (${disagreed ? 'baseline runs disagreed or item names not comparable' : 'baseline unavailable'}): ${unattributed.join(', ') || 'none'}`,
           '',
           '',
         ].join('\n');

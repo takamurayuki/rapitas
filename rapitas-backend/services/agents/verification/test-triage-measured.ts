@@ -13,6 +13,7 @@ import { bootstrapProjectDependencies } from '../orchestrator/git-operations/wor
 import { createLogger } from '../../../config/logger';
 import { buildFileScopedCommand } from './related-tests';
 import { runMeasuredTest } from './verification-test-measurement';
+import type { Comparison } from './failed-item-names';
 
 const log = createLogger('agents:verification:test-triage');
 
@@ -216,6 +217,8 @@ export interface MeasuredFileResult {
   passedCount?: number;
   /** Why the count is missing; set whenever `passedCount` is undefined. */
   unreadableReason?: string;
+  /** Set only on a failed run that may be compared with another version. */
+  comparison?: Comparison;
 }
 
 /**
@@ -243,9 +246,11 @@ export async function measureTestFile(
   const command = buildFileScopedCommand(projectRoot, [file]);
   const m = await runMeasuredTest(command, projectRoot, TRIAGE_TEST_TIMEOUT_MS, run);
   const failed = m.res.code !== 0 && m.res.code !== 124;
-  if (m.passedCount !== undefined) return { failed, passedCount: m.passedCount };
+  const mark = m.comparison ? { comparison: m.comparison } : {};
+  if (m.passedCount !== undefined) return { failed, passedCount: m.passedCount, ...mark };
   return {
     failed,
+    ...mark,
     unreadableReason:
       m.unreadableReason ??
       (m.res.code === 124 ? 'the run timed out' : 'no pass count could be read from the report'),
