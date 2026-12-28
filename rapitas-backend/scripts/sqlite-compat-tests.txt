@@ -278,6 +278,8 @@ services/tenancy/workspace-upsert-in-transaction.test.ts
 services/goals/goal-companion-exam.sqlite.test.ts
 services/workflow/workflow-case-context.files.sqlite.test.ts
 services/assistant/status/status-prisma-source.notices.sqlite.test.ts
+# Task 2327: approved study materials reach the stored descriptions (real SQLite).
+services/assistant/roadmap-commit.materials.sqlite.test.ts
 services/tenancy/child-workspace-parents.sqlite.test.ts
 services/agents/orchestrator/log-chunk-manager-workspace.sqlite.test.ts
 services/tenancy/default-workspace-stamp.sqlite.test.ts
@@ -285,3 +287,4 @@ routes/system/tenancy-claim-default.sqlite.test.ts
 # A mock round a restart left at "generating" is drawn again by the reconciler (2323/2325/2332, real SQLite).
 services/workflow/screen-mock/screen-mock-recovery.sqlite.test.ts
 services/assistant/roadmap-commit.category.sqlite.test.ts
+services/workflow/process-retro/retro-cause-counts.test.ts

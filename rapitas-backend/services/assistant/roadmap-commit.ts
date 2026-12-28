@@ -34,14 +34,13 @@ import { createTask } from '../task/task-mutations';
 import { writeWithGoal } from '../task/task-theme-goal';
 import { normalizeCriteria } from './criteria-text';
 import { promoteNoneToGoal } from './roadmap-goal-rule';
-import { normalizeCategoryIcon, normalizeCategoryName } from './roadmap-category';
+import { usableMaterials, withMaterialsSection } from './roadmap-materials';
+import type { StudyMaterial } from './roadmap-types';
+import { resolveCategoryId, type ApprovedCategory } from './roadmap-commit-category';
 
 const logger = createLogger('assistant-roadmap-commit');
 
-/** The category a new theme goes under, as the approved plan states it. */
-export type ApprovedCategory =
-  | { kind: 'existing'; id: number; name?: string }
-  | { kind: 'new'; name: string; icon?: string };
+export type { ApprovedCategory };
 
 /** Where a step's work goes, as the approved plan states it. */
 export type ApprovedPlacement =
@@ -85,6 +84,8 @@ export interface ApprovedPlan {
   steps: ApprovedStep[];
   /** Created under the project only; ignored when the plan has none. */
   milestones?: ApprovedMilestone[];
+  /** Written into every task's description, with their sources. */
+  studyMaterials?: StudyMaterial[];
 }
 
 export interface RoadmapResult {
@@ -101,6 +102,11 @@ export interface RoadmapResult {
    * nothing did. Zero is a real answer: it failed on the very first one.
    */
   failedAfter: number | null;
+  /**
+   * The stored descriptions in `taskIds` order, only when materials were added:
+   * a client that rewrites a description must start from this text.
+   */
+  descriptions?: string[];
 }
 
 /**
@@ -120,46 +126,6 @@ async function resolve(
     return made.id;
   }
   return null;
-}
-
-/**
- * The category id for a new theme, creating the category if the plan said to.
- * A category of the same name is reused, and existing rows are never changed.
- *
- * @param choice - The approved category / 承認されたカテゴリ
- * @returns The id, or null for no category / カテゴリID（無ければ null）
- */
-async function resolveCategoryId(choice: ApprovedCategory | undefined): Promise<number | null> {
-  // No category on screen means none is created or read.
-  if (!choice) return null;
-  if (choice.kind === 'existing') {
-    const found = await prisma.category.findFirst({
-      where: { id: choice.id },
-      select: { id: true },
-    });
-    if (found) return found.id;
-  } else {
-    // NOTE: The payload is not trusted: the name and icon are checked again here.
-    const name = normalizeCategoryName(choice.name);
-    if (name) {
-      const all = await prisma.category.findMany({
-        select: { id: true, name: true, sortOrder: true },
-        orderBy: { id: 'asc' },
-      });
-      const same = all.find((c) => c.name.trim() === name);
-      if (same) return same.id;
-      const sortOrder = Math.max(-1, ...all.map((c) => c.sortOrder)) + 1;
-      const icon = normalizeCategoryIcon(choice.icon);
-      const made = await prisma.category.create({ data: { name, icon, sortOrder } });
-      return made.id;
-    }
-  }
-  const learning = await prisma.category.findFirst({
-    where: { isDefault: true, mode: 'learning' },
-    select: { id: true },
-    orderBy: { id: 'asc' },
-  });
-  return learning?.id ?? null;
 }
 
 /**
@@ -250,14 +216,17 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
   // Before any task too, so a roadmap that stops partway still leaves the default.
   if (themeId !== null && projectId !== null) await adoptThemeGoal(themeId, projectId);
 
+  const materials = usableMaterials(plan.studyMaterials);
   const taskIds: number[] = [];
+  const descriptions: string[] = [];
   let failedAfter: number | null = null;
 
   for (const step of plan.steps) {
     try {
+      const description = withMaterialsSection(step.description, materials);
       const task = await createTask(prisma, {
         title: step.title,
-        description: step.description,
+        description,
         // Omitted rather than nulled when the plan carried no date: a null
         // would be an instruction to clear one, and there is none to clear.
         ...(step.dueDate ? { dueDate: step.dueDate } : {}),
@@ -272,7 +241,10 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
           : {}),
         companion: { origin: 'roadmap_commit' },
       });
-      if (task) taskIds.push(task.id);
+      if (task) {
+        taskIds.push(task.id);
+        descriptions.push(description);
+      }
     } catch (err) {
       // Stop rather than carry on: the steps are ordered, and filing the
       // later ones without the earlier would leave a plan nobody can follow.
@@ -286,5 +258,12 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
     { themeId, projectId, milestones: milestoneIds.length, created: taskIds.length, failedAfter },
     'roadmap committed',
   );
-  return { themeId, projectId, taskIds, milestoneIds, failedAfter };
+  return {
+    themeId,
+    projectId,
+    taskIds,
+    milestoneIds,
+    failedAfter,
+    ...(materials.length > 0 ? { descriptions } : {}),
+  };
 }

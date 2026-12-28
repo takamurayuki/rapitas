@@ -28,6 +28,7 @@ export async function postRoadmapCommit(draft: Draft): Promise<Committed> {
       steps: draft.steps,
       // Only sent when shown: the server creates them under the project.
       ...(draft.milestones?.length ? { milestones: draft.milestones } : {}),
+      ...(draft.studyMaterials?.length ? { studyMaterials: draft.studyMaterials } : {}),
     }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);

@@ -31,6 +31,8 @@ import { useTranslations } from 'next-intl';
 import { useRoadmap, type Placement } from './use-roadmap';
 import { RoadmapQuestions } from './RoadmapQuestions';
 import { RoadmapPlanList } from './RoadmapPlanList';
+import { RoadmapMaterials } from './RoadmapMaterials';
+import { RoadmapMaterialPlan } from './RoadmapMaterialPlan';
 
 export interface TaskRoadmapProps {
   /** What the user asked for, handed over by the single input. */
@@ -42,6 +44,7 @@ export function TaskRoadmap({ handedOver }: TaskRoadmapProps = {}) {
   const {
     draft,
     asked,
+    settled,
     answers,
     setAnswers,
     drafting,
@@ -64,10 +67,30 @@ export function TaskRoadmap({ handedOver }: TaskRoadmapProps = {}) {
     const above = category ? `${category.name}${mark} > ` : '';
     return `${above}${name ?? '—'}${kind === 'new' ? t('isNew') : ''}`;
   };
+  // A certification plan with materials is laid out so that what it studies
+  // with is read before the steps; every other plan is drawn as before.
+  const materials = draft?.studyMaterials?.length ? draft.studyMaterials : null;
+  const questions = (
+    <RoadmapQuestions
+      questions={asked}
+      answers={answers}
+      setAnswers={setAnswers}
+      settled={settled}
+      density={materials ? 'comfortable' : 'compact'}
+    />
+  );
+  const createClass = materials ? 'ml-auto block text-sm' : 'w-full text-xs';
+  // The materials layout is read as a document: 14px body, 12px captions
+  // (docs/design/ui-design-language.md §4). The compact layout is unchanged.
+  const size = materials
+    ? { title: 'text-base', goal: 'text-base', meta: 'text-xs', deadline: 'text-xs' }
+    : { title: 'text-xs', goal: 'text-xs', meta: 'text-[11px]', deadline: 'text-[10px]' };
 
   return (
     <section className="space-y-2 p-2">
-      <h3 className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">{t('title')}</h3>
+      <h3 className={`${size.title} font-semibold text-zinc-700 dark:text-zinc-200`}>
+        {materials ? t('materials.title') : t('title')}
+      </h3>
 
       {drafting && <p className="text-[11px] text-zinc-400">{t('thinking')}</p>}
       {unavailable && (
@@ -95,25 +118,55 @@ export function TaskRoadmap({ handedOver }: TaskRoadmapProps = {}) {
 
       {draft && !committed && (
         <div className="space-y-2">
-          <p className="text-xs font-medium text-zinc-800 dark:text-zinc-100">{draft.goal}</p>
-
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            {t('placement')}{' '}
-            <strong className="font-semibold text-zinc-900 dark:text-zinc-100">
-              {placement(draft.themeChoice)}
-            </strong>
+          <p className={`${size.goal} font-medium text-zinc-800 dark:text-zinc-100`}>
+            {draft.goal}
           </p>
 
-          <RoadmapQuestions questions={asked} answers={answers} setAnswers={setAnswers} />
+          <p className={`${size.meta} text-zinc-500 dark:text-zinc-400`}>
+            {materials ? (
+              t('materials.placement', {
+                theme: placement(draft.themeChoice),
+                project: placement(draft.projectChoice),
+              })
+            ) : (
+              <>
+                {t('placement')}{' '}
+                <strong className="font-semibold text-zinc-900 dark:text-zinc-100">
+                  {placement(draft.themeChoice)}
+                </strong>
+              </>
+            )}
+          </p>
+
+          {!materials && questions}
 
           {/* What she worked back from, when the request named a date. */}
           {draft.deadline && (
-            <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
-              {t('deadline', { date: draft.deadline })}
+            <p className={`${size.deadline} text-zinc-500 dark:text-zinc-400`}>
+              {materials
+                ? t(draft.deadlineFromExam ? 'materials.deadlineFromExam' : 'materials.deadline', {
+                    date: draft.deadline,
+                  })
+                : t('deadline', { date: draft.deadline })}
             </p>
           )}
 
-          <RoadmapPlanList steps={draft.steps} milestones={draft.milestones} />
+          {materials ? (
+            <>
+              {asked.length > 0 && (
+                <div className="space-y-1 border-t border-zinc-200 pt-2 dark:border-zinc-700">
+                  <h4 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                    {t('materials.answers')}
+                  </h4>
+                  {questions}
+                </div>
+              )}
+              <RoadmapMaterials materials={materials} />
+              <RoadmapMaterialPlan steps={draft.steps} milestones={draft.milestones} />
+            </>
+          ) : (
+            <RoadmapPlanList steps={draft.steps} milestones={draft.milestones} />
+          )}
 
           {/* Only when the goal is a choice between things. Searching takes
               the better part of a minute and reaches outside the machine,
@@ -184,9 +237,11 @@ export function TaskRoadmap({ handedOver }: TaskRoadmapProps = {}) {
               type="button"
               onClick={() => void commit()}
               disabled={committing}
-              className="w-full rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-700 disabled:opacity-50"
+              className={`${createClass} rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white transition-colors hover:bg-indigo-700 disabled:opacity-50`}
             >
-              {committing ? t('creating') : t('create', { count: draft.steps.length })}
+              {committing
+                ? t('creating')
+                : t(materials ? 'materials.create' : 'create', { count: draft.steps.length })}
             </button>
           )}
         </div>

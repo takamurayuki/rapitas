@@ -24,6 +24,16 @@ export type Placement =
   | { kind: 'new'; name: string; reason: string; category?: CategoryChoice }
   | { kind: 'none'; reason: string };
 
+/** A book or site to study with, and the page it was found on. */
+export interface StudyMaterial {
+  name: string;
+  kind: 'book' | 'site';
+  url: string;
+  reason: string;
+  /** How much there is (chapters, questions); empty when not established. */
+  scope: string;
+}
+
 export interface RoadmapStep {
   title: string;
   /**
@@ -50,6 +60,8 @@ export interface RoadmapStep {
   dueDate?: string;
   /** Index into `RoadmapDraft.milestones` of the milestone this step builds towards. */
   milestoneIndex?: number;
+  /** The study materials this step is about. Draft-only; the commit schema drops it. */
+  materialNames?: string[];
 }
 
 /**
@@ -100,6 +112,10 @@ export interface RoadmapDraft {
    * table with these as columns for the user to fill.
    */
   comparisonAxes: string[];
+  /** Materials of a certification plan, each with its source; absent when none. */
+  studyMaterials?: StudyMaterial[];
+  /** Whether `deadline` rests on the officially confirmed sitting period. */
+  deadlineFromExam?: boolean;
 }
 
 /** What the second round needs that the first one did not. */
@@ -110,4 +126,6 @@ export interface RoadmapRound {
   today?: Date;
   /** Overridable schedule lookup; the official pages by default. */
   examLookup?: (examName: string, obtain: string[]) => Promise<ExamFacts>;
+  /** Overridable material search; the web search by default. */
+  materialLookup?: (examName: string) => Promise<StudyMaterial[]>;
 }
