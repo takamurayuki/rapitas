@@ -283,3 +283,5 @@ services/tenancy/child-workspace-parents.sqlite.test.ts
 services/agents/orchestrator/log-chunk-manager-workspace.sqlite.test.ts
 services/tenancy/default-workspace-stamp.sqlite.test.ts
 routes/system/tenancy-claim-default.sqlite.test.ts
+# A mock round a restart left at "generating" is drawn again by the reconciler (2323/2325/2332, real SQLite).
+services/workflow/screen-mock/screen-mock-recovery.sqlite.test.ts
