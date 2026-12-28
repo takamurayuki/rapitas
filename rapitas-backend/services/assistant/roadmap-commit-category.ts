@@ -9,7 +9,8 @@ import { normalizeCategoryIcon, normalizeCategoryName } from './roadmap-category
 
 /** The category a new theme goes under, as the approved plan states it. */
 export type ApprovedCategory =
-  { kind: 'existing'; id: number; name?: string } | { kind: 'new'; name: string; icon?: string };
+  | { kind: 'existing'; id: number; name?: string }
+  | { kind: 'new'; name: string; icon?: string };
 
 /**
  * The category id for a new theme, creating the category if the plan said to.
