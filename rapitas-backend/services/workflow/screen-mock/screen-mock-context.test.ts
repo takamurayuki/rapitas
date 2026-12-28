@@ -417,6 +417,15 @@ describe('fix reason reaches the verifier (#2352)', () => {
     expect(ctx).not.toContain(HEAD);
   });
 
+  // Entry: workflow-implementer-context.ts calls buildChosenMockSection; its output is unchanged.
+  test('実装役の本番入口には今までどおりの見出しで理由が入る', async () => {
+    choose(chosen());
+    fix();
+    const ctx = await build('implementer');
+    expect(ctx).toContain(`# 前回の出来上がりへの指摘（直すこと）\n\n${REASON}`);
+    expect(ctx).not.toContain(HEAD);
+  });
+
   test('直しの理由の読み出しに失敗したら組み立てを止める', async () => {
     choose(chosen());
     state.failReasonRead = true;
