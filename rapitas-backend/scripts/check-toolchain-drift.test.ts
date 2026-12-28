@@ -211,11 +211,13 @@ function findSetupBunRefs(content: string) {
   return content.split(/\r?\n/).flatMap((raw, index) => {
     const line = raw.trim();
     if (line.startsWith('#')) return [];
-    const match = line.match(/oven-sh\/setup-bun@(\S+)(?:\s+#\s*v(\d+))?/);
+    // Quotes are excluded from the ref so a quoted scalar still equals the v1 SHA.
+    const match = line.match(/oven-sh\/setup-bun@([^\s'"]+)['"]?(?:\s+#\s*v(\d+))?/);
     if (!match) return [];
     const ref = match[1]!;
+    // A version tag is what actually runs, so the comment only describes SHA pins.
     // An unreadable major counts as old: a bare SHA cannot be shown to be v2+.
-    const major = Number(match[2] ?? ref.match(/^v(\d+)/)?.[1] ?? 0);
+    const major = Number(ref.match(/^v(\d+)/)?.[1] ?? match[2] ?? 0);
     return [{ line: index + 1, outdated: major < 2 || ref === SETUP_BUN_V1_SHA }];
   });
 }
@@ -253,6 +255,13 @@ describe('setup-bun の固定先', () => {
     ['uses: oven-sh/setup-bun@v1'],
     ['uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'],
     [`uses: oven-sh/setup-bun@${SETUP_BUN_V1_SHA} # v2`],
+    // Quoted scalars are valid YAML; a version tag outranks a contradicting comment.
+    [`uses: 'oven-sh/setup-bun@${SETUP_BUN_V1_SHA}' # v2`],
+    [`uses: "oven-sh/setup-bun@${SETUP_BUN_V1_SHA}" # v2`],
+    [`uses: 'oven-sh/setup-bun@${SETUP_BUN_V1_SHA}' # v3`],
+    ['uses: oven-sh/setup-bun@v1 # v2'],
+    ['uses: oven-sh/setup-bun@v1.2.0 # v2'],
+    ['uses: "oven-sh/setup-bun@v1" # v3'],
   ])('v1 と major 不明の参照は違反: %s', (line) => {
     expect(findSetupBunRefs(line)).toEqual([{ line: 1, outdated: true }]);
   });
@@ -262,6 +271,8 @@ describe('setup-bun の固定先', () => {
     ['uses: oven-sh/setup-bun@v2'],
     ['uses: oven-sh/setup-bun@1111111111111111111111111111111111111111 # v2.0.2'],
     ['uses: oven-sh/setup-bun@1111111111111111111111111111111111111111 # v3'],
+    ["uses: 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6' # v2"],
+    ['uses: "oven-sh/setup-bun@v2"'],
   ])('v2 以降の参照は通ること: %s', (line) => {
     expect(findSetupBunRefs(line)).toEqual([{ line: 1, outdated: false }]);
   });
