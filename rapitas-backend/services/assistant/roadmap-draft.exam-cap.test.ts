@@ -25,6 +25,7 @@ mock.module('../system/rapi-profile-store', () => ({
   readRapiCharacter: async () => null,
   writeRapiCharacter: async () => {},
 }));
+mock.module('./research-materials', () => ({ researchStudyMaterials: async () => [] }));
 
 const { draftRoadmap } = await import('./roadmap-draft');
 

@@ -123,7 +123,8 @@ export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' 
               question: t.String({ minLength: 1, maxLength: 200 }),
               answer: t.String({ minLength: 1, maxLength: 200 }),
             }),
-            { maxItems: MAX_ROADMAP_QUESTIONS },
+            // One over: a certification draft may add a question about materials.
+            { maxItems: MAX_ROADMAP_QUESTIONS + 1 },
           ),
         ),
       }),
@@ -200,6 +201,7 @@ export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' 
         projectChoice: body.projectChoice as ApprovedPlacement,
         steps: steps.map(({ confirmedCount: _count, ...step }) => step),
         milestones: body.milestones ?? [],
+        ...(body.studyMaterials?.length ? { studyMaterials: body.studyMaterials } : {}),
       });
 
       const actionId = await recordAction({
@@ -274,6 +276,19 @@ export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' 
               dueDate: t.Optional(t.String({ pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' })),
             }),
             { maxItems: 20 },
+          ),
+        ),
+        // Declared, or t.Object would drop it; commit re-checks each source URL.
+        studyMaterials: t.Optional(
+          t.Array(
+            t.Object({
+              name: t.String({ maxLength: 200 }),
+              kind: t.Union([t.Literal('book'), t.Literal('site')]),
+              url: t.String({ maxLength: MAX_TEXT_LENGTH }),
+              reason: t.String({ maxLength: 200 }),
+              scope: t.String({ maxLength: 200 }),
+            }),
+            { maxItems: 5 },
           ),
         ),
       }),

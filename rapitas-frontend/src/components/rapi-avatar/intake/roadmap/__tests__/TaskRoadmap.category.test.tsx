@@ -11,7 +11,9 @@ import ja from '../../../../../../messages/ja.json';
 
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string, vals?: Record<string, unknown>) => {
-    const text = (ja.rapiAvatar.roadmap as Record<string, string>)[key] ?? key;
+    // NOTE: `roadmap` also holds the nested `materials` group, so it is not all strings.
+    const text = (ja.rapiAvatar.roadmap as Record<string, unknown>)[key];
+    if (typeof text !== 'string') return key;
     return text.replace(/\{(\w+)\}/g, (_m, name: string) => String(vals?.[name] ?? ''));
   },
 }));

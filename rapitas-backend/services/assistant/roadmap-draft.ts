@@ -29,7 +29,9 @@
  * offered without one hands the decision back without helping make it.
  *
  * A certification goal is additionally checked against the official schedule
- * (`research-official.ts`): the model is not the source of those dates.
+ * (`research-official.ts`): the model is not the source of those dates. Its
+ * study materials are searched for and the plan is drafted again naming them
+ * (`roadmap-cert-lookup.ts`).
  *
  * Not responsible for creating anything — see the commit half.
  */
@@ -62,7 +64,9 @@ import {
 import { attachCategory } from './roadmap-category';
 import { capSteps, obtainedNames, orderByArtifacts } from './roadmap-artifacts';
 import { applyExamRules, withoutScheduleChecks } from './roadmap-exam-rules';
-import { researchOfficialExam, type ExamFacts } from './research-official';
+import type { ExamFacts } from './research-official';
+import { researchCertification } from './roadmap-cert-lookup';
+import { materialQuestions, replaceGenericNames, stepMaterialNames } from './roadmap-materials';
 import { promoteNoneToGoal } from './roadmap-goal-rule';
 import { resolveRoadmapMilestones, stepMilestoneIndexes } from '../goals/roadmap-milestones';
 import type {
@@ -72,6 +76,7 @@ import type {
   RoadmapQuestion,
   RoadmapRound,
   RoadmapStep,
+  StudyMaterial,
 } from './roadmap-types';
 
 const logger = createLogger('assistant-roadmap');
@@ -102,23 +107,6 @@ function publicStep(step: DraftStep): RoadmapStep {
   return out;
 }
 
-/** The lookup never stops a draft: a failure reads as "nothing confirmed". */
-async function lookUpExam(
-  examName: string,
-  obtain: string[],
-  round: RoadmapRound,
-): Promise<ExamFacts> {
-  const lookup =
-    round.examLookup ??
-    ((name: string, things: string[]) => researchOfficialExam(name, {}, things));
-  try {
-    return await lookup(examName, obtain);
-  } catch (err) {
-    logger.info({ err }, 'official lookup unavailable');
-    return {};
-  }
-}
-
 /**
  * Draft a plan for something the user wants to do.
  *
@@ -139,26 +127,24 @@ export async function draftRoadmap(
   const answers = round.answers ?? [];
   const isFinal = answers.length > 0;
 
+  const systemPrompt = isFinal ? PLAN_PROMPT : INTERVIEW_PROMPT;
+  let message = '';
   let raw: RawDraft | null = null;
   try {
+    message = buildRoadmapMessage({
+      text: utterance,
+      themes: world.themes,
+      projects: world.projects,
+      categories: world.categories,
+      today,
+      context: await buildCompanionContext(),
+      ...(isFinal ? { answers } : {}),
+    });
     const response = await sendAIMessage({
       provider: 'ollama',
-      systemPrompt: isFinal ? PLAN_PROMPT : INTERVIEW_PROMPT,
+      systemPrompt,
       maxTokens: 2560,
-      messages: [
-        {
-          role: 'user',
-          content: buildRoadmapMessage({
-            text: utterance,
-            themes: world.themes,
-            projects: world.projects,
-            categories: world.categories,
-            today,
-            context: await buildCompanionContext(),
-            ...(isFinal ? { answers } : {}),
-          }),
-        },
-      ],
+      messages: [{ role: 'user', content: message }],
     });
     raw = extractJson(response.content);
   } catch (err) {
@@ -166,6 +152,18 @@ export async function draftRoadmap(
     return null;
   }
   if (!raw) return null;
+
+  // Looked up before anything is resolved: the redraft replaces the plan.
+  const examName = asText(raw.examName, MAX_TITLE);
+  const provisional = examName ? resolveSteps(raw.steps, { today }) : [];
+  let facts: ExamFacts | undefined;
+  let studyMaterials: StudyMaterial[] = [];
+  if (examName && provisional.length > 0) {
+    const obtain = obtainedNames(provisional);
+    const request = { first: raw, systemPrompt, message };
+    const found = await researchCertification({ examName, obtain, round, today, ...request });
+    ({ facts, materials: studyMaterials, raw } = found);
+  }
 
   const deadlineInDays = asDayCount(raw.deadlineInDays);
   // NOTE: Resolved before the steps — their criteria are checked by the theme's kind.
@@ -183,14 +181,19 @@ export async function draftRoadmap(
       : themeChoice.kind === 'existing'
         ? world.themes.find((t) => t.id === themeChoice.id)?.isDevelopment !== false
         : undefined;
-  const steps = resolveSteps(raw.steps, {
+  const drafted = resolveSteps(raw.steps, {
     today,
     ...(deadlineInDays !== undefined ? { deadlineInDays } : {}),
     ...(isDevelopment !== undefined ? { isDevelopment } : {}),
   });
+  const steps = replaceGenericNames(drafted, studyMaterials);
   // Asking again once the answers are in is a loop with no exit, and the
-  // screen has no second place to put the questions.
+  // screen has no second place to put the model's questions. The one question
+  // added for unnamed materials is never repeated once answered.
   const questions = isFinal ? [] : resolveQuestions(raw.questions);
+  if (facts) {
+    questions.push(...materialQuestions(studyMaterials, drafted, { answers, questions }));
+  }
   // A plan with nothing to do is not a plan — but round one was asked for
   // questions, not a plan ("steps は暫定" in INTERVIEW_PROMPT), so an empty
   // provisional plan is not a failure there. Requiring steps discarded the
@@ -226,14 +229,12 @@ export async function draftRoadmap(
   };
   let assumed = raw.assumptions;
   let examNotes: string[] = [];
-  let materials: ExamFacts['materials'];
-  const examName = asText(raw.examName, MAX_TITLE);
-  if (examName && steps.length > 0) {
-    const facts = await lookUpExam(examName, obtainedNames(steps), round);
+  let publications: ExamFacts['materials'];
+  if (examName && facts && steps.length > 0) {
     const { notes, scheduleConfirmed, ...checked } = applyExamRules(plan, facts, dates, examName);
     plan = checked;
     examNotes = notes;
-    materials = facts.materials;
+    publications = facts.materials;
     if (scheduleConfirmed) {
       assumed = withoutScheduleChecks(assumed, raw.scheduleAssumptions);
     }
@@ -242,7 +243,7 @@ export async function draftRoadmap(
   const assumptions = [...resolveList(assumed, MAX_NOTE_ITEMS), ...examNotes];
   // NOTE: Ordered after the exam rules, which drop and add steps: ordering first
   // left a use behind when the step that made the thing was dropped.
-  const ordered = orderByArtifacts(plan.steps, dates, materials);
+  const ordered = orderByArtifacts(plan.steps, dates, publications);
   const capped = capSteps(ordered, MAX_ROADMAP_STEPS, dates);
   assumptions.push(...capped.notes);
   const draft: RoadmapDraft = {
@@ -250,11 +251,19 @@ export async function draftRoadmap(
     themeChoice,
     projectChoice,
     questions,
-    steps: capped.steps.map(publicStep),
+    steps: capped.steps.map((step) => {
+      const materialNames = stepMaterialNames(step, studyMaterials);
+      return { ...publicStep(step), ...(materialNames.length > 0 ? { materialNames } : {}) };
+    }),
     milestones: plan.milestones,
     assumptions,
     comparisonAxes: resolveList(raw.comparisonAxes, MAX_NOTE_ITEMS),
     ...(plan.deadline ? { deadline: plan.deadline } : {}),
+    // The exam rules keep a deadline on a certification plan only when the
+    // official sitting period was confirmed and has not passed.
+    ...(studyMaterials.length > 0
+      ? { studyMaterials, deadlineFromExam: !!(plan.deadline && facts?.exam) }
+      : {}),
   };
 
   logger.info(

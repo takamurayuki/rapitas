@@ -7384,7 +7384,27 @@
       "created": "Created {count}.",
       "stoppedAfter": "Stopped after {count}. The rest were not created.",
       "noteWritten": "The assumptions and decisions are in a note.",
-      "progress": "{current} / {total}"
+      "progress": "{current} / {total}",
+      "materials": {
+        "title": "Proposed roadmap",
+        "placement": "Filed under: theme ({theme}) / project ({project})",
+        "deadline": "Target date: {date}",
+        "deadlineFromExam": "Target date: {date} (worked back from the sitting period on the official page)",
+        "answers": "Your answers",
+        "heading": "Study materials ({count}, found on the web by Rapi)",
+        "linkTitle": "Open the source page in a new tab",
+        "book": "Book",
+        "site": "Site",
+        "scope": "Coverage: {scope}",
+        "reason": "Why: {reason}",
+        "note": "Materials without a source URL are not used in the plan or the tasks. After you approve, this list is added to each task's description.",
+        "steps": "Plan steps",
+        "uses": "Materials: {names}",
+        "done": "Done when: {done}",
+        "due": "Due: {date}",
+        "milestones": "Milestones",
+        "create": "Create {count} tasks"
+      }
     },
     "greeting": "I am ラピ, the agent that works on rapitas with you. What are we doing today? Just write it in the box below.",
     "prompt": {

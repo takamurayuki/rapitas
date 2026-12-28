@@ -133,7 +133,27 @@
       "created": "{count}件作りました。",
       "stoppedAfter": "{count}件までで止まりました。残りは作られていません。",
       "noteWritten": "前提と決めたことをノートに書きました。",
-      "progress": "{current} / {total}"
+      "progress": "{current} / {total}",
+      "materials": {
+        "title": "ロードマップの提案",
+        "placement": "置き場所: テーマ（{theme}）／プロジェクト（{project}）",
+        "deadline": "期日: {date}",
+        "deadlineFromExam": "期日: {date}（公式ページで確かめた実施期間から逆算）",
+        "answers": "質問への回答",
+        "heading": "使う教材（{count}件・ラピがウェブで調べました）",
+        "linkTitle": "出典のページを新しいタブで開く",
+        "book": "本",
+        "site": "サイト",
+        "scope": "範囲: {scope}",
+        "reason": "理由: {reason}",
+        "note": "出典の URL が無い教材は、計画にもタスクにも使いません。承認後、各タスクの本文にこの一覧が入ります。",
+        "steps": "計画のステップ",
+        "uses": "使う教材: {names}",
+        "done": "完了条件: {done}",
+        "due": "期日: {date}",
+        "milestones": "マイルストーン",
+        "create": "{count}件のタスクを作る"
+      }
     },
     "greeting": "ぼくは rapitas 専属のエージェント、ラピです。今日は何をしますか？やりたいことを下の欄にそのまま書いてください。",
     "prompt": {
