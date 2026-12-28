@@ -72,12 +72,7 @@ describe('the layout', () => {
   it('offers the deliverable as visible choices', () => {
     const setDeliverable = vi.fn();
     render(
-      <TaskSpecFields
-        {...props}
-        setDeliverable={setDeliverable}
-        isDevelopment={false}
-        specIssues={{}}
-      />,
+      <TaskSpecFields {...props} setDeliverable={setDeliverable} isDevelopment specIssues={{}} />,
     );
     const group = screen.getByRole('radiogroup', { name: 'specDeliverable' });
     expect(group.querySelectorAll('[role="radio"]')).toHaveLength(3);
@@ -109,7 +104,7 @@ describe('the explanations', () => {
   // Shown on demand behind a ? beside the label, not as text under every
   // field (2026-11-16): the form reads as fields, the details are a hover away.
   it('are behind a help button, not printed under the fields', () => {
-    render(<TaskSpecFields {...props} isDevelopment={false} specIssues={{}} />);
+    render(<TaskSpecFields {...props} isDevelopment specIssues={{}} />);
     expect(screen.queryByText('specCompletionNote')).toBeNull();
     expect(screen.queryByText('deliverableHint.pr')).toBeNull();
     expect(screen.getByRole('button', { name: 'specCompletionHelp' })).toBeTruthy();

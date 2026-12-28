@@ -1,7 +1,8 @@
 /**
  * CI Green Keeper — filing
  *
- * Writes the concerns for a red workflow or job and summarizes the failing jobs.
+ * Writes the concerns for a red workflow or job, summarizes the failing jobs and
+ * turns a filed concern into its repair task.
  * Not responsible for deciding which runs are red — ci-green-keeper.ts does.
  */
 import { createLogger } from '../../config/logger';
@@ -9,48 +10,26 @@ import { submitConcern } from '../memory/concern-backlog-service';
 import { dedupContentHash } from '../memory/concern-dedup-hash';
 import { jobDedupKey, type CiJob } from './ci-green-keeper-jobs';
 import type { CiRunView } from './ci-green-keeper';
+import {
+  ADVISORY_MARK,
+  buildCiRedTitle,
+  CiRedDuplicateError,
+  TITLE_PREFIX,
+  TITLE_SUFFIX,
+  workflowDedupKey,
+  type CiRedTarget,
+  type ThemeRef,
+} from './ci-green-keeper-task';
+import { concernNeedsPlanForProtectedPath } from '../memory/concern-task-spec';
+import { prisma } from '../../config/database';
 
 const log = createLogger('self-improvement:ci-green-keeper');
 
 const NO_DETAIL = '(失敗ジョブの詳細を取得できませんでした)';
 
-/** The theme a concern is filed under. */
-export type ThemeRef = { id: number; name: string };
-
-const TITLE_PREFIX = '[CI赤] ';
-const TITLE_SUFFIX = ' が失敗しています';
-const ADVISORY_MARK = ' (advisory)';
-
-/**
- * Title of a red-CI concern. {@link parseCiRedTitle} reads it back, so change both together.
- *
- * @param themeName - Theme name / テーマ名
- * @param branch - Mainline branch / 本線ブランチ
- * @param workflow - Workflow name / ワークフロー名
- * @param jobName - Set for an advisory job / advisoryジョブの場合のみ
- * @returns Concern title / 題名
- */
-export function buildCiRedTitle(
-  themeName: string,
-  branch: string,
-  workflow: string,
-  jobName?: string,
-): string {
-  const target = jobName === undefined ? workflow : `${workflow} / ${jobName}${ADVISORY_MARK}`;
-  return `${TITLE_PREFIX}${themeName}/${branch}: ${target}${TITLE_SUFFIX}`;
-}
-
-/** What a red-CI concern watches; jobName is null for a workflow concern. */
-export interface CiRedTarget {
-  branch: string;
-  workflow: string;
-  jobName: string | null;
-}
-
-/** Stable per theme+workflow: a red that persists across runs stays one concern. */
-function workflowDedupKey(themeId: number, workflow: string): string {
-  return `ci-red:${themeId}:${workflow}`;
-}
+// NOTE: The identity parts live in ci-green-keeper-task.ts (the conversion needs
+// them without importing this module); re-exported for existing importers.
+export { buildCiRedTitle, type ThemeRef, type CiRedTarget };
 
 /**
  * Branch, workflow and job of a concern titled by {@link buildCiRedTitle}.
@@ -151,16 +130,16 @@ ${detail}
  * @param branch - Mainline branch / 本線ブランチ
  * @param workflow - Workflow name / ワークフロー名
  * @param detail - Output of {@link describeJobs} / 失敗内容
- * @returns False when filing threw / 失敗時false
+ * @returns Concern id, null when filing failed / 懸念ID、失敗時null
  */
 export async function fileWorkflowConcern(
   theme: ThemeRef,
   branch: string,
   workflow: string,
   detail: string,
-): Promise<boolean> {
+): Promise<number | null> {
   try {
-    await submitConcern({
+    const filed = await submitConcern({
       title: buildCiRedTitle(theme.name, branch, workflow),
       detail: buildRedBody(branch, workflow, detail),
       type: 'bug',
@@ -169,10 +148,10 @@ export async function fileWorkflowConcern(
       source: 'ci_watch',
       dedupKey: workflowDedupKey(theme.id, workflow),
     });
-    return true;
+    return filed.id;
   } catch (err) {
     log.warn({ err, themeId: theme.id, workflow }, 'concern filing failed');
-    return false;
+    return null;
   }
 }
 
@@ -185,7 +164,7 @@ export async function fileWorkflowConcern(
  * @param job - Red job / 失敗ジョブ
  * @param detail - Concern body / 本文
  * @param location - Location that selects the task spec / タスク仕様を選ぶ場所
- * @returns False when filing threw / 失敗時false
+ * @returns Concern id, null when filing failed / 懸念ID、失敗時null
  */
 export async function fileJobConcern(
   theme: ThemeRef,
@@ -194,9 +173,9 @@ export async function fileJobConcern(
   job: CiJob,
   detail: string,
   location?: string,
-): Promise<boolean> {
+): Promise<number | null> {
   try {
-    await submitConcern({
+    const filed = await submitConcern({
       title: buildCiRedTitle(theme.name, branch, workflow, String(job.name)),
       detail,
       location,
@@ -207,9 +186,61 @@ export async function fileJobConcern(
       // Theme+workflow+job, never the run id: a persisting red stays ONE concern.
       dedupKey: jobDedupKey(theme.id, workflow, job.name ?? ''),
     });
-    return true;
+    return filed.id;
   } catch (err) {
     log.warn({ err, themeId: theme.id, workflow, job: job.name }, 'job concern filing failed');
-    return false;
+    return null;
+  }
+}
+
+/**
+ * Turn a filed CI-red concern into its repair task right away, outside the
+ * backlog refill's cap. Only an open concern is converted. Never throws: an
+ * open concern is retried by the next watch pass.
+ *
+ * @param concernId - Concern just filed or reused / 起票した懸念ID
+ * @param run - Workflow and creation time of the red run / 赤runのワークフローと作成時刻
+ */
+export async function createCiRedTask(
+  concernId: number,
+  run: { workflow: string; runCreatedAt?: string },
+): Promise<void> {
+  try {
+    // Loaded on demand: tests of other importers replace these modules partially.
+    const { retireIfRejected } = await import('../workflow/auto-run/concern-promotion-guard');
+    if (await retireIfRejected(concernId)) return;
+    const { getConcern, convertConcernToTask } = await import('../memory/concern-backlog-service');
+    const concern = await getConcern(concernId);
+    if (concern?.status !== 'open') return;
+    const taskId = await convertConcernToTask(concernId, undefined, {
+      workflow: run.workflow,
+      observedAt: run.runCreatedAt ? new Date(run.runCreatedAt) : undefined,
+    });
+    if (!taskId) return;
+    const { markAutoCreated, recordFiling } =
+      await import('../workflow/auto-run/backlog-promoter-idea');
+    await markAutoCreated(taskId);
+    // Lightweight mode has no plan, and a protected-path fix needs one.
+    if (concernNeedsPlanForProtectedPath(concern)) {
+      await prisma.task.update({
+        where: { id: taskId },
+        data: { workflowMode: 'standard', workflowModeOverride: true },
+      });
+    }
+    await recordFiling({
+      taskId,
+      source: 'concern',
+      sourceId: concernId,
+      title: concern.title,
+      basis: '本線の CI が赤',
+      expectation: '対象のワークフローが緑に戻る',
+    });
+    log.info({ concernId, taskId, workflow: run.workflow }, 'CI repair task created');
+  } catch (err) {
+    if (err instanceof CiRedDuplicateError) {
+      log.info({ concernId, taskId: err.taskId, reason: err.reason }, 'CI repair task not created');
+      return;
+    }
+    log.warn({ err, concernId }, 'CI repair task creation failed');
   }
 }

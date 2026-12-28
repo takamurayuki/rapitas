@@ -36,13 +36,16 @@ import { normalizeCriteria } from './criteria-text';
 import { promoteNoneToGoal } from './roadmap-goal-rule';
 import { usableMaterials, withMaterialsSection } from './roadmap-materials';
 import type { StudyMaterial } from './roadmap-types';
+import { resolveCategoryId, type ApprovedCategory } from './roadmap-commit-category';
 
 const logger = createLogger('assistant-roadmap-commit');
+
+export type { ApprovedCategory };
 
 /** Where a step's work goes, as the approved plan states it. */
 export type ApprovedPlacement =
   | { kind: 'existing'; id: number; name?: string }
-  | { kind: 'new'; name: string; reason?: string }
+  | { kind: 'new'; name: string; reason?: string; category?: ApprovedCategory }
   | { kind: 'none'; reason?: string };
 
 export interface ApprovedStep {
@@ -193,9 +196,14 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
     return { themeId: null, projectId: null, taskIds: [], milestoneIds: [], failedAfter: null };
   }
 
-  const themeId = await resolve(plan.themeChoice, (name) =>
-    prisma.theme.create({ data: { name, description: plan.goal } }),
-  );
+  const themeId = await resolve(plan.themeChoice, async (name) => {
+    const categoryId = await resolveCategoryId(
+      plan.themeChoice.kind === 'new' ? plan.themeChoice.category : undefined,
+    );
+    return prisma.theme.create({
+      data: { name, description: plan.goal, ...(categoryId !== null ? { categoryId } : {}) },
+    });
+  });
   // A none with enough steps is still a goal; see roadmap-goal-rule.ts.
   const projectChoice = promoteNoneToGoal(plan.projectChoice, plan.goal, plan.steps.length);
   const projectId = await resolve(projectChoice, (name) =>

@@ -147,11 +147,8 @@ describe('drafting the plan', () => {
 
   it('shows where the work would go, and that the theme is new', async () => {
     show();
-    await waitFor(() =>
-      expect(
-        screen.getByText('rapiAvatar.roadmap.placement:英語学習rapiAvatar.roadmap.isNew,自己開発'),
-      ).toBeTruthy(),
-    );
+    const line = await screen.findByText('rapiAvatar.roadmap.placement', { exact: false });
+    expect(line.textContent).toBe('rapiAvatar.roadmap.placement 英語学習rapiAvatar.roadmap.isNew');
   });
 
   it('lists every step with its description', async () => {

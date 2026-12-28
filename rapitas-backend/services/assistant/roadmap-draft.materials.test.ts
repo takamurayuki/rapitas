@@ -13,6 +13,7 @@ mock.module('../../config/database', () => ({
     userSettings: { findFirst: async () => null },
     theme: { findMany: async () => [] },
     project: { findMany: async () => [] },
+    category: { findMany: async () => [] },
   },
 }));
 

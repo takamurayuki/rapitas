@@ -243,6 +243,7 @@ routes/tasks/core/task-query-routes.merge-wait.test.ts
 services/self-improvement/ci-green-keeper-osv.test.ts
 # CI red whose only non-green jobs never got a runner files nothing (2343, real SQLite).
 services/self-improvement/ci-green-keeper.test.ts
+services/workflow/auto-run/auto-run-idle-ci-red.test.ts
 # Task 2131: the running implementer may ask ラピ, judged through the handler (real SQLite).
 routes/workflow/handlers/ask-rapi/ask-rapi-phase.sqlite.test.ts
 
@@ -285,3 +286,4 @@ services/tenancy/default-workspace-stamp.sqlite.test.ts
 routes/system/tenancy-claim-default.sqlite.test.ts
 # A mock round a restart left at "generating" is drawn again by the reconciler (2323/2325/2332, real SQLite).
 services/workflow/screen-mock/screen-mock-recovery.sqlite.test.ts
+services/assistant/roadmap-commit.category.sqlite.test.ts

@@ -3,7 +3,8 @@
  * TaskSpecEditSection
  *
  * The task detail's "仕様" accordion section (#1555): the goals, what is out
- * of scope, the constraints and the deliverable at a glance, and an editor
+ * of scope, the constraints and (development projects only) the deliverable
+ * at a glance, and an editor
  * for the whole spec — the completion criteria included — with the same
  * fields and rule as the new-task form. This is where a development-project
  * task stopped by the intake gate for a missing goal or criterion gets them.
@@ -104,12 +105,14 @@ export default function TaskSpecEditSection({
             <SpecList label={t('specGoals')} items={goals} />
             <SpecList label={t('specOutOfScope')} items={outOfScope} />
             <SpecList label={t('specConstraints')} items={constraints} />
-            <p className="text-sm text-zinc-700 dark:text-zinc-300">
-              <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mr-2">
-                {t('specDeliverable')}
-              </span>
-              {t(`deliverable.${deliverable}`)}
-            </p>
+            {isDevelopment && (
+              <p className="text-sm text-zinc-700 dark:text-zinc-300">
+                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mr-2">
+                  {t('specDeliverable')}
+                </span>
+                {t(`deliverable.${deliverable}`)}
+              </p>
+            )}
             <SpecList
               label={t('specStartConditions')}
               items={parseCriteriaList(task.startConditions)}

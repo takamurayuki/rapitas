@@ -44,6 +44,7 @@ import {
   MAX_ROADMAP_STEPS,
   MAX_ROADMAP_QUESTIONS,
   buildRoadmapMessage,
+  type CategoryRef,
   type NamedRef,
   type RoadmapAnswer,
 } from './roadmap-prompts';
@@ -60,6 +61,7 @@ import {
   composeDescription,
   type RawDraft,
 } from './roadmap-resolve';
+import { attachCategory } from './roadmap-category';
 import { capSteps, obtainedNames, orderByArtifacts } from './roadmap-artifacts';
 import { applyExamRules, withoutScheduleChecks } from './roadmap-exam-rules';
 import type { ExamFacts } from './research-official';
@@ -109,13 +111,13 @@ function publicStep(step: DraftStep): RoadmapStep {
  * Draft a plan for something the user wants to do.
  *
  * @param text - What they said they want / やりたいこと
- * @param world - The themes and projects that already exist / 既存のテーマとプロジェクト
+ * @param world - The themes, projects and categories that exist / 既存のテーマ・プロジェクト・カテゴリ
  * @param round - The answers from the first round, if this is the second / 1巡目の回答
  * @returns The plan, or null when nothing usable came back / 計画（作れなければ null）
  */
 export async function draftRoadmap(
   text: string,
-  world: { themes: NamedRef[]; projects: NamedRef[] },
+  world: { themes: NamedRef[]; projects: NamedRef[]; categories?: CategoryRef[] },
   round: RoadmapRound = {},
 ): Promise<RoadmapDraft | null> {
   const utterance = text.trim();
@@ -133,6 +135,7 @@ export async function draftRoadmap(
       text: utterance,
       themes: world.themes,
       projects: world.projects,
+      categories: world.categories,
       today,
       context: await buildCompanionContext(),
       ...(isFinal ? { answers } : {}),
@@ -166,7 +169,12 @@ export async function draftRoadmap(
   // NOTE: Resolved before the steps — their criteria are checked by the theme's kind.
   // A new theme is created with isDevelopment's schema default (false), so it counts as
   // non-development; an existing one missing the flag, or no theme, keeps development rules.
-  const themeChoice = resolvePlacement(raw.themeChoice, world.themes, 'new');
+  const themeChoice = attachCategory(
+    resolvePlacement(raw.themeChoice, world.themes, 'new'),
+    raw.themeChoice,
+    world.themes,
+    world.categories ?? [],
+  );
   const isDevelopment =
     themeChoice.kind === 'new'
       ? false

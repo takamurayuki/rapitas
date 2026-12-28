@@ -73,7 +73,9 @@ function taskBody(v: TaskPayloadValues, title: string) {
     userAcceptanceChecks: toLines(v.userAcceptanceChecks),
     outOfScope: toLines(v.outOfScope),
     startConditions: toLines(v.startConditions),
-    deliverable: v.deliverable,
+    // NOTE: same condition as the picker's visibility; the form state still holds
+    // 'pr' or an earlier choice when the theme is not a development project (#2326).
+    deliverable: v.selectedTheme?.isDevelopment === true ? v.deliverable : undefined,
   };
 }
 

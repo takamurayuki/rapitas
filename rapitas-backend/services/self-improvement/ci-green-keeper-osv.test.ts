@@ -20,6 +20,7 @@ initializer.close();
 const db = new PrismaClient({
   datasources: { db: { url: `file:${dbPath.replaceAll('\\', '/')}` } },
 });
+process.env.RAPITAS_DATA_DIR = join(dir, 'data');
 const createLogger = () => ({ info() {}, warn() {}, error() {}, debug() {} });
 mock.module('../../config', () => ({ prisma: db, createLogger }));
 mock.module('../../config/database', () => ({
@@ -32,7 +33,6 @@ const { runCiWatchWith } = await import('./ci-green-keeper');
 type CiRun = import('./ci-green-keeper').CiRun;
 type CiWatchDeps = import('./ci-green-keeper').CiWatchDeps;
 type CiJob = import('./ci-green-keeper-jobs').CiJob;
-const { convertConcernToTask } = await import('../memory/concern-backlog-mutations');
 
 const OSV_JOB = 'security / dependency-scan / osv-scanner';
 const URL = 'https://example.test/run/9';
@@ -272,8 +272,8 @@ describe('osv-scanner の赤の起票', () => {
 
   it('起票した懸念をタスクにすると制約と完了条件が入る', async () => {
     await runCiWatchWith(deps());
-    const taskId = await convertConcernToTask((await only()).id);
-    const task = await db.task.findUniqueOrThrow({ where: { id: taskId ?? 0 } });
+    const taskId = Number((await only()).sourceId?.replace('task_', ''));
+    const task = await db.task.findUniqueOrThrow({ where: { id: taskId } });
     for (const sentence of [
       '変更はロックファイル、版を上げるための依存の指定（package.json、pnpm-workspace.yaml など）、直しを確かめるテストに限る',
       'worktree で install しない',

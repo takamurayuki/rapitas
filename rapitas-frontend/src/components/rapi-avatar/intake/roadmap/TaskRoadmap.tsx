@@ -61,8 +61,12 @@ export function TaskRoadmap({ handedOver }: TaskRoadmapProps = {}) {
     research,
   } = useRoadmap(handedOver);
 
-  const placement = (p: Placement) =>
-    p.kind === 'none' ? t('noProject') : `${p.name ?? '—'}${p.kind === 'new' ? t('isNew') : ''}`;
+  const placement = ({ kind, name, category }: Placement) => {
+    if (kind === 'none') return t('noProject');
+    const mark = category?.kind === 'new' ? t('newCategory') : '';
+    const above = category ? `${category.name}${mark} > ` : '';
+    return `${above}${name ?? '—'}${kind === 'new' ? t('isNew') : ''}`;
+  };
   // A certification plan with materials is laid out so that what it studies
   // with is read before the steps; every other plan is drawn as before.
   const materials = draft?.studyMaterials?.length ? draft.studyMaterials : null;
@@ -119,10 +123,19 @@ export function TaskRoadmap({ handedOver }: TaskRoadmapProps = {}) {
           </p>
 
           <p className={`${size.meta} text-zinc-500 dark:text-zinc-400`}>
-            {t(materials ? 'materials.placement' : 'placement', {
-              theme: placement(draft.themeChoice),
-              project: placement(draft.projectChoice),
-            })}
+            {materials ? (
+              t('materials.placement', {
+                theme: placement(draft.themeChoice),
+                project: placement(draft.projectChoice),
+              })
+            ) : (
+              <>
+                {t('placement')}{' '}
+                <strong className="font-semibold text-zinc-900 dark:text-zinc-100">
+                  {placement(draft.themeChoice)}
+                </strong>
+              </>
+            )}
           </p>
 
           {!materials && questions}

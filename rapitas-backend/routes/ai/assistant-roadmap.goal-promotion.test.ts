@@ -21,6 +21,7 @@ type ThemeUpdate = {
 };
 
 const fakePrisma = {
+  category: { findMany: async () => [] },
   theme: {
     findMany: async () => [],
     create: async ({ data }: { data: Record<string, unknown> }) => {

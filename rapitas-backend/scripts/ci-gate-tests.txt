@@ -643,6 +643,9 @@ services/workflow/protected-bold-markers.test.ts
 services/workflow/screen-mock/screen-mock-design-rules.test.ts
 services/workflow/task-fit/task-fit.screen-instruction.test.ts
 services/workflow/screen-mock/screen-file-kinds.test.ts
+services/workflow/screen-mock/flutter-screen-capture.test.ts
+services/workflow/screen-mock/screen-mock-context.flutter.test.ts
+services/workflow/screen-mock/screen-mock-result-question.flutter.test.ts
 services/workflow/screen-mock/screen-mock-backstop.test.ts
 services/workflow/plan-auto-approve.screen-mock.test.ts
 services/workflow/screen-mock/screen-diff-check.test.ts
@@ -734,6 +737,7 @@ services/assistant/research-official.test.ts
 services/assistant/roadmap-draft.exam.test.ts
 services/assistant/roadmap-draft.exam-cap.test.ts
 services/assistant/roadmap-draft.obtain.test.ts
+services/assistant/roadmap-draft.category.test.ts
 services/assistant/roadmap-artifacts.test.ts
 services/assistant/roadmap-recommendation.test.ts
 # task 2250: 人が進めるゴールのタスクの期限と次の一手の知らせ
