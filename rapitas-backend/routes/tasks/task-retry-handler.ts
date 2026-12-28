@@ -7,7 +7,7 @@
  */
 import { prisma } from '../../config/database';
 import { invalidateContextSnapshots } from '../../services/workflow/workflow-context-snapshot';
-import { ValidationError } from '../../middleware/error-handler';
+import { ConflictError, ValidationError } from '../../middleware/error-handler';
 import { resolveImplementEntryStatus } from '../../services/workflow/verify-self-repair';
 import { recordTransition } from '../../services/workflow/transition-recorder';
 import { recordRequirementReviewRetryRequest } from '../../services/workflow/requirement-review-claim';
@@ -65,6 +65,22 @@ async function resolveConflictResume(taskId: number, workflowStatus: string | nu
   return { rollbackTo: entry, reentry };
 }
 
+/** Same value as REVIEW_HOLD_HALT_REASON; `release-halt` refuses this one. */
+const REVIEW_HOLD_REASON = 'awaiting_review_decision';
+
+/**
+ * Explain why a halted task is not retried and how to lift the halt.
+ *
+ * @param haltReason - The task's halt mark. / 止まりの印
+ * @returns The message shown to the person retrying. / 利用者に出す文
+ */
+function haltedRetryMessage(haltReason: string): string {
+  if (haltReason === REVIEW_HOLD_REASON) {
+    return `やり直せません。レビュー保留（${haltReason}）で止まっています。release-halt では解けません。review-hold/resolve で解いてください。`;
+  }
+  return `やり直せません。このタスクは止まりの印（${haltReason}）が残っています。POST /workflow/tasks/:id/release-halt で、前と違う結果になる理由（hypothesis、10文字以上）を付けて解いてください。`;
+}
+
 /**
  * Handle `POST /tasks/:id/retry`.
  *
@@ -72,22 +88,29 @@ async function resolveConflictResume(taskId: number, workflowStatus: string | nu
  * @param setStatus - Setter for the HTTP status code. / HTTPステータス設定関数
  * @returns The updated task, or an error body when absent. / 更新後タスク、無ければエラー
  * @throws {ValidationError} When the task is not blocked/failed. / blocked/failed以外の場合
+ * @throws {ConflictError} When a halt mark is still set. / 止まりの印が残っている場合
  */
 export async function retryTask(
   id: number,
   setStatus: (code: number) => void,
   retryRequestId?: string,
 ): Promise<unknown> {
-  const task = await prisma.task.findUnique({
+  // haltReason is newer than the generated client may know (same cast as halt-release.ts).
+  const task = (await prisma.task.findUnique({
     where: { id },
-    select: { status: true, workflowStatus: true },
-  });
+    select: { status: true, workflowStatus: true, haltReason: true },
+  })) as { status: string; workflowStatus: string | null; haltReason?: string | null } | null;
   if (!task) {
     setStatus(404);
     return null;
   }
   if (!RETRYABLE_STATUSES.has(task.status)) {
     throw new ValidationError('blocked / failed のタスクのみ再実行できます');
+  }
+  // Auto-run never picks a halted task, so a "successful" retry would do nothing.
+  // Must stay before the idempotency record, or a repeated key would answer 200.
+  if (task.haltReason) {
+    throw new ConflictError(haltedRetryMessage(task.haltReason));
   }
 
   if (retryRequestId) {

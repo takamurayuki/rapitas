@@ -56,7 +56,11 @@ const TaskCard = memo(function TaskCard({
       if (res.ok) {
         await onTaskUpdated?.();
       } else {
-        showToast(t('taskCard.retryFailed'), 'error');
+        // Only 409 carries a text the user can act on (why it is halted, how to release it).
+        const body: { error?: unknown } | null =
+          res.status === 409 ? await res.json().catch(() => null) : null;
+        const message = typeof body?.error === 'string' && body.error ? body.error : null;
+        showToast(message ?? t('taskCard.retryFailed'), 'error');
       }
     } catch {
       showToast(t('taskCard.retryFailed'), 'error');
