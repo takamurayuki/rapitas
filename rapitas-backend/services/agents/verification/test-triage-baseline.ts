@@ -13,26 +13,19 @@ import type { MeasuredFileResult } from './test-triage-measured';
 export interface BaselineComparison {
   /** Files whose failure reproduced in both baseline runs. */
   baselineFailing: Set<string>;
-  /** Files whose two baseline runs disagreed. */
+  /** Files whose baseline runs disagreed or whose item names cannot be compared. */
   unattributed: string[];
 }
 
 /**
- * True when the baseline run failed and covers every currently-failing item.
- * Items are compared by count; a named failure never matches an unnamed one.
+ * True when every currently-failing item path is among the baseline's, matched
+ * exactly. A named failure never matches an unnamed one.
  */
-function reproduces(current: MeasuredFileResult, baseline: MeasuredFileResult): boolean {
-  if (!baseline.failed) return false;
+function covers(current: MeasuredFileResult, baseline: MeasuredFileResult): boolean {
   const now = current.failedNames ?? [];
-  const before = baseline.failedNames ?? [];
-  if (now.length === 0 || before.length === 0) return now.length === before.length;
-  const left = new Map<string, number>();
-  for (const name of before) left.set(name, (left.get(name) ?? 0) + 1);
-  return now.every((name) => {
-    const count = left.get(name) ?? 0;
-    left.set(name, count - 1);
-    return count > 0;
-  });
+  const before = new Set(baseline.failedNames);
+  if (now.length === 0 || before.size === 0) return now.length === before.size;
+  return now.every((name) => before.has(name));
 }
 
 /**
@@ -54,9 +47,18 @@ export async function compareWithBaseline(
   for (const [file, current] of failing) {
     // NOTE: If the file doesn't exist in baseline the agent added it → new failure.
     if (!existsSync(join(baselineRoot, file))) continue;
-    if (!reproduces(current, await measure(file, baselineRoot))) continue;
-    if (reproduces(current, await measure(file, baselineRoot))) baselineFailing.add(file);
-    else unattributed.push(file);
+    const first = await measure(file, baselineRoot);
+    // Passing before the change decides it without any name: a new failure.
+    if (!first.failed) continue;
+    if (current.ambiguousNames || first.ambiguousNames) {
+      unattributed.push(file);
+      continue;
+    }
+    if (!covers(current, first)) continue;
+    const second = await measure(file, baselineRoot);
+    if (second.failed && !second.ambiguousNames && covers(current, second)) {
+      baselineFailing.add(file);
+    } else unattributed.push(file);
   }
   return { baselineFailing, unattributed };
 }

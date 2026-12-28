@@ -218,6 +218,8 @@ export interface MeasuredFileResult {
   unreadableReason?: string;
   /** Failed test items read from the report; absent when none could be read. */
   failedNames?: string[];
+  /** Set when the failed item names cannot be compared between versions. */
+  ambiguousNames?: true;
 }
 
 /**
@@ -245,7 +247,10 @@ export async function measureTestFile(
   const command = buildFileScopedCommand(projectRoot, [file]);
   const m = await runMeasuredTest(command, projectRoot, TRIAGE_TEST_TIMEOUT_MS, run);
   const failed = m.res.code !== 0 && m.res.code !== 124;
-  const names = m.failedNames ? { failedNames: m.failedNames } : {};
+  const names = {
+    ...(m.failedNames ? { failedNames: m.failedNames } : {}),
+    ...(m.ambiguousNames ? { ambiguousNames: m.ambiguousNames } : {}),
+  };
   if (m.passedCount !== undefined) return { failed, passedCount: m.passedCount, ...names };
   return {
     failed,

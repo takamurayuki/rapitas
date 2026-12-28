@@ -5,6 +5,7 @@
  * Bun (JUnit XML) and Vitest (JSON). Not responsible for running commands or
  * judging pass/fail — see verification-test-measurement.ts.
  */
+import { comparableNames, type FailedNames, type ReportItem } from './failed-item-names';
 
 export function isCount(n: unknown): n is number {
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
@@ -95,13 +96,16 @@ function bunReport(raw: string): Report | undefined {
   return {
     passed,
     failed: failures + errors,
-    files: (files as string[]).map((file) =>
-      file.replace(
-        /&(amp|quot|apos|lt|gt);/g,
-        (_, entity: string) => ({ amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' })[entity]!,
-      ),
-    ),
+    files: (files as string[]).map(decodeXml),
   };
+}
+
+/** Undoes one level of XML entity escaping (one pass, so `&amp;lt;` stays `&lt;`). */
+function decodeXml(text: string): string {
+  return text.replace(
+    /&(amp|quot|apos|lt|gt);/g,
+    (_, entity: string) => ({ amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' })[entity]!,
+  );
 }
 
 export function readReport(runner: 'bun' | 'vitest', raw: string): Report | undefined {
@@ -112,38 +116,56 @@ export function readReport(runner: 'bun' | 'vitest', raw: string): Report | unde
   }
 }
 
+/** Every testcase of a Bun report; `classname` holds the whole parent chain. */
+function bunItems(raw: string): ReportItem[] {
+  return [...stripMarkers(raw).matchAll(TESTCASE_RE)].map((c) => {
+    const [classname, name] = ['classname', 'name'].map(
+      (key) => c[1]!.match(new RegExp(`\\s${key}="([^"]*)"`))?.[1] ?? '',
+    ) as [string, string];
+    // NOTE: Bun escapes classname twice and joins the parents with " > ", innermost first.
+    const parents = decodeXml(decodeXml(classname)).split(' > ').reverse();
+    return {
+      path: [classname, name],
+      titles: [...parents, decodeXml(name)],
+      failed: /<(failure|error)\b/.test(c[2] ?? ''),
+    };
+  });
+}
+
+/** Every assertion of a Vitest report. */
+function vitestItems(raw: string): ReportItem[] {
+  const results: unknown = JSON.parse(raw)?.testResults;
+  if (!Array.isArray(results)) return [];
+  return results
+    .flatMap((r) => (Array.isArray(r?.assertionResults) ? r.assertionResults : []))
+    .filter((a) => a && typeof a === 'object')
+    .map((a) => {
+      // NOTE: An untitled item keeps an empty key; dropping it would shorten the list.
+      const path = [...(a.ancestorTitles ?? []), a.title ?? a.fullName ?? ''].map(String);
+      return { path, titles: path, failed: a.status === 'failed' };
+    });
+}
+
 /**
  * Names the failed test items of a report, parent suites included. Unlike the
  * counts this needs no complete report: a name that can be read is usable.
  *
  * @param runner - Runner that wrote the report / レポートを書いたランナー
  * @param raw - Report file content / レポート本文
- * @returns One key per failed item; empty when none can be read / 失敗項目。読めなければ空
+ * @param cwd - Directory the test ran in / 実行ディレクトリ
+ * @param file - The test file that was run / 実行したテストファイル
+ * @returns Failed keys and the ambiguity flag; empty when unreadable / 失敗項目と比較不能の印。読めなければ空
  */
-export function readFailedNames(runner: 'bun' | 'vitest', raw: string): string[] {
+export function readFailedNames(
+  runner: 'bun' | 'vitest',
+  raw: string,
+  cwd: string,
+  file: string,
+): FailedNames {
   try {
-    if (runner === 'bun') {
-      return [...stripMarkers(raw).matchAll(TESTCASE_RE)]
-        .filter((c) => /<(failure|error)\b/.test(c[2] ?? ''))
-        .map((c) =>
-          JSON.stringify(
-            ['classname', 'name'].map(
-              (key) => c[1]!.match(new RegExp(`\\s${key}="([^"]*)"`))?.[1] ?? '',
-            ),
-          ),
-        );
-    }
-    const results: unknown = JSON.parse(raw)?.testResults;
-    if (!Array.isArray(results)) return [];
-    return (
-      results
-        .flatMap((r) => (Array.isArray(r?.assertionResults) ? r.assertionResults : []))
-        .filter((a) => a?.status === 'failed')
-        // NOTE: An untitled item keeps an empty key; dropping it would shorten the list.
-        .map((a) => JSON.stringify([...(a.ancestorTitles ?? []), a.title ?? a.fullName ?? '']))
-    );
+    return comparableNames(runner === 'bun' ? bunItems(raw) : vitestItems(raw), cwd, file);
   } catch {
-    return [];
+    return { names: [], ambiguous: false };
   }
 }
 

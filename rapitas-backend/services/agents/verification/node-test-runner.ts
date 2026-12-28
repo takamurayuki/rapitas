@@ -8,6 +8,7 @@
  */
 import { readFileSync } from 'fs';
 import { join, resolve } from 'path';
+import { comparableNames, type FailedNames, type ReportItem } from './failed-item-names';
 import { findScriptImports } from './node-script-tests';
 import { quoteTestPaths } from './shell-safe-path';
 import { resolveVerifyTestWorkers } from './test-parallelism';
@@ -148,7 +149,12 @@ export type NodeTapReport = { passed: number; failed: number } | { reason: strin
 
 /** True for the TAP entry that stands for the test file itself. */
 function isSelfEntry(name: string, cwd: string, file: string): boolean {
-  return resolve(cwd, name.replace(/\\([\\#])/g, '$1')) === resolve(cwd, file);
+  return resolve(cwd, unescapeTap(name)) === resolve(cwd, file);
+}
+
+/** Undoes TAP's escaping of `\` and `#`. */
+function unescapeTap(name: string): string {
+  return name.replace(/\\([\\#])/g, '$1');
 }
 
 /**
@@ -160,13 +166,13 @@ function isSelfEntry(name: string, cwd: string, file: string): boolean {
  * @param raw - TAP report content / レポート本文
  * @param cwd - Directory the test ran in / 実行ディレクトリ
  * @param file - The test file that was run / 実行したテストファイル
- * @returns One key per failed test, parents included in the key / 失敗項目
+ * @returns Failed keys (parents included) and whether they can be compared / 失敗項目と比較不能の印
  */
-export function parseNodeTapFailures(raw: string, cwd: string, file: string): string[] {
+export function parseNodeTapFailures(raw: string, cwd: string, file: string): FailedNames {
   const parents: string[] = [];
-  const failed: Array<{ path: string[]; isFile: boolean; counted: boolean }> = [];
-  /** The failure whose diagnostic block may come next. */
-  let last: (typeof failed)[number] | undefined;
+  const items: Array<ReportItem & { isFile: boolean; dropped: boolean }> = [];
+  /** The entry whose diagnostic block may come next. */
+  let last: (typeof items)[number] | undefined;
   /** Indent of the diagnostic block being read; null outside one. */
   let block: string | null = null;
   for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
@@ -174,8 +180,8 @@ export function parseNodeTapFailures(raw: string, cwd: string, file: string): st
       // NOTE: Exact indent only — message text inside a block is indented deeper.
       if (line === `${block}...`) block = null;
       else if (!last) continue;
-      else if (line === `${block}failureType: 'subtestsFailed'`) last.counted = false;
-      else if (last.isFile && line.startsWith(`${block}exitCode: `)) last.counted = false;
+      else if (line === `${block}failureType: 'subtestsFailed'`) last.failed = false;
+      else if (last.isFile && line.startsWith(`${block}exitCode: `)) last.dropped = true;
       continue;
     }
     const opening = line.match(/^( *)---$/);
@@ -184,18 +190,30 @@ export function parseNodeTapFailures(raw: string, cwd: string, file: string): st
       continue;
     }
     last = undefined;
-    const entry = line.match(/^( *)(# Subtest: |not ok \d+ - )(.*)$/);
+    const entry = line.match(/^( *)(# Subtest: |(?:not )?ok \d+ - )(.*)$/);
     if (!entry) continue;
     const depth = entry[1]!.length / 4;
-    const name = entry[3]!;
-    if (entry[2]!.startsWith('#')) parents[depth] = name;
-    else if (!/ # (TODO|SKIP)\b/.test(name)) {
-      const isFile = depth === 0 && isSelfEntry(name, cwd, file);
-      last = { path: [...parents.slice(0, depth), name], isFile, counted: true };
-      failed.push(last);
+    if (entry[2]!.startsWith('#')) {
+      parents[depth] = entry[3]!;
+      continue;
     }
+    // A skipped / todo entry is no failure, but its path still counts.
+    const name = entry[3]!.replace(/ # (TODO|SKIP)\b.*$/, '');
+    const path = [...parents.slice(0, depth), name];
+    last = {
+      path,
+      titles: path.map(unescapeTap),
+      failed: entry[2]!.startsWith('not') && name === entry[3],
+      isFile: depth === 0 && isSelfEntry(name, cwd, file),
+      dropped: false,
+    };
+    items.push(last);
   }
-  return failed.filter((f) => f.counted).map((f) => JSON.stringify(f.path));
+  return comparableNames(
+    items.filter((item) => !item.dropped),
+    cwd,
+    file,
+  );
 }
 
 /**

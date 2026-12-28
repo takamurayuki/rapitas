@@ -118,7 +118,9 @@ describe('buildTriagedTestCheck — baseline runs disagreed (task 2361)', () => 
       },
     });
     expect(check.details).toContain('New failing test files: none');
-    expect(check.details).toContain('Unattributed (baseline runs disagreed): b.test.ts');
+    expect(check.details).toContain(
+      'Unattributed (baseline runs disagreed or item names not comparable): b.test.ts',
+    );
     expect(check.details).not.toContain('baseline unavailable');
     expect(check.preExistingFailures).toEqual(['a.test.ts']);
     expect(check.indeterminateFailures).toEqual(['b.test.ts']);

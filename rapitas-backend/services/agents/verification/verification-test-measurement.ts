@@ -9,6 +9,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
+import type { FailedNames } from './failed-item-names';
 import {
   isNodeTestCommand,
   parseNodeTapFailures,
@@ -39,6 +40,8 @@ interface MeasuredRun {
   unreadableReason?: string;
   /** Failed test items; set only for a failed run whose report named some. */
   failedNames?: string[];
+  /** Set on a failed run whose item names cannot be compared between versions. */
+  ambiguousNames?: true;
 }
 
 const REPORT_FILES: Record<MeasuredRunner, string> = {
@@ -82,8 +85,15 @@ export function withReporter(command: string, runner: MeasuredRunner, outFile: s
 }
 
 /** Item names are only meaningful for a failed run. */
-function named(res: MeasuredCmdResult, names: string[]): { failedNames?: string[] } {
-  return res.code !== 0 && names.length > 0 ? { failedNames: names } : {};
+function named(
+  res: MeasuredCmdResult,
+  { names, ambiguous }: FailedNames,
+): Pick<MeasuredRun, 'failedNames' | 'ambiguousNames'> {
+  if (res.code === 0) return {};
+  return {
+    ...(names.length > 0 ? { failedNames: names } : {}),
+    ...(ambiguous ? { ambiguousNames: true as const } : {}),
+  };
 }
 
 /**
@@ -154,7 +164,7 @@ export async function runMeasuredTest(
         res,
         passedCount: complete ? report?.passed : undefined,
         failedCount: complete ? report?.failed : undefined,
-        ...named(res, readFailedNames(runner, raw)),
+        ...named(res, readFailedNames(runner, raw, cwd, selected[0] ?? '')),
       };
     } catch {
       return unread(res, 'no report was written');

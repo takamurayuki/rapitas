@@ -66,7 +66,7 @@ export interface TriageResult {
   unreadableReason?: string;
   /** Failing files that could not be attributed. */
   unattributed?: string[];
-  /** Set when `unattributed` comes from two baseline runs that disagreed. */
+  /** Set when `unattributed` comes from disagreeing baseline runs or incomparable names. */
   unattributedReason?: 'baseline-disagreed';
 }
 
@@ -124,7 +124,8 @@ function sumCounts(
  * Classifies failing tests as pre-existing or agent-introduced by running them
  * against the merge-base worktree. A failure is pre-existing only when the same
  * test items fail in two baseline runs (task 2361); a first run that differs means
- * new, a second run that differs means undecided. When that comparison is unavailable
+ * new, a second run that differs means undecided, and so do item names that cannot
+ * be compared (failed-item-names.ts). When that comparison is unavailable
  * (infrastructure failure after retries), failing files this change added are still
  * new failures (task 2144); with none the result is null, which the caller must
  * treat as "could not attribute", NOT as "all failures are new" (task 659).

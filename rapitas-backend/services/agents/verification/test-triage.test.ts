@@ -283,11 +283,6 @@ describe('triageTestFailures — the baseline is run twice (task 2361)', () => {
     expect(got.result).toEqual(NEW);
   });
 
-  test('duplicate names are compared by count', async () => {
-    const got = await one(fail('A', 'A'), [fail('A'), fail('A')]);
-    expect(got.result).toEqual(NEW);
-  });
-
   test('item order does not matter', async () => {
     const got = await one(fail('A', 'B'), [fail('B', 'A'), fail('B', 'C', 'A')]);
     expect(got.result).toEqual(PRE);
@@ -338,6 +333,28 @@ describe('triageTestFailures — the baseline is run twice (task 2361)', () => {
   const rollupA: Entry = ['A', 'rollup', [leafB]];
   const ownA: Entry = ['A', 'own'];
 
+  /** A failed run as the real TAP reader reports it. */
+  const measured = (entries: Entry[]): MeasuredFileResult => {
+    const read = names(entries);
+    return {
+      failed: true,
+      ...(read.names.length ? { failedNames: read.names } : {}),
+      ...(read.ambiguous ? { ambiguousNames: true } : {}),
+    };
+  };
+  const plain = measured([ownA]);
+  const twice = measured([ownA, ['A', 'pass']]);
+  const self = measured([['a.test.cjs', 'own']]);
+
+  test.each<[string, MeasuredFileResult, MeasuredFileResult[]]>([
+    ['duplicate-current-and-baseline', twice, [twice, twice]],
+    ['duplicate-first-baseline', plain, [twice, plain]],
+    ['duplicate-second-baseline', plain, [plain, twice]],
+    ['test-name-is-file-path', self, [self, self]],
+  ])('%s is indeterminate', async (_name, now, base) => {
+    expect((await one(now, [...base])).result).toBeNull();
+  });
+
   test.each<[string, Entry[], Entry[]]>([
     ['an independent A beside A > B', [ownA, rollupA], [rollupA]],
     [
@@ -348,12 +365,18 @@ describe('triageTestFailures — the baseline is run twice (task 2361)', () => {
     ['the same under a suite', [['S', 'rollup', [ownA, rollupA]]], [['S', 'rollup', [rollupA]]]],
     ['two independent A beside the parent A', [ownA, ownA, rollupA], [rollupA]],
     ['one of two independent A is new', [ownA, ownA, rollupA], [ownA, rollupA]],
-    ['a suite hook against a failed child', [['S', 'own']], [['S', 'rollup', [ownA]]]],
-  ])('TAP: %s is a new failure', async (_name, now, before) => {
-    const base = fail(...names(before));
-    expect((await one(fail(...names(now)), [base, base])).result).toEqual(NEW);
-    const same = fail(...names(now));
-    expect((await one(same, [same, same])).result).toEqual(PRE);
+  ])('TAP: %s is indeterminate', async (_name, now, before) => {
+    const base = measured(before);
+    expect((await one(measured(now), [base, base])).result).toBeNull();
+    const same = measured(now);
+    expect((await one(same, [same, same])).result).toBeNull();
+  });
+
+  test('TAP: a suite hook against a failed child is a new failure', async () => {
+    const now = measured([['S', 'own']]);
+    const base = measured([['S', 'rollup', [ownA]]]);
+    expect((await one(now, [base, base])).result).toEqual(NEW);
+    expect((await one(now, [now, now])).result).toEqual(PRE);
   });
 
   test.each<[string, string]>([
@@ -362,14 +385,17 @@ describe('triageTestFailures — the baseline is run twice (task 2361)', () => {
     ['a dot-slash file name', './a.test.cjs'],
   ])('TAP: a nested test named like %s is kept', (_name, title) => {
     const suite = (parent: string): Entry => [parent, 'rollup', [[title, 'own']]];
-    expect(names([suite('x'), suite('y')])).toEqual([
-      JSON.stringify(['x', title]),
-      JSON.stringify(['y', title]),
-    ]);
+    expect(names([suite('x'), suite('y')])).toEqual({
+      names: [JSON.stringify(['x', title]), JSON.stringify(['y', title])],
+      ambiguous: true,
+    });
   });
 
   test('TAP: only the file-level exit entry is dropped', () => {
-    expect(names([['a.test.cjs', 'exit']])).toEqual([]);
-    expect(names([['a.test.cjs', 'own']])).toEqual(['["a.test.cjs"]']);
+    expect(names([['a.test.cjs', 'exit']])).toEqual({ names: [], ambiguous: false });
+    expect(names([['a.test.cjs', 'own']])).toEqual({
+      names: ['["a.test.cjs"]'],
+      ambiguous: true,
+    });
   });
 });
