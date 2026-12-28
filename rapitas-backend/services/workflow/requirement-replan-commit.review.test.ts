@@ -212,3 +212,76 @@ test('durable stop intent blocks review admission before process cancellation fi
   expect(result).toEqual({ committed: false, reason: 'stop_not_resumed' });
   expect(await db.workflowTransition.count()).toBe(1);
 });
+
+// Task 2357: the same requirement (source and full text) is replanned once per task. Prior rows
+// are placed outside the 60-minute window so only the requirement match can stop the replan.
+const twoHoursAgo = () => new Date(Date.now() - 2 * 60 * 60 * 1000);
+const evidence = review.verdict.kind === 'mismatch' ? review.verdict.evidence : null;
+
+async function insertOldReplan(metadata: string) {
+  await db.$executeRawUnsafe(
+    "INSERT INTO WorkflowTransition (taskId,fromStatus,toStatus,actor,cause,metadata,createdAt) VALUES (1,'plan_approved','research_done','system','requirement_evidence_replan',?,?)",
+    metadata,
+    twoHoursAgo(),
+  );
+}
+
+async function expectBlockedOnce() {
+  expect(
+    await db.workflowTransition.count({ where: { cause: 'requirement_replan_budget_exhausted' } }),
+  ).toBe(1);
+  expect(await db.task.findUnique({ where: { id: 1 }, select: { status: true } })).toEqual({
+    status: 'blocked',
+  });
+}
+
+test('a requirement already replanned over an hour ago is not replanned again', async () => {
+  expect((await commit()).committed).toBe(true);
+  await db.$executeRawUnsafe(
+    "UPDATE Task SET workflowStatus = 'plan_approved', updatedAt = ?",
+    now,
+  );
+  await db.$executeRawUnsafe('UPDATE WorkflowTransition SET createdAt = ?', twoHoursAgo());
+  expect(await commit()).toEqual({ committed: false, reason: 'budget_exhausted' });
+  await expectBlockedOnce();
+});
+
+test('the review entry point blocks a repeat of the same source and text', async () => {
+  await insertOldReplan(
+    JSON.stringify({ evidence: { ...evidence, criterionSource: 'acceptanceCriteria' } }),
+  );
+  const result = await attemptRequirementReplan(
+    db as unknown as PostgresClient,
+    1,
+    async () => review,
+  );
+  expect(result).toEqual({ committed: false, reason: 'budget_exhausted' });
+  await expectBlockedOnce();
+});
+
+test.each([
+  ['another text', JSON.stringify({ evidence: { ...evidence, criterion: '別の要件' } })],
+  [
+    'the same text from another source',
+    JSON.stringify({ evidence: { ...evidence, criterionSource: 'description' } }),
+  ],
+  ['no evidence', '{}'],
+  ['a JSON null', 'null'],
+  ['broken JSON', '{'],
+])('a different or unreadable prior requirement does not block the replan: %s', async (_, row) => {
+  await insertOldReplan(row);
+  expect((await commit()).committed).toBe(true);
+});
+
+test('same-requirement history does not stop a matching review', async () => {
+  await insertOldReplan(JSON.stringify({ evidence }));
+  const result = await attemptRequirementReplan(db as unknown as PostgresClient, 1, async () => ({
+    ...review,
+    verdict: { kind: 'no_mismatch', reason: 'requirements match' },
+  }));
+  expect(result).toMatchObject({ committed: false, reason: 'no_mismatch' });
+  expect(await db.task.findUnique({ where: { id: 1 }, select: { status: true } })).toEqual({
+    status: 'in-progress',
+  });
+  expect(await db.workflowTransition.count()).toBe(1);
+});

@@ -13,7 +13,11 @@ import {
   validateReplanEvidence,
   type ReplanSnapshot,
 } from './requirement-replan-evidence';
-import { rejectReplanLifecycle, wouldReplanExhaustWindow } from './requirement-replan-policy';
+import {
+  rejectReplanLifecycle,
+  repeatsReplannedRequirement,
+  wouldReplanExhaustWindow,
+} from './requirement-replan-policy';
 import type { ReplanReviewResult } from './requirement-replan-review';
 import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
@@ -128,7 +132,7 @@ export async function commitReviewedDecision(
           }),
           tx.workflowTransition.findMany({
             where: { taskId, cause: REQUIREMENT_REPLAN_CAUSE },
-            select: { createdAt: true },
+            select: { createdAt: true, metadata: true },
           }),
           task.themeId === null
             ? null
@@ -163,10 +167,12 @@ export async function commitReviewedDecision(
           },
           evaluatedUpdatedAt,
         );
-        // task 956: fold the window-local early-stop into the same
-        // 'budget_exhausted' outcome as the absolute priorReplans>=3 cap —
+        // task 956/2357: the window early-stop and a repeated requirement share the
+        // 'budget_exhausted' outcome of the absolute priorReplans>=3 cap —
         // one unified exit, not a second parallel budget with its own shape.
-        const effectiveRejected = rejected ?? (windowExhausted ? 'budget_exhausted' : null);
+        const repeated = repeatsReplannedRequirement(priorReplanRows, verdict);
+        const effectiveRejected =
+          rejected ?? (windowExhausted || repeated ? 'budget_exhausted' : null);
         // A successful review does not consume another replan attempt, but still
         // requires all stop and lifecycle guards, even when Task.updatedAt is unchanged.
         if (
