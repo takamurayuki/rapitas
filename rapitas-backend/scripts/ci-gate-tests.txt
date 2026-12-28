@@ -795,3 +795,4 @@ services/assistant/status/status-intent.auto-run.test.ts
 # Task 2363: weekly app metrics, scenario rows and edges (in-memory db).
 services/supervision/app-metrics.test.ts
 services/supervision/app-metrics-boundaries.test.ts
+services/supervision/app-metrics-deleted.test.ts

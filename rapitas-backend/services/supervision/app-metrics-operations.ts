@@ -1,7 +1,7 @@
 /**
  * app-metrics-operations
  *
- * Operation metrics (4-6 and 8): cancelled auto-filed tasks, the person's
+ * Operation metrics (4-6 and 8): cancelled or deleted auto-filed tasks, the person's
  * answers and waits, and days the app was used. Not responsible for the goal
  * metrics or the knowledge comparison.
  */
@@ -9,6 +9,7 @@ import { createLogger } from '../../config/logger';
 import { weekKey } from '../reporting/bounce-weekly/week-window';
 import { SCREEN_MOCK_CAUSES } from '../workflow/screen-mock/screen-mock-question';
 import { ANSWER_RECORD_CAPABILITY } from './answer-records/answer-record-types';
+import { DELETED_STATUS, readDeletedTasks } from './app-metrics-deleted';
 import {
   inRange,
   ratio,
@@ -75,12 +76,13 @@ export async function computeOperationMetrics(
   weeks: WeekWindow[],
 ): Promise<OperationMetrics[]> {
   const since = { gte: weeks[0]!.start };
-  const [created, completed, records, screenAnswers, views] = await Promise.all([
+  const [liveCreated, liveCompleted, deleted, records, screenAnswers, views] = await Promise.all([
     db.task.findMany({
       where: { createdAt: since },
       select: { createdAt: true, title: true, status: true },
     }),
     db.task.findMany({ where: { completedAt: since }, select: { completedAt: true } }),
+    readDeletedTasks(db, weeks[0]!.start),
     db.assistantAction.findMany({
       where: { capabilityId: ANSWER_RECORD_CAPABILITY, createdAt: since },
       select: { createdAt: true, resultJson: true },
@@ -94,6 +96,10 @@ export async function computeOperationMetrics(
       select: { createdAt: true },
     }),
   ]);
+  // NOTE: Trash rows join the live ones. A bogus filing is deleted, not cancelled,
+  // and old finished tasks are pruned, so live rows alone undercount both.
+  const created = [...liveCreated, ...deleted];
+  const completed = [...liveCompleted, ...deleted.filter((t) => t.completedAt !== null)];
   const answers = records.map(humanAnswer).filter((a): a is HumanAnswer => a !== null);
   // No date floor: a pause may be older than the week its answer arrived in.
   const pauses = await db.workflowTransition.findMany({
@@ -117,7 +123,7 @@ export async function computeOperationMetrics(
     });
     return {
       autoFiledCancelRate: ratio(
-        autoFiled.filter((t) => t.status === 'cancelled').length,
+        autoFiled.filter((t) => t.status === 'cancelled' || t.status === DELETED_STATUS).length,
         autoFiled.length,
       ),
       humanAnswersPerCompleted: ratio(

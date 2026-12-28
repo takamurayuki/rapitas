@@ -16,6 +16,7 @@ export type AppMetricsDb = Pick<
   | 'assistantAction'
   | 'workflowTransition'
   | 'userBehavior'
+  | 'deletedTask'
 >;
 
 /** One week, half-open: `start` is in it, `end` is not. */

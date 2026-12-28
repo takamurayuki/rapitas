@@ -1,7 +1,7 @@
 /**
  * app-metrics.test-helpers
  *
- * An in-memory stand-in for the seven Prisma models the app metrics read. It
+ * An in-memory stand-in for the eight Prisma models the app metrics read. It
  * evaluates the `where` operators those reads use and throws on any other, so a
  * filter the fake cannot honour never passes silently.
  */
@@ -19,9 +19,11 @@ export interface FakeTables {
   assistantAction?: Row[];
   workflowTransition?: Row[];
   userBehavior?: Row[];
+  deletedTask?: Row[];
 }
 
 const MODELS: (keyof FakeTables)[] = [
+  'deletedTask',
   'milestone',
   'task',
   'pomodoroSession',

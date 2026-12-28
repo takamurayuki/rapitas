@@ -33,6 +33,7 @@ mock.module('../../../config/database', () => ({
       'assistantAction',
       'workflowTransition',
       'userBehavior',
+      'deletedTask',
     ].map((name) => [name, model(name)]),
   ),
 }));
