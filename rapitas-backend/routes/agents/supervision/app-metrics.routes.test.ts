@@ -50,6 +50,7 @@ mock.module('../../../services/supervision/knowledge-reuse-comparison', () => ({
 }));
 
 const { supervisionRouter } = await import('./supervision-router');
+const { handleGetAppMetrics } = await import('./supervision-app-metrics-handler');
 
 const get = (query = '') =>
   supervisionRouter.handle(new Request(`http://localhost/agents/supervision/app-metrics${query}`));
@@ -76,6 +77,9 @@ describe('app-metrics route', () => {
       [...body.weeks.map((w) => w.weekStart)].sort(),
     );
     expect(new Date(body.weeks[7]!.weekEnd).getTime()).toBeGreaterThan(Date.now());
+
+    const direct = (await handleGetAppMetrics({ set: {}, query: {} })) as AppMetricsResult;
+    expect(direct.weeks).toHaveLength(8);
   });
 
   test.each(['0', '13', 'abc', '5e2', '', '1.5', '-1'])(
