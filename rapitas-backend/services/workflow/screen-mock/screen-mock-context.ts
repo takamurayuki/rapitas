@@ -3,8 +3,10 @@
  *
  * Turns the mock a person chose (#1913) into the section the planner, implementer
  * and verifier read, so the choice reaches the built screen (#1914). Without a mock, a verifier
- * is told to capture the screen when the diff changes one or cannot be read (#2073). Returns an empty string when there is
- * nothing to say, which leaves the context byte-identical; a choice that cannot be read throws.
+ * is told to capture the screen when the diff changes one or cannot be read (#2073). The reason a
+ * person gave with 「直してほしい」 reaches the implementer and the verifier, and overrides the plan and
+ * the mock for the verifier (#2352). Returns an empty string when there is nothing to say, which
+ * leaves the context byte-identical; a choice or reason that cannot be read throws.
  * Not responsible for asking the person or for judging the finished screen.
  */
 import { MOCK_HTML_MAX_BYTES, RESULT_SCREENSHOT_PATH } from './screen-mock-question';
@@ -59,6 +61,29 @@ const CAPTURE = {
   en: `# Screen capture (used for the result check)\n\nThis task changes a screen (or the diff could not be read, so that cannot be ruled out). Capture the changed screen and save it to ${RESULT_SCREENSHOT_PATH} in the worktree. If there is a dark view, also save it to .wf-screens/result-dark.png. The image must be a PNG of at most 5MB and a regular file (no link). Never capture the operator's own browser or desktop: use a headless browser and capture the page only. Write which screen (URL path) you captured in verify.md. No PR is made until such an image is there. If you could not capture it, write why in verify.md.`,
 } as const;
 
+const FIX = {
+  ja: {
+    implementer: '# 前回の出来上がりへの指摘（直すこと）',
+    verifier:
+      '# 人が出した出来上がりの直しの指示（計画とモックより優先）\n\nこの回の判定では、次の理由を計画（plan.md）と選んだ画面の案より優先すること。理由とぶつかる計画や案の記述（「案のとおりであること」の完了条件のうち、ぶつかる部分を含む）に合わせていないことは、欠陥や未達としない。違いの一覧には「人の直しの指示による変更」と書く。理由とぶつからない部分（試験の不足、壊れた振る舞い、案のその他の配置・要素・文言など）は今までどおり判定すること。',
+  },
+  en: {
+    implementer: '# Fix requested on the last result',
+    verifier:
+      '# Fix requested by the person on the result (overrides the plan and the mock)\n\nFor this judgment the reason below overrides the plan (plan.md) and the chosen mock. Not matching a plan or mock statement that conflicts with the reason (including the conflicting part of a "matches the chosen mock" criterion) is not a defect or an unmet item; list it as "changed at the person\'s request". Judge everything that does not conflict with the reason as before (missing tests, broken behavior, other layout, elements and wording of the mock).',
+  },
+} as const;
+
+/** The unanswered 「直してほしい」 reason under the role's heading, or ''. */
+async function buildFixSection(
+  taskId: number,
+  role: 'implementer' | 'verifier',
+  language: 'ja' | 'en',
+): Promise<string> {
+  const reason = await readLatestFixReason(taskId);
+  return reason ? `${FIX[language][role]}\n\n${reason}` : '';
+}
+
 /**
  * Format the section for one role.
  *
@@ -103,10 +128,12 @@ export function formatChosenMockSection(
  * @param taskId - Task / タスク
  * @param role - Which role reads it / 読む役
  * @param language - Output language / 出力言語
- * @returns The chosen mock and fix reason, the capture instruction for a verifier of a screen diff
- *   without a mock, or ''; a non-empty verifier section also carries the UX checklist /
- *   案と直しの指摘。案の無い画面変更の検証役には撮影の指示。検証役の節には点検項目も付く。該当が無ければ空文字
- * @throws When a chosen mock cannot be read, so the role does not start without it / 選ばれた案を読めないとき（案なしで役を始めない）
+ * @returns The chosen mock and the fix reason (implementer and verifier), the capture instruction
+ *   for a verifier of a screen diff without a mock, or ''; a verifier of a mock or a screen diff also
+ *   gets the UX checklist, before the fix reason / 案と直しの指摘（実装役と検証役）。案の無い画面変更の
+ *   検証役には撮影の指示。案か画面差分のある検証役には点検項目が直しの指摘の前に付く。該当が無ければ空文字
+ * @throws When a chosen mock or the fix reason cannot be read, so the role does not start without it /
+ *   選ばれた案か直しの理由を読めないとき（それなしで役を始めない）
  */
 export async function buildChosenMockSection(
   taskId: number,
@@ -117,16 +144,21 @@ export async function buildChosenMockSection(
   if (!mock && role === 'verifier') {
     // Loaded on demand: only this case needs git.
     const { checkScreenDiff } = await import('./screen-diff-check');
-    if ((await checkScreenDiff(taskId)).kind === 'none') return '';
+    // NOTE: A result check needs no mock (#2056), so both mock-less exits still carry its reason.
+    const fix = await buildFixSection(taskId, role, language);
+    if ((await checkScreenDiff(taskId)).kind === 'none') return fix;
     const capture = (await isFlutterOnlyDiff(taskId))
       ? FLUTTER_GUIDE.verifier[language]
       : CAPTURE[language];
-    return [capture, await buildUxChecklistSection(language)].filter(Boolean).join('\n\n');
+    return [capture, await buildUxChecklistSection(language), fix].filter(Boolean).join('\n\n');
   }
   const flutterOnly = role === 'verifier' && (await isFlutterOnlyDiff(taskId));
   const section = mock ? formatChosenMockSection(mock, role, language, flutterOnly) : '';
   if (role === 'verifier') {
-    return [section, await buildUxChecklistSection(language)].filter(Boolean).join('\n\n');
+    // Last on purpose: the override is read after the plan's mock and checklist.
+    const checklist = await buildUxChecklistSection(language);
+    const fix = await buildFixSection(taskId, role, language);
+    return [section, checklist, fix].filter(Boolean).join('\n\n');
   }
   if (role !== 'implementer') return section;
   const flutter = (await needsFlutterCaptureGuide(taskId))
@@ -135,12 +167,7 @@ export async function buildChosenMockSection(
   const guided = [section, flutter].filter(Boolean).join('\n\n');
   // #1919: the person's reason for 「直してほしい」 reaches the implementer through the one
   // section it always reads, not through the answer text it has no reason to open.
-  const reason = await readLatestFixReason(taskId);
   // NOTE: A result check without a mock (#2056) still sends its reason here.
-  if (!reason) return guided;
-  const head =
-    language === 'ja'
-      ? '# 前回の出来上がりへの指摘（直すこと）'
-      : '# Fix requested on the last result';
-  return [guided, head, reason].filter(Boolean).join('\n\n');
+  const fix = await buildFixSection(taskId, role, language);
+  return [guided, fix].filter(Boolean).join('\n\n');
 }

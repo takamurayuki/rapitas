@@ -24,18 +24,25 @@ interface ChosenRow {
   id: number;
 }
 // Rows the fake transition table holds; the newest comes first like the real orderBy.
-const state = { rows: [] as ChosenRow[], failRead: false };
+const state = {
+  rows: [] as ChosenRow[],
+  failRead: false,
+  failReasonRead: false,
+  diff: { kind: 'none' } as { kind: string; files?: string[] },
+};
 
 const base = fakeDatabaseModule().prisma as Record<string, unknown>;
 const prisma = new Proxy(base, {
   get: (target, model: string) => {
     if (model !== 'workflowTransition') return target[model];
     return {
-      findFirst: async (args: { where: { cause?: string } }) => {
+      findFirst: async (args: { where: { cause?: string | { in: string[] } } }) => {
         if (state.failRead) throw new Error('db down');
-        const rows = state.rows
-          .filter((r) => r.cause === args.where.cause)
-          .sort((a, b) => b.id - a.id);
+        const { cause } = args.where;
+        // Only the fix-reason read asks for several causes at once.
+        if (state.failReasonRead && typeof cause === 'object') throw new Error('reason db down');
+        const causes = typeof cause === 'object' ? cause.in : [cause];
+        const rows = state.rows.filter((r) => causes.includes(r.cause)).sort((a, b) => b.id - a.id);
         return rows[0] ?? null;
       },
       findMany: async () => [],
@@ -46,6 +53,7 @@ const prisma = new Proxy(base, {
 const fakeModule = () => ({ prisma, ensureDatabaseConnection: async () => {} });
 
 mock.module('../../../config/database', fakeModule);
+mock.module('./screen-diff-check', () => ({ checkScreenDiff: async () => state.diff }));
 mock.module('../workflow-memory-context', () => ({
   buildMemoryContext: async () => '',
   applyOutcomeWeighting: (entries: unknown[]) => entries,
@@ -84,6 +92,8 @@ beforeEach(() => {
   addTask(ID);
   state.rows = [];
   state.failRead = false;
+  state.failReasonRead = false;
+  state.diff = { kind: 'none' };
   nextId = 1;
 });
 
@@ -309,5 +319,116 @@ describe('screen mock hand-off', () => {
       '\n',
     );
     expect(listed).toContain('services/workflow/screen-mock/screen-mock-context.test.ts');
+  });
+});
+
+describe('fix reason reaches the verifier (#2352)', () => {
+  const REASON = '元々の＋を移動させて表現してください';
+  const HEAD = '# 人が出した出来上がりの直しの指示（計画とモックより優先）';
+  const PRIORITY = '次の理由を計画（plan.md）と選んだ画面の案より優先すること';
+  const VERIFIERS = ['verifier', 'auto_verifier'] as const;
+  const result = (cause: string, metadata: unknown = null) =>
+    state.rows.push({ cause, id: nextId++, metadata });
+  const fix = (reason: unknown = REASON) => result('screen_result_fix', JSON.stringify({ reason }));
+  const expectNoReason = async () => {
+    for (const role of VERIFIERS) {
+      const ctx = await build(role);
+      expect(ctx).toContain(SUMMARY);
+      expect(ctx).not.toContain(HEAD);
+      expect(ctx).not.toContain(REASON);
+    }
+  };
+
+  test('場面1: 直してほしいの理由が検証役の指示に入る', async () => {
+    choose(chosen());
+    fix();
+    for (const role of VERIFIERS) {
+      const ctx = await build(role);
+      expect(ctx).toContain(HEAD);
+      expect(ctx).toContain(PRIORITY);
+      expect(ctx).toContain('理由とぶつからない部分');
+      expect(ctx).toContain(REASON);
+      expect(ctx.indexOf(HEAD)).toBeGreaterThan(ctx.indexOf('# 共通の点検項目'));
+    }
+  });
+
+  test('場面2: このとおりでよいのあとは理由が入らない', async () => {
+    choose(chosen());
+    fix();
+    result('screen_result_confirmed');
+    await expectNoReason();
+  });
+
+  test('場面3: 確認が一度も無ければ理由が入らない', async () => {
+    choose(chosen());
+    await expectNoReason();
+  });
+
+  test('場面4: 新しい確認が未回答なら理由が入らない', async () => {
+    choose(chosen());
+    fix();
+    result('screen_result_question');
+    await expectNoReason();
+  });
+
+  test('案なし・画面差分なしでも直しの理由が入る', async () => {
+    const without = await build('verifier');
+    fix();
+    for (const role of VERIFIERS) {
+      const ctx = await build(role);
+      expect(ctx).toContain(HEAD);
+      expect(ctx).toContain(REASON);
+      expect(ctx).not.toContain('# 画面の撮影');
+      expect(ctx).not.toContain('# 共通の点検項目');
+    }
+    state.rows = [];
+    expect(await build('verifier')).toBe(without);
+  });
+
+  test('案なし・画面差分ありでは撮影の指示の後に理由が入る', async () => {
+    state.diff = { kind: 'screen', files: ['app/page.tsx'] };
+    fix();
+    for (const role of VERIFIERS) {
+      const ctx = await build(role);
+      expect(ctx).toContain(REASON);
+      expect(ctx.indexOf('# 画面の撮影')).toBeGreaterThan(-1);
+      expect(ctx.indexOf(HEAD)).toBeGreaterThan(ctx.indexOf('# 画面の撮影'));
+    }
+  });
+
+  test('理由が空白だけなら節を足さない', async () => {
+    for (const metadata of [JSON.stringify({ reason: '  ' }), JSON.stringify({}), null]) {
+      state.rows = [];
+      choose(chosen());
+      result('screen_result_fix', metadata);
+      await expectNoReason();
+    }
+  });
+
+  test('英語指示では直しの理由の節が英語になる', async () => {
+    choose(chosen());
+    fix();
+    const ctx = await build('verifier', 'en');
+    expect(ctx).toContain(
+      '# Fix requested by the person on the result (overrides the plan and the mock)',
+    );
+    expect(ctx).toContain('the reason below overrides the plan (plan.md) and the chosen mock');
+    expect(ctx).toContain(REASON);
+    expect(ctx).not.toContain(HEAD);
+  });
+
+  // Entry: workflow-implementer-context.ts calls buildChosenMockSection; its output is unchanged.
+  test('実装役の本番入口には今までどおりの見出しで理由が入る', async () => {
+    choose(chosen());
+    fix();
+    const ctx = await build('implementer');
+    expect(ctx).toContain(`# 前回の出来上がりへの指摘（直すこと）\n\n${REASON}`);
+    expect(ctx).not.toContain(HEAD);
+  });
+
+  test('直しの理由の読み出しに失敗したら組み立てを止める', async () => {
+    choose(chosen());
+    state.failReasonRead = true;
+    for (const role of VERIFIERS) await expect(build(role)).rejects.toThrow('reason db down');
   });
 });
