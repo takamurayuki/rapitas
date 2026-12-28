@@ -52,7 +52,7 @@ function stripMarkers(raw: string): string {
   // NOTE: Repeat until stable — one pass can expose a new marker (CodeQL
   // js/incomplete-multi-character-sanitization).
   let xml = raw;
-  for (let prev = ''; prev !== xml;) {
+  for (let prev = ''; prev !== xml; ) {
     prev = xml;
     xml = xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g, '');
   }
@@ -135,10 +135,13 @@ export function readFailedNames(runner: 'bun' | 'vitest', raw: string): string[]
     }
     const results: unknown = JSON.parse(raw)?.testResults;
     if (!Array.isArray(results)) return [];
-    return results
-      .flatMap((r) => (Array.isArray(r?.assertionResults) ? r.assertionResults : []))
-      .filter((a) => a?.status === 'failed' && (a.title ?? a.fullName) !== undefined)
-      .map((a) => JSON.stringify([...(a.ancestorTitles ?? []), a.title ?? a.fullName]));
+    return (
+      results
+        .flatMap((r) => (Array.isArray(r?.assertionResults) ? r.assertionResults : []))
+        .filter((a) => a?.status === 'failed')
+        // NOTE: An untitled item keeps an empty key; dropping it would shorten the list.
+        .map((a) => JSON.stringify([...(a.ancestorTitles ?? []), a.title ?? a.fullName ?? '']))
+    );
   } catch {
     return [];
   }

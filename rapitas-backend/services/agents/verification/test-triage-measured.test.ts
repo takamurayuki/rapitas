@@ -285,6 +285,9 @@ describe('failed item names (task 2361)', () => {
     expect(readFailedNames('vitest', '{broken')).toEqual([]);
     expect(readFailedNames('vitest', 'null')).toEqual([]);
     expect(readFailedNames('vitest', '{"testResults":[null,{}]}')).toEqual([]);
+    // a failed item without a title still counts, so it cannot vanish from the comparison
+    const untitled = '{"testResults":[{"assertionResults":[{"status":"failed"}]}]}';
+    expect(readFailedNames('vitest', untitled)).toEqual(['[""]']);
   });
 
   test('same title under different suites is distinct', () => {

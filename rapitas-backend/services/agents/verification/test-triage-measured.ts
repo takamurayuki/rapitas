@@ -41,7 +41,10 @@ export const DEFAULT_RETRY_DELAY_MS = 300;
 
 /** Why a baseline worktree could not be prepared (task 1172). */
 export type SetupFailureKind =
-  'worktree-add' | 'bootstrap-error' | 'script-exit' | 'script-timeout';
+  | 'worktree-add'
+  | 'bootstrap-error'
+  | 'script-exit'
+  | 'script-timeout';
 
 const FAILURE_REASON_MAX_CHARS = 500;
 /** Latest failure per baseline dir; consumed by the final WARN so the log names the cause. */
