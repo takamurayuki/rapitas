@@ -57,6 +57,9 @@ const exec = (cmd: string, _opts: unknown, cb: ExecCallback) => {
   let stdout = '';
   if (cmd.includes('--json headSha')) stdout = JSON.stringify({ headSha: 'sha1' });
   if (cmd.includes('--log-failed')) stdout = APT_TIMEOUT_LOG;
+  if (cmd.includes('--json jobs')) {
+    stdout = JSON.stringify({ jobs: [{ databaseId: 1, steps: [] }], attempt: 1 });
+  }
   cb(null, { stdout, stderr: '' });
 };
 mock.module('node:child_process', () => ({ exec, execFile: exec }));
