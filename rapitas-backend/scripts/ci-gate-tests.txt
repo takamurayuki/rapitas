@@ -643,6 +643,9 @@ services/workflow/protected-bold-markers.test.ts
 services/workflow/screen-mock/screen-mock-design-rules.test.ts
 services/workflow/task-fit/task-fit.screen-instruction.test.ts
 services/workflow/screen-mock/screen-file-kinds.test.ts
+services/workflow/screen-mock/flutter-screen-capture.test.ts
+services/workflow/screen-mock/screen-mock-context.flutter.test.ts
+services/workflow/screen-mock/screen-mock-result-question.flutter.test.ts
 services/workflow/screen-mock/screen-mock-backstop.test.ts
 services/workflow/plan-auto-approve.screen-mock.test.ts
 services/workflow/screen-mock/screen-diff-check.test.ts
