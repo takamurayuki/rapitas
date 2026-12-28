@@ -29,9 +29,9 @@ export interface RetroTransitionRow {
 export interface CauseCounts {
   /** Transitions whose cause is a critic-gate bounce. */
   criticRebounds: number;
-  /** Transitions whose cause is any repair/rework cause (includes replans). */
+  /** Transitions whose cause is any repair/rework cause (includes plan_invalid_replan). */
   repairCount: number;
-  /** Replan-family subset, exposed separately for the replan_loop lens. */
+  /** Replans for the replan_loop lens; requirement replans are not in repairCount. */
   replanCount: number;
   /**
    * PR-creation-recovery causes (verify_pr_not_created /
