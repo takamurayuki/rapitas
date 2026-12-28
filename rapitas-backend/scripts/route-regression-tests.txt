@@ -141,3 +141,5 @@ services/assistant/status/status-answer.slots.test.ts
 services/assistant/status/status-prisma-source.themes.test.ts
 # nav85: 会話スペースの保存が status カードの行（kind 'status'）を受け付ける。
 services/rapi-chat/snapshot-limits.status-kind.test.ts
+# Task 2363: GET /agents/supervision/app-metrics through the router.
+routes/agents/supervision/app-metrics.routes.test.ts
