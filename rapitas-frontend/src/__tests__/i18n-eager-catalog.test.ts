@@ -105,13 +105,11 @@ describe('backlog settings screen', () => {
     );
     const messages = JSON.parse(read(`messages/${locale}.json`));
 
-    const view = render(
-      createElement(
-        NextIntlClientProvider,
-        { locale, messages, timeZone: 'Asia/Tokyo' },
-        createElement(BacklogSettingsClient),
-      ),
-    );
+    // Children go in props because the provider's type requires them there.
+    const children = createElement(BacklogSettingsClient);
+    const props = { locale, messages, timeZone: 'Asia/Tokyo', children };
+
+    const view = render(createElement(NextIntlClientProvider, props));
 
     expect(await screen.findByText(expected)).toBeInTheDocument();
     view.unmount();
