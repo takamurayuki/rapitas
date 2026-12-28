@@ -10,7 +10,11 @@ let audited: Record<string, unknown>[] = [];
 let nextId: number | null = 41;
 
 mock.module('../../config/database', () => ({
-  prisma: { theme: { findMany: async () => [] }, project: { findMany: async () => [] } },
+  prisma: {
+    category: { findMany: async () => [] },
+    theme: { findMany: async () => [] },
+    project: { findMany: async () => [] },
+  },
   ensureDatabaseConnection: async () => {},
 }));
 mock.module('../../services/assistant/roadmap-draft', () => ({
