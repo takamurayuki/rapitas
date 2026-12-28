@@ -6,6 +6,7 @@
  * publishes too. Read-only.
  */
 import type { PrismaClient } from '../../generated/prisma-postgres';
+import { applyDisplayMergeWait } from '../workflow/awaiting-ci-display';
 import { hasUnabandonedPublication } from '../workflow/publish/publication-activity';
 import { readPostVerify } from '../workflow/verify-review-stage';
 import { derivePostVerifyState, type PostVerify } from '../workflow/verify-stage/post-verify-state';
@@ -51,7 +52,7 @@ async function settledPostVerify(
 ): Promise<PostVerify | null> {
   const read = await readTaskStageRecords(prisma, task.id).catch(() => null);
   if (!read) return null;
-  return derivePostVerifyState({
+  const derived = derivePostVerifyState({
     taskStatus: task.status,
     haltReason: task.haltReason ?? null,
     gate: null,
@@ -64,6 +65,7 @@ async function settledPostVerify(
     delivery: null,
     awaitingCi: false,
   });
+  return applyDisplayMergeWait(task.id, task, derived, prisma);
 }
 
 /**

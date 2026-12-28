@@ -10,7 +10,16 @@ import {
   STAGE_STARTED_EVENT,
   STAGES_SETTLED_EVENT,
 } from '../workflow/verify-stage/stage-types';
-import { AUTO_MERGE_HELD_CAUSE } from '../workflow/record-only-causes';
+import { AWAITING_REQUIRED_MERGE_CAUSE } from '../workflow/awaiting-ci';
+import { AUTO_MERGE_HELD_CAUSE, MERGE_STOPPED_CAUSES } from '../workflow/record-only-causes';
+
+/** Records that change the card's merge word without touching the task row. */
+const MERGE_DISPLAY_CAUSES = [
+  AUTO_MERGE_HELD_CAUSE,
+  ...MERGE_STOPPED_CAUSES,
+  'ci_repair',
+  AWAITING_REQUIRED_MERGE_CAUSE,
+];
 
 /**
  * Surface a parent when EITHER it changed OR any of its subtasks changed. A
@@ -23,7 +32,8 @@ import { AUTO_MERGE_HELD_CAUSE } from '../workflow/record-only-causes';
  * card's hold badge would otherwise never appear or never go away.
  *
  * So do the post-verify stage records: they only write TimelineEvent rows.
- * Auto-merge holds only write WorkflowTransition rows (task 2074).
+ * Auto-merge holds, stops, CI repairs and the return to the merge wait may only write
+ * WorkflowTransition rows (task 2074, 2350).
  *
  * NOTE: A restart needs no extra resend — the startup sweep writes an
  * interrupted record for every stage the restart cut off.
@@ -55,8 +65,8 @@ export async function buildTaskSinceConditions(
       },
       select: { correlationId: true },
     });
-    const holds = await prisma.workflowTransition.findMany({
-      where: { cause: AUTO_MERGE_HELD_CAUSE, createdAt: { gt: since } },
+    const merges = await prisma.workflowTransition.findMany({
+      where: { cause: { in: MERGE_DISPLAY_CAUSES }, createdAt: { gt: since } },
       select: { taskId: true },
     });
     // stageCorrelationId's shape.
@@ -64,8 +74,8 @@ export async function buildTaskSinceConditions(
       const id = Number(correlationId?.replace(/^task-/, ''));
       return Number.isSafeInteger(id) && id > 0 ? [id] : [];
     });
-    const held = holds.map((hold) => hold.taskId);
-    const ids = [...new Set([...items.map((item) => item.taskId), ...staged, ...held])];
+    const merged = merges.map((row) => row.taskId);
+    const ids = [...new Set([...items.map((item) => item.taskId), ...staged, ...merged])];
     if (ids.length === 0) return { conditions: base, complete: true };
     const queued = [{ id: { in: ids } }, { subtasks: { some: { id: { in: ids } } } }];
     return { conditions: [...base, ...queued], complete: true };

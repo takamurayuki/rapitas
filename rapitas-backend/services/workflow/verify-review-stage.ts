@@ -108,7 +108,7 @@ export async function readPostVerify(
       const { isTaskAwaitingCi } = await import('./awaiting-ci-lookup');
       awaitingCi = await isTaskAwaitingCi(taskId);
     }
-    return derivePostVerifyState({
+    const derived = derivePostVerifyState({
       taskStatus: task.status,
       haltReason: task.haltReason ?? null,
       gate,
@@ -119,6 +119,9 @@ export async function readPostVerify(
       delivery: running?.mode ?? null,
       awaitingCi,
     });
+    if (live || gate !== null) return derived;
+    const { applyDisplayMergeWait } = await import('./awaiting-ci-display');
+    return await applyDisplayMergeWait(taskId, task, derived, prisma);
   } catch {
     return null;
   }

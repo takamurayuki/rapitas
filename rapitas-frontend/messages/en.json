@@ -4572,7 +4572,9 @@
       "done": "Done",
       "doneTooltip": "Everything after the verification is finished",
       "done_manual_commit": "Automatic work done (commit and PR are off in settings)",
-      "done_manual_commitTooltip": "Auto-commit and auto-PR are off in settings, so nothing automatic follows the verification"
+      "done_manual_commitTooltip": "Auto-commit and auto-PR are off in settings, so nothing automatic follows the verification",
+      "auto_merge_stopped": "Auto-merge on hold",
+      "auto_merge_stoppedTooltip": "Auto-merge has stopped"
     },
     "verifyReview": {
       "pending": "Diff review",

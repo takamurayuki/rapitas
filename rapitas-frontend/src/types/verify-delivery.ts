@@ -6,7 +6,7 @@
  * run-log header all take their words from here. Not responsible for deciding
  * the state: the backend does (verify-stage/post-verify-state.ts, delivery-table.ts).
  *
- * NOTE: The six states mirror POST_VERIFY_STATES in the backend; a test compares them.
+ * NOTE: The states mirror POST_VERIFY_STATES in the backend; a test compares them.
  */
 import type { VerifyReviewState } from '@/components/workflow/viewer/verify-review';
 import type { CardStage } from '@/types/verify-stage.types';
@@ -18,6 +18,7 @@ export const POST_VERIFY_STATES = [
   'pr_created_manual_merge',
   'done',
   'done_manual_commit',
+  'auto_merge_stopped',
 ] as const;
 export type PostVerifyState = (typeof POST_VERIFY_STATES)[number];
 
@@ -35,11 +36,18 @@ export const POST_VERIFY_TABLE: Record<PostVerifyState, { running: boolean }> = 
   pr_created_manual_merge: { running: false },
   done: { running: false },
   done_manual_commit: { running: false },
+  auto_merge_stopped: { running: false },
+};
+
+/** A stopped merge is neutral: amber is only for waits the user causes. */
+export const MERGE_STOPPED_TONE = {
+  outline: 'border-zinc-400 dark:border-zinc-500 text-zinc-700 dark:text-zinc-300',
+  pill: 'bg-zinc-100 dark:bg-zinc-800 border-zinc-400 dark:border-zinc-500 text-zinc-700 dark:text-zinc-300',
 };
 
 /**
  * @param value - `postVerify` from a response / 応答の値
- * @returns Whether it is one of the six states / 6状態のどれかか
+ * @returns Whether it is a known state / 既知の状態か
  */
 export function isPostVerifyState(value: unknown): value is PostVerifyState {
   return (POST_VERIFY_STATES as readonly unknown[]).includes(value);

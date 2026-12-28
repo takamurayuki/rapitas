@@ -22,6 +22,7 @@ export const POST_VERIFY_STATES = [
   'pr_created_manual_merge',
   'done',
   'done_manual_commit',
+  'auto_merge_stopped',
 ] as const;
 export type PostVerifyState = (typeof POST_VERIFY_STATES)[number];
 
@@ -33,6 +34,7 @@ export const POST_VERIFY_RUNNING: Record<PostVerifyState, boolean> = {
   pr_created_manual_merge: false,
   done: false,
   done_manual_commit: false,
+  auto_merge_stopped: false,
 };
 
 /** The three moments of a publication a delivery answers for. */
