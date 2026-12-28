@@ -26,6 +26,7 @@ import { jurorTimeoutMs, recordJurorOutcome } from './juror-call';
 import { coolVendorAfterJurorFailure } from './juror-cli-cooldown';
 import { truncatePlan } from './verifier-material/excerpt';
 import { renderReportBodyReviewSection } from './report-body-review-section';
+import { renderHumanFixReasonSection } from './adversarial-diff-review-prompt';
 
 const log = createLogger('verification:verifier-seat');
 
@@ -48,6 +49,8 @@ export function buildVerifierPrompt(p: {
   reportBody?: string | null;
   /** Task constraints, shown right after the criteria; empty/absent leaves the prompt unchanged. */
   constraints?: string[];
+  /** The person's latest 「直してほしい」 reason, the same the reviewers got; null/blank leaves the prompt unchanged. */
+  fixReason?: string | null;
 }): string {
   const ac =
     p.acceptanceCriteria.length > 0
@@ -79,7 +82,7 @@ ${ac}
 ${constraintsSection}
 ## 計画 (plan.md)
 ${truncatePlan(p.planContent)}
-${renderReportBodyReviewSection(p.reportBody)}
+${renderReportBodyReviewSection(p.reportBody)}${renderHumanFixReasonSection(p.fixReason)}
 ## 最終差分 (git diff)
 \`\`\`diff
 ${p.diffText}

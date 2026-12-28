@@ -40,6 +40,8 @@ export interface VerifierInputs {
   reportBody?: string | null;
   /** Task constraints shown to the verifier seat (same values the reviewers got). */
   constraints?: string[];
+  /** The person's 「直してほしい」 reason (same value the reviewers got). */
+  fixReason?: string | null;
 }
 
 /** The composed result plus which seats were planned (verifier only when needed) and actually asked. */

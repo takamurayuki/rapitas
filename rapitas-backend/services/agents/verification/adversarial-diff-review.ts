@@ -136,6 +136,17 @@ export async function reviewDiffAdversarially(params: {
     // NOTE: Read once so the reviewers and the verifier seat get the same text; readReportBody fails open to null.
     const { readReportBody } = await import('../../workflow/report-deliverable/report-body');
     const reportBody = await readReportBody(taskId).catch(() => null);
+    // NOTE: Read once so both seats judge with the same reason. Dynamic import inside try: a failure must not stop the review.
+    let fixReason: string | null = null;
+    try {
+      const { readLatestFixReason } = await import('../../workflow/screen-mock/screen-mock-store');
+      fixReason = await readLatestFixReason(taskId);
+    } catch (err) {
+      log.warn(
+        { err, taskId },
+        '[adversarial-review] Fix reason unreadable — reviewing without it',
+      );
+    }
     const task = await prisma.task
       .findUnique({
         where: { id: taskId },
@@ -168,6 +179,7 @@ export async function reviewDiffAdversarially(params: {
       measuredVerification: measured.measuredVerification,
       verifyClaim: measured.verifyClaim,
       reportBody,
+      fixReason,
     });
 
     // Two blind reviewers (same prompt, separate calls); the verifier seat
@@ -184,6 +196,7 @@ export async function reviewDiffAdversarially(params: {
         changedFiles: seen.changedFiles,
         reportBody,
         constraints,
+        fixReason,
       },
       // A dry run records nothing, so it never enters the light-seat route.
       { taskId, ...(suppressEventLog ? {} : { diff: { files: diff, diffFingerprint } }) },
