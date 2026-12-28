@@ -152,8 +152,10 @@ function isSelfEntry(name: string, cwd: string, file: string): boolean {
 }
 
 /**
- * Names the failed tests of ONE test file's TAP report. The file's own entry
- * (a load error) is left out, and so is a parent that has a failed child.
+ * Names the failed tests of ONE test file's TAP report. Which entries are not
+ * test failures of their own is read from node's diagnostics, never guessed from
+ * the names: a parent that failed only through its subtests (`subtestsFailed`),
+ * and the file's own entry for a process-level failure (top level, `exitCode`).
  *
  * @param raw - TAP report content / レポート本文
  * @param cwd - Directory the test ran in / 実行ディレクトリ
@@ -162,31 +164,38 @@ function isSelfEntry(name: string, cwd: string, file: string): boolean {
  */
 export function parseNodeTapFailures(raw: string, cwd: string, file: string): string[] {
   const parents: string[] = [];
-  const failed: string[][] = [];
-  let diagnosticsEnd: string | null = null;
+  const failed: Array<{ path: string[]; isFile: boolean; counted: boolean }> = [];
+  /** The failure whose diagnostic block may come next. */
+  let last: (typeof failed)[number] | undefined;
+  /** Indent of the diagnostic block being read; null outside one. */
+  let block: string | null = null;
   for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
-    if (diagnosticsEnd !== null) {
-      if (line === diagnosticsEnd) diagnosticsEnd = null;
+    if (block !== null) {
+      // NOTE: Exact indent only — message text inside a block is indented deeper.
+      if (line === `${block}...`) block = null;
+      else if (!last) continue;
+      else if (line === `${block}failureType: 'subtestsFailed'`) last.counted = false;
+      else if (last.isFile && line.startsWith(`${block}exitCode: `)) last.counted = false;
       continue;
     }
-    const block = line.match(/^( *)---$/);
-    if (block) {
-      diagnosticsEnd = `${block[1]}...`;
+    const opening = line.match(/^( *)---$/);
+    if (opening) {
+      block = opening[1]!;
       continue;
     }
-    const entry = line.match(/^( *)(?:# Subtest: |not ok \d+ - )(.*)$/);
+    last = undefined;
+    const entry = line.match(/^( *)(# Subtest: |not ok \d+ - )(.*)$/);
     if (!entry) continue;
     const depth = entry[1]!.length / 4;
-    const name = entry[2]!;
-    if (line.trimStart().startsWith('#')) parents[depth] = name;
-    else if (!/ # (TODO|SKIP)\b/.test(name) && !isSelfEntry(name, cwd, file)) {
-      failed.push([...parents.slice(0, depth), name]);
+    const name = entry[3]!;
+    if (entry[2]!.startsWith('#')) parents[depth] = name;
+    else if (!/ # (TODO|SKIP)\b/.test(name)) {
+      const isFile = depth === 0 && isSelfEntry(name, cwd, file);
+      last = { path: [...parents.slice(0, depth), name], isFile, counted: true };
+      failed.push(last);
     }
   }
-  // A parent listed only because a child failed would differ from the child-less case.
-  const isParent = (path: string[]) =>
-    failed.some((o) => o.length > path.length && path.every((part, i) => o[i] === part));
-  return failed.filter((path) => !isParent(path)).map((path) => JSON.stringify(path));
+  return failed.filter((f) => f.counted).map((f) => JSON.stringify(f.path));
 }
 
 /**

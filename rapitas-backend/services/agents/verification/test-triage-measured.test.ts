@@ -319,7 +319,13 @@ describe('failed item names (task 2361)', () => {
       '    not ok 2 - later # TODO',
       '    1..2',
       'not ok 1 - suite',
+      '  ---',
+      "  failureType: 'subtestsFailed'",
+      '  ...',
       `not ok 2 - ${self}`,
+      '  ---',
+      '  exitCode: 1',
+      '  ...',
     ].join('\r\n');
     expect(parseNodeTapFailures(tap, cwd, 'a.test.cjs')).toEqual(['["suite","inner"]']);
     rmSync(cwd, { recursive: true, force: true });
@@ -356,11 +362,19 @@ describe('failed item names (task 2361)', () => {
     try {
       writeFileSync(
         join(dir, 'a.test.cjs'),
-        "const { describe, test } = require('node:test');\ndescribe('s', () => { test('x #1', () => { throw new Error('boom'); }); test('ok', () => {}); });\n",
+        "const { describe, test } = require('node:test');\ndescribe('s', () => { test('x #1', () => { throw new Error('boom'); }); test('a.test.cjs', () => { throw new Error('same name'); }); });\n",
       );
       const result = await measureTestFile('a.test.cjs', dir);
       // node escapes `#` in TAP; the key only has to be stable between the two versions
-      expect(result.failedNames).toEqual([JSON.stringify(['s', 'x \\#1'])]);
+      expect(result.failedNames).toEqual([
+        JSON.stringify(['s', 'x \\#1']),
+        JSON.stringify(['s', 'a.test.cjs']),
+      ]);
+      // a load error is the file's own entry, which is not a test item
+      writeFileSync(join(dir, 'a.test.cjs'), "require('node:test'); require('./no-such');\n");
+      const broken = await measureTestFile('a.test.cjs', dir);
+      expect(broken.failed).toBe(true);
+      expect(broken.failedNames).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

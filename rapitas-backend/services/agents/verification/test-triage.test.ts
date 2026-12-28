@@ -4,6 +4,7 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { classifyFailures, triageTestFailures } from './test-triage';
 import type { MeasuredFileResult } from './test-triage-measured';
+import { parseNodeTapFailures } from './node-test-runner';
 
 describe('classifyFailures', () => {
   test('splits currently-failing files into pre-existing and new', () => {
@@ -314,5 +315,61 @@ describe('triageTestFailures — the baseline is run twice (task 2361)', () => {
       unattributed: ['b.test.ts'],
       unattributedReason: 'baseline-disagreed',
     });
+  });
+
+  /** One TAP entry: a failure of its own, a rollup of failed children, or a file-level exit. */
+  type Entry = [name: string, kind: 'own' | 'rollup' | 'exit' | 'pass', children?: Entry[]];
+  const DIAGNOSTIC = {
+    own: "failureType: 'testCodeFailure'",
+    rollup: "failureType: 'subtestsFailed'",
+    exit: 'exitCode: 1',
+  };
+  const render = (entries: Entry[], pad = ''): string[] =>
+    entries.flatMap(([name, kind, children = []]) => [
+      `${pad}# Subtest: ${name}`,
+      ...render(children, `${pad}    `),
+      `${pad}${kind === 'pass' ? '' : 'not '}ok 1 - ${name}`,
+      ...(kind === 'pass' ? [] : [`${pad}  ---`, `${pad}  ${DIAGNOSTIC[kind]}`, `${pad}  ...`]),
+    ]);
+  const names = (entries: Entry[]) =>
+    parseNodeTapFailures(['TAP version 13', ...render(entries)].join('\n'), main, 'a.test.cjs');
+
+  const leafB: Entry = ['B', 'own'];
+  const rollupA: Entry = ['A', 'rollup', [leafB]];
+  const ownA: Entry = ['A', 'own'];
+
+  test.each<[string, Entry[], Entry[]]>([
+    ['an independent A beside A > B', [ownA, rollupA], [rollupA]],
+    [
+      'two parents named A, one failing itself',
+      [['A', 'own', [['C', 'pass']]], rollupA],
+      [rollupA],
+    ],
+    ['the same under a suite', [['S', 'rollup', [ownA, rollupA]]], [['S', 'rollup', [rollupA]]]],
+    ['two independent A beside the parent A', [ownA, ownA, rollupA], [rollupA]],
+    ['one of two independent A is new', [ownA, ownA, rollupA], [ownA, rollupA]],
+    ['a suite hook against a failed child', [['S', 'own']], [['S', 'rollup', [ownA]]]],
+  ])('TAP: %s is a new failure', async (_name, now, before) => {
+    const base = fail(...names(before));
+    expect((await one(fail(...names(now)), [base, base])).result).toEqual(NEW);
+    const same = fail(...names(now));
+    expect((await one(same, [same, same])).result).toEqual(PRE);
+  });
+
+  test.each<[string, string]>([
+    ['the relative file name', 'a.test.cjs'],
+    ['the absolute file path', join(main, 'a.test.cjs').replace(/\\/g, '\\\\')],
+    ['a dot-slash file name', './a.test.cjs'],
+  ])('TAP: a nested test named like %s is kept', (_name, title) => {
+    const suite = (parent: string): Entry => [parent, 'rollup', [[title, 'own']]];
+    expect(names([suite('x'), suite('y')])).toEqual([
+      JSON.stringify(['x', title]),
+      JSON.stringify(['y', title]),
+    ]);
+  });
+
+  test('TAP: only the file-level exit entry is dropped', () => {
+    expect(names([['a.test.cjs', 'exit']])).toEqual([]);
+    expect(names([['a.test.cjs', 'own']])).toEqual(['["a.test.cjs"]']);
   });
 });
