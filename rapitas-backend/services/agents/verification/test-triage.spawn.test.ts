@@ -18,6 +18,7 @@ interface SpawnRule {
   match: (command: string) => boolean;
   code?: number;
   stdout?: string;
+  stderr?: string;
   errorOnly?: boolean;
 }
 
@@ -45,6 +46,7 @@ const spawnMock = mock((command: string) => {
   queueMicrotask(() => {
     const rule = resolveRule(command);
     if (rule.stdout) child.stdout.emit('data', Buffer.from(rule.stdout));
+    if (rule.stderr) child.stderr.emit('data', Buffer.from(rule.stderr));
     if (rule.errorOnly) {
       child.emit('error', new Error('spawn failed'));
     } else {
@@ -155,6 +157,8 @@ describe('test-triage internal defaults (spawn mocked, fs real)', () => {
             c,
           ),
         code: 1, // fails both in the current worktree and in the baseline
+        // What Bun prints for a load error: no report is written, only this tally (task 2361).
+        stderr: '\n 0 pass\n 1 fail\n 1 error\nRan 1 test across 1 file. [1.00ms]\n',
       },
     ];
     const removeWorktreeFn = mock(() => Promise.resolve());
