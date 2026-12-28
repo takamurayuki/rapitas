@@ -21,19 +21,29 @@ initializer.close();
 const db = new PrismaClient({
   datasources: { db: { url: `file:${dbPath.replaceAll('\\', '/')}` } },
 });
+// Filing records go to the data dir; keep the real one untouched.
+process.env.RAPITAS_DATA_DIR = join(dir, 'data');
 const createLogger = () => ({ info() {}, warn() {}, error() {}, debug() {} });
 mock.module('../../config', () => ({ prisma: db, createLogger }));
 mock.module('../../config/database', () => ({
   prisma: db,
   ensureDatabaseConnection: () => Promise.resolve(),
 }));
-mock.module('../../config/logger', () => ({ createLogger }));
+mock.module('../../config/logger', () => ({
+  createLogger,
+  logger: createLogger(),
+  getBackendLogFilePath: () => join(dir, 'backend.log'),
+}));
 
+const { fireScheduledCiWatch } = await import('./ci-green-keeper.test-support');
 const { pickFailingWorkflows, runCiWatchWith } = await import('./ci-green-keeper');
 type CiRun = import('./ci-green-keeper').CiRun;
 type CiWatchDeps = import('./ci-green-keeper').CiWatchDeps;
 const { submitConcern } = await import('../memory/concern-backlog-service');
 const { jobDedupKey } = await import('./ci-green-keeper-jobs');
+const { convertConcernToTask } = await import('../memory/concern-backlog-mutations');
+const { closeConcernsForNoChangeTask } = await import('../memory/concern-no-change');
+const { concernBacklogRoutes } = await import('../../routes/memory/concern-backlog');
 
 function run(over: Partial<CiRun>): CiRun {
   return {
@@ -92,6 +102,7 @@ describe('runCiWatchWith (real SQLite + real submitConcern)', () => {
   beforeEach(async () => {
     await db.knowledgeEntry.deleteMany({});
     await db.task.deleteMany({});
+    await db.userSettings.deleteMany({});
     await db.theme.deleteMany({});
     const t = await db.theme.create({
       data: { name: 'T', workingDirectory: repo, defaultBranch: 'develop' },
@@ -217,6 +228,7 @@ describe('runCiWatchWith (real SQLite + real submitConcern)', () => {
         ],
       });
       expect(await runCiWatchWith(d)).toBe(2);
+      expect(await db.task.count()).toBe(1);
       const rows = await concerns();
       expect(rows).toHaveLength(2);
       expect(JSON.stringify(rows)).toContain('Backend');
@@ -322,5 +334,155 @@ describe('runCiWatchWith (real SQLite + real submitConcern)', () => {
     expect(rows[0].title).toBe('[CI赤] T/develop: Test and Lint が失敗しています');
     expect(rows[0].content).toContain('Full Suite (Advisory)');
     expect(d.logs).toBe(0);
+  });
+
+  const BUILD = 'Build Tauri App';
+  const DONE_AT = new Date('2026-12-27T00:00:00Z');
+  const redTitle = `[Bug] [CI赤] T/develop: ${BUILD} が失敗しています`;
+  const tasks = () => db.task.findMany({ orderBy: { id: 'asc' } });
+  const red = (workflowName = BUILD, createdAt?: string) =>
+    run({ workflowName, conclusion: 'failure', createdAt });
+
+  function watch(...runs: CiRun[]) {
+    const d = deps({ runs: runs.length ? runs : [red()] });
+    d.viewJobs = async () => ({ jobs: [{ name: 'Build', conclusion: 'failure' }] });
+    return runCiWatchWith(d);
+  }
+  const record = (workflow = BUILD, job?: string) =>
+    submitConcern({
+      title: job
+        ? `[CI赤] T/develop: ${workflow} / ${job} (advisory) が失敗しています`
+        : `[CI赤] T/develop: ${workflow} が失敗しています`,
+      detail: '失敗',
+      type: 'bug',
+      severity: 'high',
+      themeId,
+      source: 'ci_watch',
+      dedupKey: job ? jobDedupKey(themeId, workflow, job) : `ci-red:${themeId}:${workflow}`,
+    });
+  const finishFirstTask = async () => {
+    await watch();
+    const [task] = await tasks();
+    await db.task.update({
+      where: { id: task.id },
+      data: { status: 'done', completedAt: DONE_AT },
+    });
+    return task.id;
+  };
+  const secondTheme = (defaultBranch: string) =>
+    db.theme.create({ data: { name: 'U', workingDirectory: `${repo}/`, defaultBranch } });
+
+  it('作成済みの上限が埋まっていても赤のrunからタスクを1件作る', async () => {
+    await db.userSettings.create({ data: { autoCreateFromBacklogLimit: 1 } });
+    await db.task.create({
+      data: { title: '他の自動起票', status: 'todo', themeId, autoCreatedFromBacklog: true },
+    });
+    // From the production scheduler tick: only the gh process is faked.
+    const gh = await fireScheduledCiWatch(db);
+    expect(gh.map((c) => c.match(/run (list|view)/)?.[1])).toEqual(['list', 'view']);
+    const filed = (await tasks()).filter((t) => t.title === redTitle);
+    expect(filed).toHaveLength(1);
+    expect(filed[0]).toMatchObject({ themeId, autoCreatedFromBacklog: true, status: 'todo' });
+  });
+
+  it('同じワークフローの未完了の赤タスクがあれば作らない', async () => {
+    await watch();
+    const [task] = await tasks();
+    const { id } = await record(BUILD, 'Lint');
+    await expect(convertConcernToTask(id!)).rejects.toThrow(`#${task.id}`);
+    await watch(red(BUILD, new Date().toISOString()));
+    expect(await tasks()).toHaveLength(1);
+    expect((await concerns()).map((c) => c.sourceId)).toEqual(Array(2).fill(`task_${task.id}`));
+  });
+
+  it('openのまま残る同じ赤の懸念はタスクを1件作る', async () => {
+    await record();
+    await watch();
+    expect(await concerns()).toHaveLength(1);
+    expect(await tasks()).toHaveLength(1);
+  });
+
+  it('dismissedの懸念はタスクにしない', async () => {
+    const { id } = await record();
+    await db.knowledgeEntry.update({ where: { id: id! }, data: { sourceId: 'dismissed' } });
+    await watch(red(), red('Other'));
+    expect((await tasks()).map((t) => t.title)).toEqual([expect.stringContaining('Other')]);
+  });
+
+  it('最新runが緑ならタスクを作らない', async () => {
+    await watch(run({ workflowName: 'Green' }), red('Green'), red());
+    expect((await tasks()).map((t) => t.title)).toEqual([redTitle]);
+  });
+
+  it('完了より前のrunでは起票しない', async () => {
+    await finishFirstTask();
+    expect(await watch(red(BUILD, '2026-12-26T23:59:59Z'))).toBe(0);
+    expect(await concerns()).toHaveLength(1);
+    expect(await tasks()).toHaveLength(1);
+  });
+
+  it('完了と同時刻以後のrunでは起票する', async () => {
+    await finishFirstTask();
+    expect(await watch(red(BUILD, DONE_AT.toISOString()))).toBe(1);
+    expect(await tasks()).toHaveLength(2);
+  });
+
+  it('修正不要で閉じた古いrunでは起票しない', async () => {
+    await closeConcernsForNoChangeTask(db as never, await finishFirstTask());
+    expect((await concerns())[0].sourceId).toBe('resolved');
+    expect(await watch(red(BUILD, '2026-12-26T00:00:00Z'))).toBe(0);
+    expect(await concerns()).toHaveLength(1);
+    expect(await tasks()).toHaveLength(1);
+  });
+
+  it('紐づけの無い同題の未完了タスクがあれば作らない', async () => {
+    const task = await db.task.create({ data: { title: redTitle, status: 'todo', themeId } });
+    await watch();
+    expect(await tasks()).toHaveLength(1);
+    expect((await concerns())[0].sourceId).toBe(`task_${task.id}`);
+  });
+
+  it('同時の変換でもタスクは1件', async () => {
+    const ids = [(await record()).id!, (await record(BUILD, 'Lint')).id!];
+    const results = await Promise.allSettled(ids.map((id) => convertConcernToTask(id)));
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(await tasks()).toHaveLength(1);
+  });
+
+  it('同じリポジトリの別テーマと合わせて1件', async () => {
+    await secondTheme('develop');
+    await watch();
+    expect(await tasks()).toHaveLength(1);
+  });
+
+  it('ブランチが違うテーマは別に起票する', async () => {
+    const other = await secondTheme('main');
+    await watch();
+    expect((await tasks()).map((t) => t.themeId).sort()).toEqual([themeId, other.id].sort());
+  });
+
+  it('手動の変換APIは未完了の赤タスクがあれば400で番号を返す', async () => {
+    await watch();
+    const [task] = await tasks();
+    const { id } = await record(BUILD, 'Lint');
+    const res = await concernBacklogRoutes.handle(
+      new Request(`http://localhost/concerns/${id}/convert-to-task`, { method: 'POST' }),
+    );
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toContain(`#${task.id}`);
+  });
+
+  it('重複判定の読み取りが失敗したら懸念だけを残しタスクは作らない', async () => {
+    const real = db.theme.findUnique;
+    db.theme.findUnique = (() => Promise.reject(new Error('db down'))) as never;
+    try {
+      expect(await watch()).toBe(1);
+    } finally {
+      db.theme.findUnique = real;
+    }
+    expect((await concerns()).map((c) => c.sourceId)).toEqual(['open']);
+    expect(await tasks()).toHaveLength(0);
+    await watch(); // 次の見回りで回収する
+    expect(await tasks()).toHaveLength(1);
   });
 });
