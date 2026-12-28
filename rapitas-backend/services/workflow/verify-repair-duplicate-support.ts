@@ -228,13 +228,19 @@ export type DuplicateKind = 'duplicate' | 'late' | 'count';
  * @param input.started - An implementer started since the repair / 修正後に実装役が着手したか
  * @param input.baseSha - Sha recorded by the repair, or null if unreadable / 基準の sha
  * @param input.newSha - Sha claimed by this verdict, or null if unreadable / 今回の sha
+ * @param input.baseClaimMissing - The repair was only for a missing claim / 基準の差し戻しが申告の欠落だけか
  * @returns The treatment / 扱い
  */
 export function classifyDuplicate(input: {
   started: boolean;
   baseSha: string | null;
   newSha: string | null;
+  baseClaimMissing?: boolean;
 }): DuplicateKind {
+  // NOTE: A repair raised only because verify.md had no claim has no sha by definition. With no
+  // implementer since, nothing could change the code, so the verifier's corrected save is the
+  // same round (2348, 12-28: it was counted as one more repair).
+  if (input.baseClaimMissing && !input.started && input.newSha) return 'duplicate';
   const readable = !!input.baseSha && !!input.newSha;
   if (readable && input.baseSha !== input.newSha) return 'count';
   if (input.started) return 'late';
