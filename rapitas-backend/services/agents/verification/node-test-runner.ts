@@ -8,7 +8,12 @@
  */
 import { readFileSync } from 'fs';
 import { join, resolve } from 'path';
-import { comparableNames, type FailedNames, type ReportItem } from './failed-item-names';
+import {
+  comparableNames,
+  UNCOMPARABLE,
+  type FailedNames,
+  type ReportItem,
+} from './failed-item-names';
 import { findScriptImports } from './node-script-tests';
 import { quoteTestPaths } from './shell-safe-path';
 import { resolveVerifyTestWorkers } from './test-parallelism';
@@ -170,17 +175,21 @@ function unescapeTap(name: string): string {
  */
 export function parseNodeTapFailures(raw: string, cwd: string, file: string): FailedNames {
   const parents: string[] = [];
-  const items: Array<ReportItem & { isFile: boolean; dropped: boolean }> = [];
+  const items: Array<
+    ReportItem & { isFile: boolean; dropped: boolean; notOk: boolean; suite: boolean }
+  > = [];
   /** The entry whose diagnostic block may come next. */
   let last: (typeof items)[number] | undefined;
   /** Indent of the diagnostic block being read; null outside one. */
   let block: string | null = null;
-  for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
+  const tap = raw.replace(/\r\n/g, '\n');
+  for (const line of tap.split('\n')) {
     if (block !== null) {
       // NOTE: Exact indent only — message text inside a block is indented deeper.
       if (line === `${block}...`) block = null;
       else if (!last) continue;
       else if (line === `${block}failureType: 'subtestsFailed'`) last.failed = false;
+      else if (line === `${block}type: 'suite'`) last.suite = true;
       else if (last.isFile && line.startsWith(`${block}exitCode: `)) last.dropped = true;
       continue;
     }
@@ -204,11 +213,26 @@ export function parseNodeTapFailures(raw: string, cwd: string, file: string): Fa
       path,
       titles: path.map(unescapeTap),
       failed: entry[2]!.startsWith('not') && name === entry[3],
+      notOk: entry[2]!.startsWith('not') && name === entry[3],
+      suite: false,
       isFile: depth === 0 && isSelfEntry(name, cwd, file),
       dropped: false,
     };
     items.push(last);
   }
+  // NOTE: The list is used only when the report is finished and accounts for every
+  // entry: all of them against tests + suites, failed non-suites against fail + cancelled.
+  const summary = tap.match(TAP_SUMMARY_RE);
+  if (!summary) return UNCOMPARABLE;
+  const [tests, , fail, cancelled] = summary.slice(1).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  const suites = Number(summary[0].match(/# suites (\d+)/)![1]);
+  const failedTests = items.filter((item) => item.notOk && !item.suite).length;
+  if (items.length !== tests + suites || failedTests !== fail + cancelled) return UNCOMPARABLE;
   return comparableNames(
     items.filter((item) => !item.dropped),
     cwd,

@@ -22,6 +22,9 @@ export interface FailedNames {
   ambiguous: boolean;
 }
 
+/** A run whose failed item list cannot be confirmed complete: none of it is used. */
+export const UNCOMPARABLE: FailedNames = { names: [], ambiguous: true };
+
 /**
  * Keys the failed items. They are not comparable when a failed path appears on more
  * than one item of the report, or any name equals the test file's path. Both cases

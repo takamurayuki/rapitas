@@ -326,8 +326,25 @@ describe('triageTestFailures — the baseline is run twice (task 2361)', () => {
       `${pad}${kind === 'pass' ? '' : 'not '}ok 1 - ${name}`,
       ...(kind === 'pass' ? [] : [`${pad}  ---`, `${pad}  ${DIAGNOSTIC[kind]}`, `${pad}  ...`]),
     ]);
-  const names = (entries: Entry[]) =>
-    parseNodeTapFailures(['TAP version 13', ...render(entries)].join('\n'), main, 'a.test.cjs');
+  const tally = (entries: Entry[]): { tests: number; fail: number } =>
+    entries.reduce(
+      (sum, [, kind, children = []]) => {
+        const inner = tally(children);
+        return {
+          tests: sum.tests + 1 + inner.tests,
+          fail: sum.fail + (kind === 'pass' ? 0 : 1) + inner.fail,
+        };
+      },
+      { tests: 0, fail: 0 },
+    );
+  /** A finished report: the entries plus node's own closing counts. */
+  const report = (entries: Entry[]) => {
+    const { tests, fail } = tally(entries);
+    const summary = `# tests ${tests}\n# suites 0\n# pass ${tests - fail}\n# fail ${fail}\n`;
+    const rest = '# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1\n';
+    return ['TAP version 13', ...render(entries), summary + rest].join('\n');
+  };
+  const names = (entries: Entry[]) => parseNodeTapFailures(report(entries), main, 'a.test.cjs');
 
   const leafB: Entry = ['B', 'own'];
   const rollupA: Entry = ['A', 'rollup', [leafB]];

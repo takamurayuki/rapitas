@@ -6,10 +6,10 @@
  * Not responsible for choosing commands, judging pass/fail or triaging failures
  * — that stays in the verifier; this only adds the structured count.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
-import type { FailedNames } from './failed-item-names';
+import { UNCOMPARABLE, type FailedNames } from './failed-item-names';
 import {
   isNodeTestCommand,
   parseNodeTapFailures,
@@ -17,7 +17,7 @@ import {
   withNodeReporter,
 } from './node-test-runner';
 import { parseNodeSuiteSummary } from './node-suite-summary';
-import { isCount, readFailedNames, readReport } from './test-report-parsers';
+import { isBunLoadError, isCount, readFailedNames, readReport } from './test-report-parsers';
 
 export { parsePassedCount } from './test-report-parsers';
 
@@ -119,11 +119,15 @@ export async function runMeasuredTest(
     // A project's own script takes no reporter; its console summary may still prove a count.
     const res = await run(command, cwd, timeoutMs);
     const passedCount = res.code === 0 ? parseNodeSuiteSummary(res.stdout) : undefined;
-    return passedCount === undefined ? { res } : { res, passedCount, failedCount: 0 };
+    return passedCount === undefined
+      ? { res, ...named(res, UNCOMPARABLE) }
+      : { res, passedCount, failedCount: 0 };
   }
   // Only node runs fail on a missing count, so only they carry the reason.
   const unread = (res: MeasuredCmdResult, reason: string): MeasuredRun =>
-    runner === 'node' ? { res, unreadableReason: reason } : { res };
+    runner === 'node'
+      ? { res, unreadableReason: reason, ...named(res, UNCOMPARABLE) }
+      : { res, ...named(res, UNCOMPARABLE) };
   let dir: string | undefined;
   try {
     dir = mkdtempSync(join(tmpdir(), 'rapitas-verify-test-'));
@@ -167,6 +171,8 @@ export async function runMeasuredTest(
         ...named(res, readFailedNames(runner, raw, cwd, selected[0] ?? '')),
       };
     } catch {
+      // A confirmed Bun load error has no item at all, so it compares as unnamed.
+      if (runner === 'bun' && !existsSync(outFile) && isBunLoadError(res.stderr)) return { res };
       return unread(res, 'no report was written');
     }
   } finally {

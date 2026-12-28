@@ -27,23 +27,62 @@ const infra: TriageRunnerOpts = {
 // Task 2361: failed item names are read from the same reports as the counts.
 describe('failed item names (task 2361)', () => {
   const root = () => mkdtempSync(join(tmpdir(), 'rapitas-t2361-names-'));
-  const bunXml = (...cases: string[]) => `<testsuites>${cases.join('')}</testsuites>`;
+  const bunXml = (...cases: string[]) => {
+    const failures = cases.filter((c) => c.includes('<failure />') && !c.includes('CDATA')).length;
+    return `<testsuites tests="${cases.length}" failures="${failures}">${cases.join('')}</testsuites>`;
+  };
+  const vitestJson = (assertionResults: Array<{ status: string; [key: string]: unknown }>) =>
+    JSON.stringify({
+      numTotalTests: assertionResults.length,
+      numFailedTests: assertionResults.filter((a) => a.status === 'failed').length,
+      testResults: [{ assertionResults }],
+    });
+  const tap = (body: string, tests: number, fail: number) =>
+    `TAP version 13\n${body}# tests ${tests}\n# suites 0\n# pass ${tests - fail}\n# fail ${fail}\n` +
+    '# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1\n';
   const testcase = (classname: string, name: string, body = '<failure />') =>
     `<testcase name="${name}" classname="${classname}" line="1">${body}</testcase>`;
   const bun = (...cases: string[]) => readFailedNames('bun', bunXml(...cases), '/p', 'a.test.ts');
   const vitest = (raw: string) => readFailedNames('vitest', raw, '/p', 'a.test.ts');
   const NONE = { names: [], ambiguous: false };
+  const UNREADABLE = { names: [], ambiguous: true };
 
-  test('readFailedNames returns nothing for unreadable reports', () => {
-    expect(readFailedNames('bun', '', '/p', 'a.test.ts')).toEqual(NONE);
+  test('readFailedNames names nothing from a report it cannot confirm as complete', () => {
+    const [A, B] = [testcase('s', 'A'), testcase('s', 'B')];
+    const whole = bunXml(A, B);
+    const broken = [
+      '',
+      whole.slice(0, whole.indexOf(B)),
+      whole.replace('</testcase></testsuites>', '</testsuites>'),
+      whole.replace('failures="2"', 'failures="1"'),
+      whole.replace('tests="2"', 'tests="3"'),
+      `<testsuites>${A}</testsuites>`,
+    ];
+    for (const raw of broken) {
+      expect(readFailedNames('bun', raw, '/p', 'a.test.ts')).toEqual(UNREADABLE);
+    }
+    const json = vitestJson([{ status: 'failed', title: 'A' }]);
+    for (const raw of [
+      '{broken',
+      'null',
+      '{"testResults":[null,{}]}',
+      json.replace('"numTotalTests":1', '"numTotalTests":2'),
+      json.replace('"numFailedTests":1', '"numFailedTests":2'),
+      json.slice(0, -5),
+    ]) {
+      expect(vitest(raw)).toEqual(UNREADABLE);
+    }
+    const node = tap('not ok 1 - A\n', 1, 1);
+    for (const raw of [
+      node.slice(0, node.indexOf('# tests')),
+      node.replace('# tests 1', '# tests 2'),
+      node.replace('# fail 1', '# fail 2'),
+    ]) {
+      expect(parseNodeTapFailures(raw, '/p', 'a.test.cjs')).toEqual(UNREADABLE);
+    }
     expect(bun(testcase('s', 'ok', ''))).toEqual(NONE);
-    expect(vitest('{broken')).toEqual(NONE);
-    expect(vitest('null')).toEqual(NONE);
-    expect(vitest('{"testResults":[null,{}]}')).toEqual(NONE);
-    expect(vitest('{"testResults":[{"assertionResults":[null]}]}')).toEqual(NONE);
     // a failed item without a title still counts, so it cannot vanish from the comparison
-    const untitled = '{"testResults":[{"assertionResults":[{"status":"failed"}]}]}';
-    expect(vitest(untitled).names).toEqual(['[""]']);
+    expect(vitest(vitestJson([{ status: 'failed' }])).names).toEqual(['[""]']);
   });
 
   test('a failed path shared with any other item is not comparable', () => {
@@ -56,20 +95,19 @@ describe('failed item names (task 2361)', () => {
     const passed = testcase('s', 'B', '');
     expect(bun(failed, passed, passed).ambiguous).toBe(false);
     const json = (status: string) =>
-      JSON.stringify({
-        testResults: [
-          {
-            assertionResults: [
-              { status: 'failed', ancestorTitles: ['s'], title: 'A' },
-              { status, ancestorTitles: ['s'], title: 'A' },
-            ],
-          },
-        ],
-      });
+      vitestJson([
+        { status: 'failed', ancestorTitles: ['s'], title: 'A' },
+        { status, ancestorTitles: ['s'], title: 'A' },
+      ]);
     expect(vitest(json('passed')).ambiguous).toBe(true);
     for (const directive of ['', ' # SKIP', ' # TODO']) {
-      const tap = `TAP version 13\nnot ok 1 - A\nok 2 - A${directive}\n`;
-      expect(parseNodeTapFailures(tap, '/p', 'a.test.cjs').ambiguous).toBe(true);
+      const read = parseNodeTapFailures(
+        tap(`not ok 1 - A\nok 2 - A${directive}\n`, 2, 1),
+        '/p',
+        'a.test.cjs',
+      );
+      expect(read.names).toEqual(['["A"]']);
+      expect(read.ambiguous).toBe(true);
     }
   });
 
@@ -91,15 +129,13 @@ describe('failed item names (task 2361)', () => {
     const read = readFailedNames('bun', bunXml(testcase('', absolute)), process.cwd(), 'a.test.ts');
     expect(read.ambiguous).toBe(true);
     const titled = { status: 'passed', ancestorTitles: ['a.test.ts'], title: 'x' };
-    expect(
-      vitest(JSON.stringify({ testResults: [{ assertionResults: [titled] }] })).ambiguous,
-    ).toBe(true);
+    expect(vitest(vitestJson([titled])).ambiguous).toBe(true);
   });
 
   test('TAP failures ignore the file self entry and CRLF', () => {
     const cwd = root();
     const self = join(cwd, 'a.test.cjs').replace(/\\/g, '\\\\');
-    const tap = [
+    const report = [
       'TAP version 13',
       '# Subtest: suite',
       '    # Subtest: inner',
@@ -118,8 +154,16 @@ describe('failed item names (task 2361)', () => {
       '  ---',
       '  exitCode: 1',
       '  ...',
+      '# tests 4',
+      '# suites 0',
+      '# pass 0',
+      '# fail 3',
+      '# cancelled 0',
+      '# skipped 0',
+      '# todo 1',
+      '# duration_ms 1',
     ].join('\r\n');
-    expect(parseNodeTapFailures(tap, cwd, 'a.test.cjs')).toEqual({
+    expect(parseNodeTapFailures(report, cwd, 'a.test.cjs')).toEqual({
       names: ['["suite","inner"]'],
       ambiguous: false,
     });
@@ -137,17 +181,7 @@ describe('failed item names (task 2361)', () => {
       measured(
         'vitest run "a.test.ts"',
         /outputFile\.json="([^"]+)"/,
-        JSON.stringify({
-          testResults: [
-            {
-              assertionResults: statuses.map((status) => ({
-                status,
-                ancestorTitles: ['s'],
-                title: 'x',
-              })),
-            },
-          ],
-        }),
+        vitestJson(statuses.map((status) => ({ status, ancestorTitles: ['s'], title: 'x' }))),
       );
     try {
       const single = await vitestRun('failed');
@@ -157,7 +191,7 @@ describe('failed item names (task 2361)', () => {
       const node = await measured(
         'node --test "a.test.cjs"',
         /destination="([^"]+report\.tap)"/,
-        'TAP version 13\nnot ok 1 - y\n',
+        tap('not ok 1 - y\n', 1, 1),
       );
       expect(node.failedNames).toEqual(['["y"]']);
     } finally {
@@ -268,6 +302,94 @@ describe('failed item names (task 2361)', () => {
       rmSync(main, { recursive: true, force: true });
     }
   });
+
+  /** `triagedTestCheck` over the real readers; each run is one Bun report, by call order. */
+  async function checkWith(...reports: Array<string | { stderr: string }>) {
+    const project = root();
+    const main = root();
+    try {
+      writeFileSync(join(project, 'package.json'), '{"scripts":{"test":"bun test"}}');
+      writeFileSync(join(project, 'a.test.ts'), failing('A'));
+      let calls = 0;
+      const run = (command: string) => {
+        const report = reports[calls++]!;
+        if (typeof report === 'string') {
+          writeFileSync(command.match(/reporter-outfile="([^"]+)"/)![1]!, report);
+          return Promise.resolve({ code: 1, stdout: '', stderr: '' });
+        }
+        return Promise.resolve({ code: 1, stdout: '', stderr: report.stderr });
+      };
+      const input = {
+        projectRoot: project,
+        workdir: project,
+        relFiles: ['a.test.ts'],
+        commands: ['bun test --isolate "a.test.ts"'],
+        failures: ['1 fail'],
+        triageOpts: {
+          ...infra,
+          getMainRepoRootFn: () => Promise.resolve(main),
+          createWorktreeFn: (_root: string, dir: string) => {
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, 'a.test.ts'), '');
+            return Promise.resolve(true);
+          },
+          measureFileFn: (file: string, at: string) => measureTestFile(file, at, run),
+        },
+      };
+      return await triagedTestCheck(input, (check) => check);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+      rmSync(main, { recursive: true, force: true });
+    }
+  }
+
+  const failedCase = (name: string) =>
+    `<testcase name="${name}" classname="s"><failure /></testcase>`;
+  const full = `<testsuites tests="2" failures="2">${failedCase('A')}${failedCase('B')}</testsuites>`;
+  const onlyA = `<testsuites tests="1" failures="1">${failedCase('A')}</testsuites>`;
+  const cut = full.slice(0, full.indexOf(failedCase('B')));
+
+  test.each<[string, string[]]>([
+    ['current cut off after item A', [cut, onlyA, onlyA]],
+    [
+      'current missing item B closing tag',
+      [full.replace('</testcase></testsuites>', '</testsuites>'), onlyA, onlyA],
+    ],
+    ['current failure count off', [onlyA.replace('failures="1"', 'failures="2"'), onlyA, onlyA]],
+    ['current test count off', [onlyA.replace('tests="1"', 'tests="2"'), onlyA, onlyA]],
+    ['first baseline cut off', [onlyA, cut, onlyA]],
+    ['second baseline cut off', [onlyA, onlyA, cut]],
+  ])('an incomplete report is never pre-existing: %s', async (_name, reports) => {
+    const out = await checkWith(...reports);
+    expect(out?.preExistingFailures).toBeUndefined();
+  });
+
+  const tally = (end: string) => ({ stderr: `\n# Unhandled error between tests\n\n${end}` });
+  const loadError = tally('\n 0 pass\n 1 fail\n 1 error\nRan 1 test across 1 file. [75.00ms]\n');
+
+  test('without a report only a finished load-error tally is comparable', async () => {
+    const known = await checkWith(loadError, loadError, loadError);
+    expect(known?.preExistingFailures).toEqual(['a.test.ts']);
+    for (const other of [
+      tally(''),
+      tally(' 0 pass\n 1 fail\n 1 error\n'),
+      tally(' 1 pass\n 1 fail\n 1 error\nRan 2 tests across 1 file. [1.00ms]\n'),
+      tally(' 0 pass\n 1 fail\nRan 1 test across 1 file. [1.00ms]\n'),
+    ]) {
+      for (const reports of [
+        [other, loadError, loadError],
+        [loadError, other, loadError],
+        [loadError, loadError, other],
+      ]) {
+        expect((await checkWith(...reports))?.preExistingFailures).toBeUndefined();
+      }
+    }
+  }, 60_000);
+
+  test('a run that exits partway is indeterminate with the real runner', async () => {
+    const exits = `${failing('A')}test("B", () => process.exit(3));\n`;
+    expect(await realTriage(exits, exits)).toBeNull();
+  }, 60_000);
 
   test('testProject reports no pre-existing failure when the second baseline run passes', async () => {
     const project = root();
