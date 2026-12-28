@@ -1,4 +1,15 @@
+/**
+ * requirement-replan-policy
+ *
+ * Pure admission rules for a requirement replan; reading and writing state belongs to
+ * requirement-replan-decision. A replan is only proposed when an independent reviewer grounds a
+ * contradiction between a requirement and the current plan/verify (not because research lacks
+ * evidence), and it is then limited three ways: one replan per identical requirement over the
+ * task's whole history, no 2nd replan inside the repeat-loop window, and 3 replans per task.
+ */
 import { REPEAT_LOOP_WINDOW_MS } from './incident-signature-repeat-loop';
+import type { ReplanEvidence } from './requirement-replan-evidence';
+import type { ReplanVerdict } from './requirement-replan-verdict';
 
 /** Lifecycle admission for a reviewed replan; callers must supply fresh transactional reads. */
 export interface ReplanLifecycleSnapshot {
@@ -117,4 +128,36 @@ export function wouldReplanExhaustWindow(
   nowMs: number,
 ): boolean {
   return isRequirementReplanWindowExhausted([...priorReplans, { createdAtMs: nowMs }], nowMs);
+}
+
+/**
+ * Whether the requirement behind a mismatch was already replanned for this task (task 2357).
+ * A requirement is identified by its source and exact full text, so rewording it makes it new.
+ * History is never cut off by time or by a human resume.
+ *
+ * @param priorRows - Committed `requirement_evidence_replan` rows / コミット済みのリプラン行
+ * @param verdict - The verdict about to be applied / 適用しようとしている審査結果
+ * @returns true only for a mismatch matching a prior row / 過去行と同じ要件の不一致なら true
+ */
+export function repeatsReplannedRequirement(
+  priorRows: { metadata: string | null }[],
+  verdict: ReplanVerdict,
+): boolean {
+  if (verdict.kind !== 'mismatch') return false;
+  const { criterion, criterionSource = 'acceptanceCriteria' } = verdict.evidence;
+  return priorRows.some((row) => {
+    try {
+      const parsed = JSON.parse(row.metadata ?? '{}') as {
+        evidence?: Partial<ReplanEvidence>;
+      } | null;
+      const prior = parsed?.evidence;
+      return (
+        prior?.criterion === criterion &&
+        (prior.criterionSource ?? 'acceptanceCriteria') === criterionSource
+      );
+    } catch {
+      // Unreadable history proves no repeat; the window and lifetime limits still apply.
+      return false;
+    }
+  });
 }
