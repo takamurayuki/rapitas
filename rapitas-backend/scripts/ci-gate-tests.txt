@@ -792,3 +792,6 @@ services/workflow/auto-merge-steps/conflict.local-merge.test.ts
 # Task 2327: certification plans name their study materials.
 services/assistant/roadmap-draft.materials.test.ts
 services/assistant/status/status-intent.auto-run.test.ts
+# Task 2363: weekly app metrics, scenario rows and edges (in-memory db).
+services/supervision/app-metrics.test.ts
+services/supervision/app-metrics-boundaries.test.ts
