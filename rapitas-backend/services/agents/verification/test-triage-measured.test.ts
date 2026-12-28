@@ -16,6 +16,8 @@ import { readFailedNames } from './test-report-parsers';
 import { parseNodeTapFailures } from './node-test-runner';
 import { buildTriagedTestCheck } from './test-triage-report';
 import { testProject } from './verifier-project-typecheck-test';
+import { triagedTestCheck } from './verifier-project-test-triaged';
+import { runMeasuredTest } from './verification-test-measurement';
 import { mergeChecks } from './verifier-project-lint';
 
 const infra: TriageRunnerOpts = {
@@ -324,32 +326,28 @@ describe('failed item names (task 2361)', () => {
   });
 
   test('measureTestFile carries failed names from vitest and node reports', async () => {
-    const reportTo = (command: string, pattern: RegExp, body: string) => {
-      writeFileSync(command.match(pattern)![1]!, body);
-      return Promise.resolve({ code: 1, stdout: '', stderr: '' });
-    };
-    const vitest = root();
-    const node = root();
+    const dir = root();
+    const measured = (command: string, pattern: RegExp, body: string) =>
+      runMeasuredTest(command, dir, 1000, (c) => {
+        writeFileSync(c.match(pattern)![1]!, body);
+        return Promise.resolve({ code: 1, stdout: '', stderr: '' });
+      });
     try {
-      writeFileSync(join(vitest, 'package.json'), '{"scripts":{"test":"vitest run"}}');
-      writeFileSync(join(vitest, 'a.test.ts'), 'import {test} from "vitest";');
       const json = JSON.stringify({
         testResults: [
           { assertionResults: [{ status: 'failed', ancestorTitles: ['s'], title: 'x' }] },
         ],
       });
-      const fromVitest = await measureTestFile('a.test.ts', vitest, (c) =>
-        reportTo(c, /outputFile\.json="([^"]+)"/, json),
+      const vitest = await measured('vitest run "a.test.ts"', /outputFile\.json="([^"]+)"/, json);
+      expect(vitest.failedNames).toEqual(['["s","x"]']);
+      const node = await measured(
+        'node --test "a.test.cjs"',
+        /destination="([^"]+report\.tap)"/,
+        'TAP version 13\nnot ok 1 - y\n',
       );
-      expect(fromVitest.failedNames).toEqual(['["s","x"]']);
-      writeFileSync(join(node, 'a.test.cjs'), "require('node:test');");
-      const fromNode = await measureTestFile('a.test.cjs', node, (c) =>
-        reportTo(c, /destination="([^"]+report\.tap)"/, 'TAP version 13\nnot ok 1 - y\n'),
-      );
-      expect(fromNode.failedNames).toEqual(['["y"]']);
+      expect(node.failedNames).toEqual(['["y"]']);
     } finally {
-      rmSync(vitest, { recursive: true, force: true });
-      rmSync(node, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -417,23 +415,28 @@ describe('failed item names (task 2361)', () => {
       writeFileSync(join(project, 'package.json'), '{"scripts":{"test":"bun test"}}');
       writeFileSync(join(project, 'a.test.ts'), failing('A'));
       let baselineRuns = 0;
-      const out = await testProject(project, project, ['a.test.ts'], {
-        run: () => Promise.resolve({ code: 1, stdout: '', stderr: '1 fail' }),
+      const input = {
+        projectRoot: project,
+        workdir: project,
+        relFiles: ['a.test.ts'],
+        commands: ['bun test --isolate "a.test.ts"'],
+        failures: ['1 fail'],
         triageOpts: {
           ...infra,
           getMainRepoRootFn: () => Promise.resolve(main),
-          createWorktreeFn: (_root, dir) => {
+          createWorktreeFn: (_root: string, dir: string) => {
             mkdirSync(dir, { recursive: true });
             writeFileSync(join(dir, 'a.test.ts'), '');
             return Promise.resolve(true);
           },
-          measureFileFn: (_file, at) =>
+          measureFileFn: (_file: string, at: string) =>
             Promise.resolve({
               failed: at === project || ++baselineRuns === 1,
               failedNames: ['A'],
             }),
         },
-      });
+      };
+      const out = await triagedTestCheck(input, (check) => check);
       expect(out?.preExistingFailures).toBeUndefined();
       expect(out?.indeterminateFailures).toEqual(['a.test.ts']);
       expect(baselineRuns).toBe(2);
