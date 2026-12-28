@@ -41,10 +41,7 @@ export const DEFAULT_RETRY_DELAY_MS = 300;
 
 /** Why a baseline worktree could not be prepared (task 1172). */
 export type SetupFailureKind =
-  | 'worktree-add'
-  | 'bootstrap-error'
-  | 'script-exit'
-  | 'script-timeout';
+  'worktree-add' | 'bootstrap-error' | 'script-exit' | 'script-timeout';
 
 const FAILURE_REASON_MAX_CHARS = 500;
 /** Latest failure per baseline dir; consumed by the final WARN so the log names the cause. */
@@ -216,6 +213,8 @@ export interface MeasuredFileResult {
   passedCount?: number;
   /** Why the count is missing; set whenever `passedCount` is undefined. */
   unreadableReason?: string;
+  /** Failed test items read from the report; absent when none could be read. */
+  failedNames?: string[];
 }
 
 /**
@@ -243,9 +242,11 @@ export async function measureTestFile(
   const command = buildFileScopedCommand(projectRoot, [file]);
   const m = await runMeasuredTest(command, projectRoot, TRIAGE_TEST_TIMEOUT_MS, run);
   const failed = m.res.code !== 0 && m.res.code !== 124;
-  if (m.passedCount !== undefined) return { failed, passedCount: m.passedCount };
+  const names = m.failedNames ? { failedNames: m.failedNames } : {};
+  if (m.passedCount !== undefined) return { failed, passedCount: m.passedCount, ...names };
   return {
     failed,
+    ...names,
     unreadableReason:
       m.unreadableReason ??
       (m.res.code === 124 ? 'the run timed out' : 'no pass count could be read from the report'),

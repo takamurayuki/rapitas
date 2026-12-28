@@ -12,6 +12,8 @@ import { join } from 'path';
 import { attachFailureHints } from './check-catalog/failure-hints';
 import { measureTestFile, type MeasuredFileResult } from './test-triage-measured';
 import { triageTestFailures, type TriageRunnerOpts } from './test-triage';
+import { readFailedNames } from './test-report-parsers';
+import { parseNodeTapFailures } from './node-test-runner';
 import { buildTriagedTestCheck } from './test-triage-report';
 import { testProject } from './verifier-project-typecheck-test';
 import { mergeChecks } from './verifier-project-lint';
@@ -267,5 +269,174 @@ describe('bulkRun evidence', () => {
   test('bulkRun: failed files use forward slashes', () => {
     const c = run('FAIL a\\b.test.ts > boom');
     expect(c.bulkRun?.failedFiles).toEqual(['a/b.test.ts']);
+  });
+});
+
+// Task 2361: failed item names are read from the same reports as the counts.
+describe('failed item names (task 2361)', () => {
+  const root = () => mkdtempSync(join(tmpdir(), 'rapitas-t2361-names-'));
+  const bunXml = (cases: string) => `<testsuites>${cases}</testsuites>`;
+  const failed = (classname: string, name: string) =>
+    `<testcase name="${name}" classname="${classname}" line="1"><failure /></testcase>`;
+
+  test('readFailedNames returns nothing for unreadable reports', () => {
+    expect(readFailedNames('bun', '')).toEqual([]);
+    expect(readFailedNames('bun', bunXml('<testcase name="ok" classname="s" />'))).toEqual([]);
+    expect(readFailedNames('vitest', '{broken')).toEqual([]);
+    expect(readFailedNames('vitest', 'null')).toEqual([]);
+    expect(readFailedNames('vitest', '{"testResults":[null,{}]}')).toEqual([]);
+  });
+
+  test('same title under different suites is distinct', () => {
+    const names = readFailedNames(
+      'bun',
+      bunXml(`${failed('outer', '全角「項目」')}${failed('other', '全角「項目」')}`),
+    );
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+    // a failure element that only appears inside captured output is not a failure
+    const output = '<testcase name="ok" classname="s"><![CDATA[<failure />]]></testcase>';
+    expect(readFailedNames('bun', bunXml(output))).toEqual([]);
+  });
+
+  test('TAP failures ignore the file self entry and CRLF', () => {
+    const cwd = root();
+    const self = join(cwd, 'a.test.cjs').replace(/\\/g, '\\\\');
+    const tap = [
+      'TAP version 13',
+      '# Subtest: suite',
+      '    # Subtest: inner',
+      '    not ok 1 - inner',
+      '      ---',
+      '      not ok 9 - inside diagnostics',
+      '      ...',
+      '    # Subtest: later',
+      '    not ok 2 - later # TODO',
+      '    1..2',
+      'not ok 1 - suite',
+      `not ok 2 - ${self}`,
+    ].join('\r\n');
+    expect(parseNodeTapFailures(tap, cwd, 'a.test.cjs')).toEqual(['["suite","inner"]']);
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  test('measureTestFile carries failed names from vitest and node reports', async () => {
+    const reportTo = (command: string, pattern: RegExp, body: string) => {
+      writeFileSync(command.match(pattern)![1]!, body);
+      return Promise.resolve({ code: 1, stdout: '', stderr: '' });
+    };
+    const vitest = root();
+    const node = root();
+    try {
+      writeFileSync(join(vitest, 'package.json'), '{"scripts":{"test":"vitest run"}}');
+      writeFileSync(join(vitest, 'a.test.ts'), 'import {test} from "vitest";');
+      const json = JSON.stringify({
+        testResults: [
+          { assertionResults: [{ status: 'failed', ancestorTitles: ['s'], title: 'x' }] },
+        ],
+      });
+      const fromVitest = await measureTestFile('a.test.ts', vitest, (c) =>
+        reportTo(c, /outputFile\.json="([^"]+)"/, json),
+      );
+      expect(fromVitest.failedNames).toEqual(['["s","x"]']);
+      writeFileSync(join(node, 'a.test.cjs'), "require('node:test');");
+      const fromNode = await measureTestFile('a.test.cjs', node, (c) =>
+        reportTo(c, /destination="([^"]+report\.tap)"/, 'TAP version 13\nnot ok 1 - y\n'),
+      );
+      expect(fromNode.failedNames).toEqual(['["y"]']);
+    } finally {
+      rmSync(vitest, { recursive: true, force: true });
+      rmSync(node, { recursive: true, force: true });
+    }
+  });
+
+  test('failed names are read from a real node --test run', async () => {
+    const dir = root();
+    try {
+      writeFileSync(
+        join(dir, 'a.test.cjs'),
+        "const { describe, test } = require('node:test');\ndescribe('s', () => { test('x #1', () => { throw new Error('boom'); }); test('ok', () => {}); });\n",
+      );
+      const result = await measureTestFile('a.test.cjs', dir);
+      // node escapes `#` in TAP; the key only has to be stable between the two versions
+      expect(result.failedNames).toEqual([JSON.stringify(['s', 'x \\#1'])]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  /** Real `bun test` for both versions; only the baseline worktree is stubbed. */
+  async function realTriage(current: string, baseline: string) {
+    const main = root();
+    const work = root();
+    try {
+      writeFileSync(join(work, 'package.json'), '{"scripts":{"test":"bun test"}}');
+      writeFileSync(join(work, 'a.test.ts'), current);
+      return await triageTestFailures(work, work, ['a.test.ts'], {
+        ...infra,
+        getMainRepoRootFn: () => Promise.resolve(main),
+        createWorktreeFn: (_root, dir) => {
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(join(dir, 'package.json'), '{"scripts":{"test":"bun test"}}');
+          writeFileSync(join(dir, 'a.test.ts'), baseline);
+          return Promise.resolve(true);
+        },
+      });
+    } finally {
+      rmSync(main, { recursive: true, force: true });
+      rmSync(work, { recursive: true, force: true });
+    }
+  }
+
+  const failing = (title: string) =>
+    `import {test, expect} from "bun:test"; test("${title}", () => expect(1).toBe(2));\n`;
+
+  test('a load error failing twice is pre-existing with the real runner', async () => {
+    const broken = 'import "./no-such-module";\n';
+    const triage = await realTriage(broken, broken);
+    expect(triage?.preExisting).toEqual(['a.test.ts']);
+  }, 60_000);
+
+  test('a different baseline item is a new failure with the real runner', async () => {
+    expect((await realTriage(failing('A'), failing('B')))?.newFailures).toEqual(['a.test.ts']);
+    expect((await realTriage(failing('A'), failing('A')))?.preExisting).toEqual(['a.test.ts']);
+    // the same title under another suite is another item
+    const inSuite = (suite: string) =>
+      `import {describe, test, expect} from "bun:test"; describe("${suite}", () => test("A", () => expect(1).toBe(2)));\n`;
+    const moved = await realTriage(inSuite('x'), inSuite('y'));
+    expect(moved?.newFailures).toEqual(['a.test.ts']);
+  }, 60_000);
+
+  test('testProject reports no pre-existing failure when the second baseline run passes', async () => {
+    const project = root();
+    const main = root();
+    try {
+      writeFileSync(join(project, 'package.json'), '{"scripts":{"test":"bun test"}}');
+      writeFileSync(join(project, 'a.test.ts'), failing('A'));
+      let baselineRuns = 0;
+      const out = await testProject(project, project, ['a.test.ts'], {
+        run: () => Promise.resolve({ code: 1, stdout: '', stderr: '1 fail' }),
+        triageOpts: {
+          ...infra,
+          getMainRepoRootFn: () => Promise.resolve(main),
+          createWorktreeFn: (_root, dir) => {
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, 'a.test.ts'), '');
+            return Promise.resolve(true);
+          },
+          measureFileFn: (_file, at) =>
+            Promise.resolve({
+              failed: at === project || ++baselineRuns === 1,
+              failedNames: ['A'],
+            }),
+        },
+      });
+      expect(out?.preExistingFailures).toBeUndefined();
+      expect(out?.indeterminateFailures).toEqual(['a.test.ts']);
+      expect(baselineRuns).toBe(2);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+      rmSync(main, { recursive: true, force: true });
+    }
   });
 });

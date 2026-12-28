@@ -9,9 +9,14 @@
 import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
-import { isNodeTestCommand, parseNodeTapReport, withNodeReporter } from './node-test-runner';
+import {
+  isNodeTestCommand,
+  parseNodeTapFailures,
+  parseNodeTapReport,
+  withNodeReporter,
+} from './node-test-runner';
 import { parseNodeSuiteSummary } from './node-suite-summary';
-import { isCount, readReport } from './test-report-parsers';
+import { isCount, readFailedNames, readReport } from './test-report-parsers';
 
 export { parsePassedCount } from './test-report-parsers';
 
@@ -32,6 +37,8 @@ interface MeasuredRun {
   passedCount?: number;
   failedCount?: number;
   unreadableReason?: string;
+  /** Failed test items; set only for a failed run whose report named some. */
+  failedNames?: string[];
 }
 
 const REPORT_FILES: Record<MeasuredRunner, string> = {
@@ -72,6 +79,11 @@ export function withReporter(command: string, runner: MeasuredRunner, outFile: s
   return runner === 'bun'
     ? `${command} --reporter=junit --reporter-outfile=${shellPath(outFile)}`
     : `${command} --reporter=default --reporter=json --outputFile.json=${shellPath(outFile)}`;
+}
+
+/** Item names are only meaningful for a failed run. */
+function named(res: MeasuredCmdResult, names: string[]): { failedNames?: string[] } {
+  return res.code !== 0 && names.length > 0 ? { failedNames: names } : {};
 }
 
 /**
@@ -128,9 +140,11 @@ export async function runMeasuredTest(
       if (runner === 'node') {
         if (selected.length !== 1) return unread(res, 'a TAP report covers one file only');
         const tap = parseNodeTapReport(raw, cwd, selected[0]!);
-        return 'passed' in tap
-          ? { res, passedCount: tap.passed, failedCount: tap.failed }
-          : unread(res, tap.reason);
+        const measured =
+          'passed' in tap
+            ? { res, passedCount: tap.passed, failedCount: tap.failed }
+            : unread(res, tap.reason);
+        return { ...measured, ...named(res, parseNodeTapFailures(raw, cwd, selected[0]!)) };
       }
       const report = readReport(runner, raw);
       const canonical = (file: string) => resolve(cwd, file.replace(/\\/g, '/'));
@@ -140,6 +154,7 @@ export async function runMeasuredTest(
         res,
         passedCount: complete ? report?.passed : undefined,
         failedCount: complete ? report?.failed : undefined,
+        ...named(res, readFailedNames(runner, raw)),
       };
     } catch {
       return unread(res, 'no report was written');

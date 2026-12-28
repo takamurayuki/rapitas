@@ -7,6 +7,10 @@
  * unattributed files, never masquerade as "all failures are new".
  */
 import { describe, test, expect } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { triageTestFailures } from './test-triage';
 import { buildTriagedTestCheck } from './test-triage-report';
 
 const base = {
@@ -68,5 +72,55 @@ describe('buildTriagedTestCheck', () => {
       triage: { preExisting: [], newFailures: ['a.test.ts'] },
     });
     expect(check.preExistingFailures).toBeUndefined();
+  });
+});
+
+// Task 2361 rows 2 and 6: an indeterminate outcome must never file an existing-failure concern.
+describe('buildTriagedTestCheck — baseline runs disagreed (task 2361)', () => {
+  test('rows 2 and 6 carry no preExistingFailures from a real triage', async () => {
+    const main = mkdtempSync(join(tmpdir(), 'rapitas-t2361-report-'));
+    try {
+      for (const failedNames of [['A'], undefined]) {
+        let baselineRuns = 0;
+        const triage = await triageTestFailures('/w', '/w', ['a.test.ts'], {
+          resolveBaseCommitFn: () => Promise.resolve('abc123'),
+          getMainRepoRootFn: () => Promise.resolve(main),
+          createWorktreeFn: (_root, dir) => {
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, 'a.test.ts'), '');
+            return Promise.resolve(true);
+          },
+          setupWorktreeFn: () => Promise.resolve(true),
+          removeWorktreeFn: () => Promise.resolve(),
+          measureFileFn: (_file, root) => {
+            // runs: current fails, baseline fails once, then passes
+            const failed = root === '/w' || ++baselineRuns === 1;
+            return Promise.resolve({ failed, failedNames });
+          },
+        });
+        const check = buildTriagedTestCheck({ ...base, triage });
+        expect(check.preExistingFailures).toBeUndefined();
+        expect(check.indeterminate).toBe(true);
+      }
+    } finally {
+      rmSync(main, { recursive: true, force: true });
+    }
+  });
+
+  test('mixed inconsistent result names the baseline disagreement', () => {
+    const check = buildTriagedTestCheck({
+      ...base,
+      triage: {
+        preExisting: ['a.test.ts'],
+        newFailures: [],
+        unattributed: ['b.test.ts'],
+        unattributedReason: 'baseline-disagreed',
+      },
+    });
+    expect(check.details).toContain('New failing test files: none');
+    expect(check.details).toContain('Unattributed (baseline runs disagreed): b.test.ts');
+    expect(check.details).not.toContain('baseline unavailable');
+    expect(check.preExistingFailures).toEqual(['a.test.ts']);
+    expect(check.indeterminateFailures).toEqual(['b.test.ts']);
   });
 });

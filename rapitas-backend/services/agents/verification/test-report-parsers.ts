@@ -47,15 +47,23 @@ function vitestReport(raw: string): Report | undefined {
   return { passed: json.numPassedTests, failed: json.numFailedTests, files };
 }
 
-/** Bun のルート集計を完結した testcase 群と照合し、対象ファイルを返す。 */
-function bunReport(raw: string): Report | undefined {
+/** Drops CDATA and comments, so captured output is never read as report structure. */
+function stripMarkers(raw: string): string {
   // NOTE: Repeat until stable — one pass can expose a new marker (CodeQL
   // js/incomplete-multi-character-sanitization).
   let xml = raw;
-  for (let prev = ''; prev !== xml; ) {
+  for (let prev = ''; prev !== xml;) {
     prev = xml;
     xml = xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g, '');
   }
+  return xml;
+}
+
+const TESTCASE_RE = /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g;
+
+/** Bun のルート集計を完結した testcase 群と照合し、対象ファイルを返す。 */
+function bunReport(raw: string): Report | undefined {
+  const xml = stripMarkers(raw);
   const root = xml.match(
     /^\s*(?:<\?xml[^?]*\?>\s*)?(<testsuites\b[^>]*>)[\s\S]*<\/testsuites>\s*$/,
   )?.[1];
@@ -74,7 +82,7 @@ function bunReport(raw: string): Report | undefined {
   if (!isCount(tests) || !isCount(failures) || !isCount(errors) || !isCount(skipped)) return;
   const passed = tests - failures - errors - skipped;
   if (!isCount(passed) || tests - skipped <= 0) return;
-  const cases = [...xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)];
+  const cases = [...xml.matchAll(TESTCASE_RE)];
   if (cases.length !== tests) return;
   if (
     cases.filter((c) => /<failure\b/.test(c[2] ?? '')).length !== failures ||
@@ -101,6 +109,38 @@ export function readReport(runner: 'bun' | 'vitest', raw: string): Report | unde
     return runner === 'bun' ? bunReport(raw) : vitestReport(raw);
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * Names the failed test items of a report, parent suites included. Unlike the
+ * counts this needs no complete report: a name that can be read is usable.
+ *
+ * @param runner - Runner that wrote the report / レポートを書いたランナー
+ * @param raw - Report file content / レポート本文
+ * @returns One key per failed item; empty when none can be read / 失敗項目。読めなければ空
+ */
+export function readFailedNames(runner: 'bun' | 'vitest', raw: string): string[] {
+  try {
+    if (runner === 'bun') {
+      return [...stripMarkers(raw).matchAll(TESTCASE_RE)]
+        .filter((c) => /<(failure|error)\b/.test(c[2] ?? ''))
+        .map((c) =>
+          JSON.stringify(
+            ['classname', 'name'].map(
+              (key) => c[1]!.match(new RegExp(`\\s${key}="([^"]*)"`))?.[1] ?? '',
+            ),
+          ),
+        );
+    }
+    const results: unknown = JSON.parse(raw)?.testResults;
+    if (!Array.isArray(results)) return [];
+    return results
+      .flatMap((r) => (Array.isArray(r?.assertionResults) ? r.assertionResults : []))
+      .filter((a) => a?.status === 'failed' && (a.title ?? a.fullName) !== undefined)
+      .map((a) => JSON.stringify([...(a.ancestorTitles ?? []), a.title ?? a.fullName]));
+  } catch {
+    return [];
   }
 }
 

@@ -146,6 +146,49 @@ export function withNodeReporter(command: string, outFile: string): string {
 
 export type NodeTapReport = { passed: number; failed: number } | { reason: string };
 
+/** True for the TAP entry that stands for the test file itself. */
+function isSelfEntry(name: string, cwd: string, file: string): boolean {
+  return resolve(cwd, name.replace(/\\([\\#])/g, '$1')) === resolve(cwd, file);
+}
+
+/**
+ * Names the failed tests of ONE test file's TAP report. The file's own entry
+ * (a load error) is left out, and so is a parent that has a failed child.
+ *
+ * @param raw - TAP report content / レポート本文
+ * @param cwd - Directory the test ran in / 実行ディレクトリ
+ * @param file - The test file that was run / 実行したテストファイル
+ * @returns One key per failed test, parents included in the key / 失敗項目
+ */
+export function parseNodeTapFailures(raw: string, cwd: string, file: string): string[] {
+  const parents: string[] = [];
+  const failed: string[][] = [];
+  let diagnosticsEnd: string | null = null;
+  for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
+    if (diagnosticsEnd !== null) {
+      if (line === diagnosticsEnd) diagnosticsEnd = null;
+      continue;
+    }
+    const block = line.match(/^( *)---$/);
+    if (block) {
+      diagnosticsEnd = `${block[1]}...`;
+      continue;
+    }
+    const entry = line.match(/^( *)(?:# Subtest: |not ok \d+ - )(.*)$/);
+    if (!entry) continue;
+    const depth = entry[1]!.length / 4;
+    const name = entry[2]!;
+    if (line.trimStart().startsWith('#')) parents[depth] = name;
+    else if (!/ # (TODO|SKIP)\b/.test(name) && !isSelfEntry(name, cwd, file)) {
+      failed.push([...parents.slice(0, depth), name]);
+    }
+  }
+  // A parent listed only because a child failed would differ from the child-less case.
+  const isParent = (path: string[]) =>
+    failed.some((o) => o.length > path.length && path.every((part, i) => o[i] === part));
+  return failed.filter((path) => !isParent(path)).map((path) => JSON.stringify(path));
+}
+
 /**
  * Reads the passed count from a completed TAP report of ONE test file.
  *
@@ -172,9 +215,8 @@ export function parseNodeTapReport(raw: string, cwd: string, file: string): Node
   }
   // NOTE: A file that defines no test may be reported as one passing test named
   // after the file itself; that entry is not a test case.
-  const target = resolve(cwd, file);
-  const selfEntries = [...tap.matchAll(/^ok \d+ - (.*)$/gm)].filter(
-    ([, name]) => resolve(cwd, name!.replace(/\\([\\#])/g, '$1')) === target,
+  const selfEntries = [...tap.matchAll(/^ok \d+ - (.*)$/gm)].filter(([, name]) =>
+    isSelfEntry(name!, cwd, file),
   ).length;
   const passed = pass - selfEntries;
   if (passed < 0 || passed + fail + cancelled === 0) {
