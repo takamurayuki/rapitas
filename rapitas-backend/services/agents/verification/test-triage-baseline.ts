@@ -55,10 +55,15 @@ export async function compareWithBaseline(
       continue;
     }
     if (!covers(current, first)) continue;
+    // Matching unnamed failures count only when every run is a confirmed Bun load error.
+    if (current.unnamedUnconfirmed || first.unnamedUnconfirmed) {
+      unattributed.push(file);
+      continue;
+    }
     const second = await measure(file, baselineRoot);
-    if (second.failed && !second.ambiguousNames && covers(current, second)) {
-      baselineFailing.add(file);
-    } else unattributed.push(file);
+    const usable = second.failed && !second.ambiguousNames && !second.unnamedUnconfirmed;
+    if (usable && covers(current, second)) baselineFailing.add(file);
+    else unattributed.push(file);
   }
   return { baselineFailing, unattributed };
 }

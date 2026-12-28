@@ -220,6 +220,8 @@ export interface MeasuredFileResult {
   failedNames?: string[];
   /** Set when the failed item names cannot be compared between versions. */
   ambiguousNames?: true;
+  /** Set on an unnamed failure that must not be called pre-existing. */
+  unnamedUnconfirmed?: true;
 }
 
 /**
@@ -250,6 +252,7 @@ export async function measureTestFile(
   const names = {
     ...(m.failedNames ? { failedNames: m.failedNames } : {}),
     ...(m.ambiguousNames ? { ambiguousNames: m.ambiguousNames } : {}),
+    ...(m.unnamedUnconfirmed ? { unnamedUnconfirmed: m.unnamedUnconfirmed } : {}),
   };
   if (m.passedCount !== undefined) return { failed, passedCount: m.passedCount, ...names };
   return {

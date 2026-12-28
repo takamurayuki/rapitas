@@ -42,6 +42,8 @@ interface MeasuredRun {
   failedNames?: string[];
   /** Set on a failed run whose item names cannot be compared between versions. */
   ambiguousNames?: true;
+  /** Set on a failed run with no item name that is not a confirmed Bun load error. */
+  unnamedUnconfirmed?: true;
 }
 
 const REPORT_FILES: Record<MeasuredRunner, string> = {
@@ -88,12 +90,12 @@ export function withReporter(command: string, runner: MeasuredRunner, outFile: s
 function named(
   res: MeasuredCmdResult,
   { names, ambiguous }: FailedNames,
-): Pick<MeasuredRun, 'failedNames' | 'ambiguousNames'> {
+): Pick<MeasuredRun, 'failedNames' | 'ambiguousNames' | 'unnamedUnconfirmed'> {
   if (res.code === 0) return {};
-  return {
-    ...(names.length > 0 ? { failedNames: names } : {}),
-    ...(ambiguous ? { ambiguousNames: true as const } : {}),
-  };
+  if (ambiguous) {
+    return { ...(names.length ? { failedNames: names } : {}), ambiguousNames: true };
+  }
+  return names.length ? { failedNames: names } : { unnamedUnconfirmed: true };
 }
 
 /**

@@ -304,7 +304,9 @@ describe('failed item names (task 2361)', () => {
   });
 
   /** `triagedTestCheck` over the real readers; each run is one Bun report, by call order. */
-  async function checkWith(...reports: Array<string | { stderr: string }>) {
+  async function checkWith(
+    ...reports: Array<string | { stderr: string; xml?: string; code?: number }>
+  ) {
     const project = root();
     const main = root();
     try {
@@ -312,12 +314,12 @@ describe('failed item names (task 2361)', () => {
       writeFileSync(join(project, 'a.test.ts'), failing('A'));
       let calls = 0;
       const run = (command: string) => {
-        const report = reports[calls++]!;
-        if (typeof report === 'string') {
-          writeFileSync(command.match(/reporter-outfile="([^"]+)"/)![1]!, report);
-          return Promise.resolve({ code: 1, stdout: '', stderr: '' });
+        const next = reports[calls++]!;
+        const report = typeof next === 'string' ? { xml: next, stderr: '' } : next;
+        if (report.xml !== undefined) {
+          writeFileSync(command.match(/reporter-outfile="([^"]+)"/)![1]!, report.xml);
         }
-        return Promise.resolve({ code: 1, stdout: '', stderr: report.stderr });
+        return Promise.resolve({ code: report.code ?? 1, stdout: '', stderr: report.stderr });
       };
       const input = {
         projectRoot: project,
@@ -385,6 +387,48 @@ describe('failed item names (task 2361)', () => {
       }
     }
   }, 60_000);
+
+  // Constraint 9: an unnamed failure is pre-existing only as a confirmed Bun load error.
+  test('an unnamed node failure is never pre-existing', async () => {
+    const broken = "require('node:test'); require('./no-such');\n";
+    expect(await realTriage(broken, broken, 'a.test.cjs')).toBeNull();
+    const named =
+      "const { test } = require('node:test'); test('A', () => { throw new Error('x'); });\n";
+    // one side named, the other not, stays a mismatch
+    expect((await realTriage(broken, named, 'a.test.cjs'))?.newFailures).toEqual(['a.test.cjs']);
+  }, 60_000);
+
+  test('an unnamed failure read from a report is never pre-existing', async () => {
+    const empty = '<testsuites tests="0" failures="0"></testsuites>';
+    const bunOut = await checkWith(empty, empty, empty);
+    expect(bunOut?.preExistingFailures).toBeUndefined();
+    expect(bunOut?.indeterminateFailures).toEqual(['a.test.ts']);
+    const dir = root();
+    try {
+      const vitestLoad = await runMeasuredTest('vitest run "a.test.ts"', dir, 1000, (c) => {
+        writeFileSync(
+          c.match(/outputFile\.json="([^"]+)"/)![1]!,
+          '{"numTotalTests":0,"numFailedTests":0,"testResults":[{"assertionResults":[]}]}',
+        );
+        return Promise.resolve({ code: 1, stdout: '', stderr: '' });
+      });
+      expect(vitestLoad.unnamedUnconfirmed).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Constraint 8: completeness only guards the pre-existing side.
+  test.each<[string, string | undefined]>([
+    ['no report', undefined],
+    ['a cut-off report', cut],
+    ['a report with wrong counts', onlyA.replace('tests="1"', 'tests="2"')],
+  ])('a baseline run exiting 0 is a new failure: %s', async (_name, xml) => {
+    const out = await checkWith(onlyA, { xml, stderr: '', code: 0 });
+    expect(out?.ok).toBe(false);
+    expect(out?.preExistingFailures).toBeUndefined();
+    expect(out?.indeterminateFailures).toBeUndefined();
+  });
 
   test('a run that exits partway is indeterminate with the real runner', async () => {
     const exits = `${failing('A')}test("B", () => process.exit(3));\n`;
