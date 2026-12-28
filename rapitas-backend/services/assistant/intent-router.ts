@@ -60,9 +60,9 @@ export const ROUTABLE_INTENTS = [
 /**
  * Destinations beyond the eight (task 1604): the status answer, the reply card,
  * the operation card, the note draft and opening a screen (task 2272). Returned only
- * to a client that says it can draw them (`acceptsIntents`) — the mobile app does not
- * send that and keeps the eight destinations it knows. The first three come from the
- * rules; `note` and `open` only from the model.
+ * to a client that says it can draw them (`acceptsIntents`) — the mobile app declares
+ * `status` only (nav85) and keeps the eight destinations it knows for the rest. The
+ * first three come from the rules; `note` and `open` only from the model.
  */
 export const RULE_INTENTS = ['status', 'reply', 'operate', 'note', 'open'] as const;
 
@@ -145,8 +145,8 @@ function extractJson(text: string): RawRoute | null {
 }
 
 /**
- * What the rules alone would answer. Only for a client that can draw the new cards,
- * so a client that cannot (mobile) sees exactly the routing it had before.
+ * What the rules alone would answer. Only for a client that declares `acceptsIntents`,
+ * so a client that declares none sees exactly the routing it had before.
  *
  * NOTE: the rules run before the idea tidy (plan step order 1-6): "アイデアを
  * 整理するタスクを起票して" asks to file a task, not to tidy ideas.

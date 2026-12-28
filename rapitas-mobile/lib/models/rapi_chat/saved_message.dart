@@ -13,7 +13,7 @@ class SavedMessage {
   /// user / assistant / system
   final String role;
 
-  /// text / answer / change / roadmap / tidy / companion
+  /// text / answer / change / roadmap / tidy / companion / criteria / status
   final String kind;
   final String text;
   final int? taskId;

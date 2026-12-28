@@ -10,6 +10,11 @@
 import { MOCK_HTML_MAX_BYTES, RESULT_SCREENSHOT_PATH } from './screen-mock-question';
 import { formatCommentsForPrompt } from './screen-mock-comments';
 import { buildUxChecklistSection } from './ux-checklist';
+import {
+  FLUTTER_GUIDE,
+  isFlutterOnlyDiff,
+  needsFlutterCaptureGuide,
+} from './flutter-capture-guide';
 import { readChosenMock, readLatestFixReason, type ChosenMock } from './screen-mock-store';
 
 /** Roles that read the chosen mock. */
@@ -60,12 +65,14 @@ const CAPTURE = {
  * @param mock - The chosen mock / 選ばれた案
  * @param role - Which role reads it / 読む役
  * @param language - Output language / 出力言語
+ * @param flutterOnly - The diff's screen files are all Flutter (#2346) / 画面の差分が Flutter だけ
  * @returns The section text / 節の本文
  */
 export function formatChosenMockSection(
   mock: ChosenMock,
   role: ChosenMockRole,
   language: 'ja' | 'en',
+  flutterOnly = false,
 ): string {
   const { html, clipped } = clampHtml(mock.html);
   const fence = fenceFor(html);
@@ -83,7 +90,11 @@ export function formatChosenMockSection(
   const notes = mock.comments?.length
     ? `${ja ? '## この案へのコメントの全部（位置は、その回の案に対する割合）' : '## All comments left on this mock (places are relative to the mock of that round)'}\n\n${formatCommentsForPrompt(mock.comments ?? [])}\n\n`
     : '';
-  return `${title}\n\n${lead}${clip}\n\n${fence}html\n${html}\n${fence}\n\n${notes}${GUIDE[language][role]}`;
+  const guide =
+    flutterOnly && role === 'verifier'
+      ? `${FLUTTER_GUIDE.compare[language]}\n\n${FLUTTER_GUIDE.verifier[language]}`
+      : GUIDE[language][role];
+  return `${title}\n\n${lead}${clip}\n\n${fence}html\n${html}\n${fence}\n\n${notes}${guide}`;
 }
 
 /**
@@ -107,23 +118,29 @@ export async function buildChosenMockSection(
     // Loaded on demand: only this case needs git.
     const { checkScreenDiff } = await import('./screen-diff-check');
     if ((await checkScreenDiff(taskId)).kind === 'none') return '';
-    return [CAPTURE[language], await buildUxChecklistSection(language)]
-      .filter(Boolean)
-      .join('\n\n');
+    const capture = (await isFlutterOnlyDiff(taskId))
+      ? FLUTTER_GUIDE.verifier[language]
+      : CAPTURE[language];
+    return [capture, await buildUxChecklistSection(language)].filter(Boolean).join('\n\n');
   }
-  const section = mock ? formatChosenMockSection(mock, role, language) : '';
+  const flutterOnly = role === 'verifier' && (await isFlutterOnlyDiff(taskId));
+  const section = mock ? formatChosenMockSection(mock, role, language, flutterOnly) : '';
   if (role === 'verifier') {
     return [section, await buildUxChecklistSection(language)].filter(Boolean).join('\n\n');
   }
   if (role !== 'implementer') return section;
+  const flutter = (await needsFlutterCaptureGuide(taskId))
+    ? FLUTTER_GUIDE.implementer[language]
+    : '';
+  const guided = [section, flutter].filter(Boolean).join('\n\n');
   // #1919: the person's reason for 「直してほしい」 reaches the implementer through the one
   // section it always reads, not through the answer text it has no reason to open.
   const reason = await readLatestFixReason(taskId);
   // NOTE: A result check without a mock (#2056) still sends its reason here.
-  if (!reason) return section;
+  if (!reason) return guided;
   const head =
     language === 'ja'
       ? '# 前回の出来上がりへの指摘（直すこと）'
       : '# Fix requested on the last result';
-  return [section, head, reason].filter(Boolean).join('\n\n');
+  return [guided, head, reason].filter(Boolean).join('\n\n');
 }

@@ -244,6 +244,9 @@ void main() {
     testWidgets('オンにすると許可を求め、許可されればオンで保存する', (tester) async {
       await pumpApp(tester, '/settings', modeOn: false);
       await tester.scrollUntilVisible(find.byType(VoiceModeTile), 200);
+      // NOTE: scrollUntilVisible は端が見えた時点で止まる。設定の項目が増えるとスイッチの中心が画面外に残りタップが外れるので、全体を画面内に入れる
+      await tester.ensureVisible(find.byKey(const ValueKey('voice-mode-switch')));
+      await tester.pumpAndSettle();
       expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('voice-mode-switch'))).value, isFalse);
       expect(indicator, findsNothing);
 
@@ -260,6 +263,9 @@ void main() {
       await pumpApp(tester, '/settings', modeOn: false);
       permission = DictationStartFailure.permissionDenied;
       await tester.scrollUntilVisible(find.byType(VoiceModeTile), 200);
+      // NOTE: scrollUntilVisible は端が見えた時点で止まる。設定の項目が増えるとスイッチの中心が画面外に残りタップが外れるので、全体を画面内に入れる
+      await tester.ensureVisible(find.byKey(const ValueKey('voice-mode-switch')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('voice-mode-switch')));
       await settle(tester);
 

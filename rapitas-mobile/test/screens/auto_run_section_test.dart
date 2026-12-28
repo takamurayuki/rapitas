@@ -1,6 +1,7 @@
 /// Executions screen: the theme auto-run section (development themes only,
-/// start/stop POSTs to the right theme, running state shows theme + current
-/// task + processed count, lastError and 400 reasons are shown verbatim).
+/// start/stop POSTs to the right theme, running state shows the header's theme
+/// name and status label + processed count without the duplicated 自動実行中 /
+/// 実行中のタスク lines (nav86), lastError and 400 reasons are shown verbatim).
 library;
 
 import 'package:flutter/material.dart';
@@ -8,16 +9,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapitas_mobile/models/task.dart';
 import 'package:rapitas_mobile/models/task_execution.dart';
+import 'package:rapitas_mobile/models/theme_auto_run.dart';
 import 'package:rapitas_mobile/providers/execution_provider.dart';
 import 'package:rapitas_mobile/screens/agent_execution/agent_execution_screen.dart';
+import 'package:rapitas_mobile/screens/agent_execution/exec_filter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/theme_auto_run_fakes.dart';
 
-Future<void> _pump(WidgetTester tester, FakeThemeAutoRunService service, List<TaskTheme> themes) async {
+// NOTE: 状態の既定は nav86 から「実行中」で、停止中（idle）のカードは初期表示で隠れる。このファイルはカード自体の
+// 表示・操作を見るので、既定では状態＝すべてで開く（初期表示の絞り込みは auto_run_status_filter_test.dart）。
+Future<void> _pump(
+  WidgetTester tester,
+  FakeThemeAutoRunService service,
+  List<TaskTheme> themes, {
+  ExecFilter filter = const ExecFilter(status: ExecStatusFilter.all),
+}) async {
   SharedPreferences.setMockInitialValues({});
   await tester.pumpWidget(ProviderScope(
-    overrides: autoRunScreenOverrides(service, themes),
+    overrides: [
+      ...autoRunScreenOverrides(service, themes),
+      execFilterProvider.overrideWith((ref) => filter),
+    ],
     child: const MaterialApp(home: AgentExecutionScreen()),
   ));
   await tester.pumpAndSettle();
@@ -69,29 +82,42 @@ void main() {
     expect(service.calls, ['start:1:priority']);
   });
 
-  testWidgets('(c) 自動実行中はテーマ名・現在のタスク名・処理済み件数を出す', (tester) async {
+  // NOTE: nav86 で「自動実行中：<テーマ名>」と「実行中のタスク：<名前>」の行を削除した
+  // （見出しにテーマ名と状態ラベルがあり、実行中のタスクは下の実行中リストに出るため）。
+  testWidgets('(c) 自動実行中は見出しのテーマ名・状態ラベルと処理済み件数を出し、重複行は出さない', (tester) async {
     final service = FakeThemeAutoRunService({'1': runningSnapshot('1'), '2': idleSnapshot('2')});
     await _pump(tester, service, dummyThemes);
 
-    expect(find.text('自動実行中：【ダミー】rapitas 開発'), findsOneWidget);
-    expect(find.text('実行中のタスク：【ダミー】ログイン画面のエラー表示を直す'), findsOneWidget);
+    final card = find.byKey(const ValueKey('auto-run-theme-1'));
+    expect(find.descendant(of: card, matching: find.text('【ダミー】rapitas 開発')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('自動実行中')), findsOneWidget);
+    expect(find.textContaining('自動実行中：'), findsNothing);
+    expect(find.textContaining('実行中のタスク：'), findsNothing);
+    expect(find.textContaining('ログイン画面のエラー表示を直す'), findsNothing);
+    expect(find.text('次のタスクを選んでいます'), findsNothing, reason: '現在のタスクがあるときは出さない');
     expect(find.textContaining('処理済み 3件'), findsOneWidget);
     expect(find.textContaining('残り 5件'), findsOneWidget);
   });
 
-  testWidgets('現在のタスク名が応答に無ければ実行中一覧のタイトルで引く', (tester) async {
-    final service = FakeThemeAutoRunService({'1': runningSnapshot('1', withTitle: false), '2': idleSnapshot('2')});
-    SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(ProviderScope(
-      overrides: [
-        ...autoRunScreenOverrides(service, dummyThemes),
-        taskTitleLookupProvider.overrideWithValue(const {'812': '【ダミー】一覧から引いた名前'}),
-      ],
-      child: const MaterialApp(home: AgentExecutionScreen()),
-    ));
-    await tester.pumpAndSettle();
+  testWidgets('自動実行中で現在のタスクが無ければ「次のタスクを選んでいます」を出す', (tester) async {
+    final service = FakeThemeAutoRunService({
+      '1': const ThemeAutoRunSnapshot(
+        state: ThemeAutoRunState(themeId: '1', enabled: true, status: 'running', processedCount: 1),
+      ),
+      '2': idleSnapshot('2'),
+    });
+    await _pump(tester, service, dummyThemes);
 
-    expect(find.text('実行中のタスク：【ダミー】一覧から引いた名前'), findsOneWidget);
+    expect(find.text('次のタスクを選んでいます'), findsOneWidget);
+  });
+
+  testWidgets('一時停止中も現在のタスク名の行は出さない', (tester) async {
+    final service = FakeThemeAutoRunService({'1': idleSnapshot('1'), '2': pausedSnapshot('2')});
+    await _pump(tester, service, dummyThemes);
+
+    expect(find.text('一時停止中です（計画の承認待ち）。承認されると続きます。'), findsOneWidget);
+    expect(find.textContaining('実行中のタスク：'), findsNothing);
+    expect(find.textContaining('ログイン画面のエラー表示を直す'), findsNothing);
   });
 
   testWidgets('(d) 停止は確認のうえ、そのテーマへ stop を POST する', (tester) async {
@@ -157,7 +183,8 @@ void main() {
 
   testWidgets('開発テーマが無いときは案内を出す', (tester) async {
     final service = FakeThemeAutoRunService({});
-    await _pump(tester, service, [dummyThemes.last]);
+    // 案内は既定の条件のときに出る（既定と異なる条件なら「条件に合うもの無し」）
+    await _pump(tester, service, [dummyThemes.last], filter: const ExecFilter());
 
     expect(find.byKey(const ValueKey('auto-run-empty')), findsOneWidget);
     expect(find.textContaining('開発テーマがありません'), findsOneWidget);

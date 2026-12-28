@@ -7,7 +7,7 @@
 // NOTE: 字の規則はデスクトップ rapitas-frontend/src/components/ui/chat/read-stamp.ts と同じ。
 // 片方を変えたらもう片方も変える（意図の一覧・字・振り分けの案内の名前）。
 //   引き受けて実行する（create・roadmap・change・tidy・companion）→ 🫡
-//   見守り（watch）→ 👀
+//   見守り（watch）・状況の確認（status。nav85）→ 👀
 //   答える・聞く（ask・consult・chat・不明）→ 👌
 
 import 'rapi_chat_message.dart';
@@ -33,7 +33,7 @@ const String rapiIntentCompanion = 'companion';
 /// @returns スタンプの字 / 字
 String rapiStampGlyphFor(String? intent) => switch (intent) {
       'create' || 'roadmap' || 'change' || 'tidy' || rapiIntentCompanion => rapiStampOnIt,
-      'watch' => rapiStampWatching,
+      'watch' || 'status' => rapiStampWatching,
       _ => rapiStampOk,
     };
 
@@ -46,6 +46,9 @@ const Map<String, String> rapiRoutedLabels = {
   'roadmap': '計画づくり',
   'consult': 'タスクについての相談',
   'tidy': 'タスクの片付け',
+  // NOTE: nav85 で追加。デスクトップの read-stamp.ts の INTENT_BY_LABEL にはまだ無い（デスクトップは
+  // 変更しない設計のため）。デスクトップが記録を読むと、この案内の発言は会話（👌）の印になる
+  'status': '状況の確認',
 };
 
 /// 案内の名前 → 意図。モバイルの名前に加え、伴走の案内と、デスクトップが #1543 より前に保存した
@@ -107,6 +110,7 @@ String? _intentOfLine(RapiMessage m) {
     return null;
   }
   if (m.answer != null) return 'ask';
+  if (m.status != null) return 'status';
   if (m.change != null || m.criteria != null) return 'change';
   if (m.roadmap != null) return 'roadmap';
   if (m.tidy != null) return 'tidy';

@@ -7,8 +7,9 @@
  */
 import type { StatusFocus } from './status-intent';
 import { MAX_TRANSITIONS } from './status-source';
-import type { StatusSource, StatusTask, StatusTransition } from './status-source';
+import type { StatusSource, StatusTask, StatusTransition, ThemeSlots } from './status-source';
 import { getGithubOutageSnapshot } from '../../workflow/github-outage/state';
+import { maskStringValue } from '../../observability/decision-trace/mask';
 
 export type StatusSectionKey =
   | 'slots'
@@ -66,6 +67,121 @@ export const DIRECTION_TEXT = {
 /** "#id 題名（段階: x）". */
 export function taskLabel(t: StatusTask): string {
   return `#${t.id} ${t.title}（状態: ${t.status} / 段階: ${t.workflowStatus ?? 'なし'}）`;
+}
+
+/** How each ThemeAutoRun status reads. An unknown value is shown as it is. */
+const THEME_STATUS_LABELS: Record<string, string> = {
+  running: '実行中',
+  paused: '一時停止中',
+  stopping: '停止処理中',
+};
+
+/** Most characters of a theme's last error a slots line shows (the same cut as `reasonOf`). */
+export const LAST_ERROR_MAX_CHARS = 120;
+
+// NOTE: shapes the shared maskStringValue lets through, applied to the last
+// error only. That line is saved to the conversation space with the status
+// card, so a leak there outlives the answer (fix1, review should-fix). Kept
+// here rather than in decision-trace/mask.ts, whose other callers (audit
+// records, error capture, plan deviation) would change what they persist.
+// NOTE: these run BEFORE the shared mask. Each is a superset of a shared
+// shape (sk- with hyphens, every ghp_ length), so running the shared one first
+// would cut a key mid-way and leave its tail ("sk-<20>-tail" → "[REDACTED]-tail").
+const LAST_ERROR_TOKEN_RES: RegExp[] = [
+  // sk-proj-… / sk-ant-api03-…: the shared /sk-[A-Za-z0-9]{20,}/ stops at the first hyphen.
+  /sk-[A-Za-z0-9_-]{20,}/g,
+  /github_pat_[A-Za-z0-9_]{20,}/g,
+  // gho_ / ghu_ / ghs_ / ghr_, and ghp_ of a length other than 36.
+  /gh[pousr]_[A-Za-z0-9]{20,}/g,
+];
+
+// NOTE: runs AFTER the shared mask. Run first, it took the "Bearer" of
+// "token: Bearer x" as the value and left x, which the shared Bearer rule then
+// no longer saw (fix2, rereview must-fix). After it, "token: [REDACTED]" is
+// matched again and stays "[REDACTED]". The value is a quoted string (spaces
+// allowed), or an optional auth scheme plus one word, so "token: Basic x" and
+// password="a b" lose the whole value. The name may be quoted ("api_key": …).
+// The name stays; only the value is replaced.
+// NOTE: after a scheme the value may itself be name=value pairs
+// ('Token token="x"', 'Digest username="u", response="x"'). With only a bare
+// word there, "token=" was taken as the value and the quoted secret was left
+// (fix3, rereview2 must-fix), so every comma-joined pair is taken whole.
+// NOTE: a pair's name may be an earlier "[REDACTED]": the shared Bearer rule
+// takes "Bearer token" of 'Bearer token="x"' and leaves '[REDACTED]="x"'
+// (fix4, rereview3 must-fix).
+// NOTE: spaces around "=" are allowed for an unquoted value too. fix4 required
+// it to follow "=" directly, which left x of 'token= x' (rereview4 must-fix).
+// Known limit, accepted: "Basic dXNl= denied" reads as a pair and masks
+// "denied" as well; that over-masks but never leaks.
+const QUOTED = String.raw`"[^"\n]*"|'[^'\n]*'`;
+const BARE = String.raw`[^\s"'&,;]+`;
+const PARAM = String.raw`(?:[A-Za-z0-9_-]+|\[REDACTED\])\s*=\s*(?:${QUOTED}|${BARE})`;
+const PARAMS = String.raw`${PARAM}(?:\s*,\s*${PARAM})*`;
+const SCHEME_VALUE = String.raw`(?:Bearer|Basic|Token|Digest)\s+(?:${PARAMS}|${QUOTED}|${BARE})`;
+const LAST_ERROR_NAMED_VALUE_RE = new RegExp(
+  String.raw`\b([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))(["']?\s*[=:]\s*)(?:${QUOTED}|${SCHEME_VALUE}|${PARAMS}|${BARE})`,
+  'gi',
+);
+// A value an earlier step orphaned with no secret-shaped name in front
+// ('GET /x [REDACTED]="x"', '[REDACTED] = x'). "=" after a redaction is a
+// strong enough sign that spaces around it are allowed here.
+const LAST_ERROR_ORPHAN_VALUE_RE = new RegExp(
+  String.raw`\[REDACTED\]\s*=\s*(?:${QUOTED}|${BARE})(?:\s*,\s*${PARAM})*`,
+  'g',
+);
+
+// NOTE: the steps are repeated until the text stops changing, because each
+// step can leave a shape only another step catches (fix4: three rounds of
+// order fixes). "[REDACTED]" is a fixed point of every step, so two passes
+// settle every case the tests know; the cap only bounds a runaway.
+const LAST_ERROR_MAX_PASSES = 3;
+
+/** One pass of every masking step, in order. */
+function maskLastErrorOnce(text: string): string {
+  let masked = text;
+  for (const re of LAST_ERROR_TOKEN_RES) masked = masked.replace(re, '[REDACTED]');
+  masked = maskStringValue(masked).masked;
+  masked = masked.replace(LAST_ERROR_NAMED_VALUE_RE, '$1$2[REDACTED]');
+  return masked.replace(LAST_ERROR_ORPHAN_VALUE_RE, '[REDACTED]');
+}
+
+/** The last error with secret-shaped values replaced, before any cut. */
+function maskLastError(text: string): string {
+  let masked = text;
+  for (let pass = 0; pass < LAST_ERROR_MAX_PASSES; pass += 1) {
+    const next = maskLastErrorOnce(masked);
+    if (next === masked) break;
+    masked = next;
+  }
+  return masked;
+}
+
+/**
+ * "テーマ「名前」（一時停止中）" — the prefix of every slots line of a theme, so
+ * a paused theme never reads as a running one, not even on an empty slot.
+ *
+ * @param theme - The theme's auto-run / テーマの自動実行
+ * @returns The prefix / 行の頭
+ */
+export function themeHeading(theme: Pick<ThemeSlots, 'themeName' | 'status'>): string {
+  const label = THEME_STATUS_LABELS[theme.status] ?? `状態: ${theme.status}`;
+  return `テーマ「${theme.themeName}」（${label}）`;
+}
+
+/**
+ * The theme's own line: processed count, and the last error when there is one.
+ *
+ * @param theme - The theme's auto-run / テーマの自動実行
+ * @returns One line / 1行
+ */
+export function themeSummaryLine(theme: ThemeSlots): string {
+  // NOTE: masked before the cut, as status-inquiry does: a cut secret no longer matches.
+  const error = maskLastError(theme.lastError ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const shown =
+    error.length > LAST_ERROR_MAX_CHARS ? `${error.slice(0, LAST_ERROR_MAX_CHARS)}…` : error;
+  return `${themeHeading(theme)}: 処理済み ${theme.processedCount}件${shown ? ` — 最終エラー: ${shown}` : ''}`;
 }
 
 export function reasonOf(metadata: string | null): string {

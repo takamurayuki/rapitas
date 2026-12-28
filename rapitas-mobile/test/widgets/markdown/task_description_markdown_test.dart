@@ -56,6 +56,30 @@ void main() {
     });
   });
 
+  group('TaskDescriptionMarkdown images', () {
+    const data = '前の文\n\n![構成図](https://example.com/a.png)\n\n![](https://example.com/b.png)';
+
+    testWidgets('without an imageBuilder the default (network image) is kept', (tester) async {
+      await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(body: TaskDescriptionMarkdown(data: data)),
+      ));
+      expect(find.byType(Image), findsNWidgets(2));
+    });
+
+    testWidgets('markdownImageAsAltText shows the alt text and loads nothing', (tester) async {
+      await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+          body: TaskDescriptionMarkdown(data: data, imageBuilder: markdownImageAsAltText),
+        ),
+      ));
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('［画像：構成図］'), findsOneWidget);
+      expect(find.text('［画像］'), findsOneWidget);
+      // 画像の URL は出さない（読み込みもしない）
+      expect(find.textContaining('example.com', findRichText: true), findsNothing);
+    });
+  });
+
   group('TaskDescriptionMarkdown links', () {
     Future<List<Uri>> pump(WidgetTester tester, String data, {bool result = true}) async {
       final opened = <Uri>[];

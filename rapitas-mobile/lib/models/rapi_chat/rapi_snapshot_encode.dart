@@ -12,6 +12,7 @@ import 'dart:convert';
 import '../rapi.dart';
 import 'rapi_chat_cards.dart';
 import 'rapi_chat_message.dart';
+import 'rapi_status_card.dart';
 import 'rapi_tidy_state.dart';
 import 'saved_message.dart';
 
@@ -24,6 +25,8 @@ bool rapiShouldSave(RapiMessage m) =>
     m.consultPicker == null &&
     !m.draftSlot &&
     (m.criteria == null || rapiCriteriaSaved(m.criteria!.phase)) &&
+    // 状況カードは取得できたものだけ（取得中・全体の失敗は保存しない。nav85 §6）
+    (m.status == null || m.status!.phase == RapiStatusPhase.loaded) &&
     m.externalDraftId == null &&
     !m.localOnly;
 
@@ -82,6 +85,9 @@ String _envelope(String kind, Map<String, dynamic> body) =>
 
 (String, Map<String, dynamic>?) _card(RapiMessage m) {
   if (m.answer case final a?) return ('answer', _answerJson(a));
+  // NOTE: 状況カードは送った文と回答をそのまま写す。上限を超えたときは answer カードと同じく
+  // 本文だけの行になる（encodeRapiMessage。nav85 §6）
+  if (m.status case final s?) return ('status', {'text': s.text, 'answer': s.answer?.toJson()});
   if (m.change case final c?) return ('change', _changeJson(c));
   if (m.roadmap case final r?) return ('roadmap', _roadmapJson(r));
   if (m.tidy case final t?) return ('tidy', _tidyJson(t, thin: false));

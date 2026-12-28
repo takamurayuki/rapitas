@@ -11,6 +11,7 @@ let world: { themes: { id: number; isDevelopment?: boolean }[] } | undefined;
 
 mock.module('../../config/database', () => ({
   prisma: {
+    category: { findMany: async () => [] },
     theme: {
       findMany: async (args: { select: Record<string, boolean> }) => {
         selected = args.select;

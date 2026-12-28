@@ -108,6 +108,7 @@ utils/ai-client/index.test.ts
 services/local-llm/rag-enhanced-caller.test.ts
 services/local-llm/mcp-delegation-tool.test.ts
 services/supervision/delegation/delegation-mixed.test.ts
+services/supervision/delegation/delegation-criteria-rewrite.test.ts
 services/local-llm/teacher-student.test.ts
 services/local-llm/local-llm-manager.test.ts
 services/local-llm/model-downloader.test.ts
@@ -154,7 +155,6 @@ services/supervision/post-merge-defect-deadline.test.ts
 tests/schema/workspace-tenancy.test.ts
 tests/schema/prisma-unique-writes.test.ts
 services/usage-budget/usage-budget-schema-drift.test.ts
-services/usage-budget/usage-sample-cache.test.ts
 services/self-improvement/pr-risk/pr-risk-schema-drift.test.ts
 routes/system/auth/google-oauth.test.ts
 tests/routes/system/auth-routes.test.ts
@@ -418,6 +418,9 @@ services/workflow/verify-claim.unreadable-detail.test.ts
 routes/workflow/handlers/file-save/content-prep.claim-malformed.test.ts
 routes/workflow/theme-auto-run.scheduler-wiring.test.ts
 services/scheduling/auto-restart-merged-code/deploy-now.fetch-limit.test.ts
+services/scheduling/auto-restart-merged-code/restart-only.test.ts
+services/scheduling/auto-restart-merged-code/skip-pull-marker.test.ts
+services/system/shutdown-reservation.test.ts
 services/scheduling/auto-restart-merged-code/shared-fetch.entries.test.ts
 services/scheduling/auto-restart-merged-code/shared-fetch.wait-timer.test.ts
 services/scheduling/origin-fetch/origin-fetch-owner.test.ts
@@ -584,6 +587,7 @@ services/assistant/evidence/recommendation-guard.test.ts
 services/assistant/operational-facts-source.test.ts
 services/task/cancelled-question-listings.test.ts
 services/workflow/auto-merge-env-rerun.signatures.test.ts
+services/workflow/auto-merge-transient-setup.test.ts
 services/agents/verification/viewpoint-shadow/viewpoint-shadow-prompt.test.ts
 services/agents/verification/viewpoint-shadow/viewpoint-shadow-run.test.ts
 services/agents/verification/viewpoint-shadow/viewpoint-shadow-wiring.test.ts
@@ -640,6 +644,9 @@ services/workflow/protected-bold-markers.test.ts
 services/workflow/screen-mock/screen-mock-design-rules.test.ts
 services/workflow/task-fit/task-fit.screen-instruction.test.ts
 services/workflow/screen-mock/screen-file-kinds.test.ts
+services/workflow/screen-mock/flutter-screen-capture.test.ts
+services/workflow/screen-mock/screen-mock-context.flutter.test.ts
+services/workflow/screen-mock/screen-mock-result-question.flutter.test.ts
 services/workflow/screen-mock/screen-mock-backstop.test.ts
 services/workflow/plan-auto-approve.screen-mock.test.ts
 services/workflow/screen-mock/screen-diff-check.test.ts
@@ -731,6 +738,7 @@ services/assistant/research-official.test.ts
 services/assistant/roadmap-draft.exam.test.ts
 services/assistant/roadmap-draft.exam-cap.test.ts
 services/assistant/roadmap-draft.obtain.test.ts
+services/assistant/roadmap-draft.category.test.ts
 services/assistant/roadmap-artifacts.test.ts
 services/assistant/roadmap-recommendation.test.ts
 # task 2250: 人が進めるゴールのタスクの期限と次の一手の知らせ
@@ -780,3 +788,4 @@ services/workflow/workflow-case-context.ranking.test.ts
 services/workflow/screen-mock/screen-mock-result-question.no-screen-diff.test.ts
 # Task 2315: local base merge for conflicts only GitHub sees (real git).
 services/workflow/auto-merge-steps/conflict.local-merge.test.ts
+services/assistant/status/status-intent.auto-run.test.ts

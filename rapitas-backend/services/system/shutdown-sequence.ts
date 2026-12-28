@@ -11,6 +11,10 @@ import { stopServer } from '../core/orchestrator-instance';
 import { shutdownExecutionOwners } from './shutdown-execution-owners';
 import { realtimeService } from '../communication/realtime-service';
 import { createLogger } from '../../config/logger';
+import { reserveShutdown } from './shutdown-reservation';
+
+// Re-exported so callers that already reach for this module can ask too.
+export { isShutdownScheduled } from './shutdown-reservation';
 
 const log = createLogger('services:shutdown-sequence');
 
@@ -143,6 +147,10 @@ export async function runShutdownSteps(
  * @param exitCode - Process exit code (75 tells dev.js to restart) / 終了コード
  */
 export function scheduleShutdownSequence(prefix: string, exitCode: number): void {
+  // NOTE: Taken now, not when the timer fires: the 300ms below is exactly the
+  // window in which restart-only used to answer "restarting" over a /shutdown.
+  // A second schedule is still allowed, as it always was.
+  reserveShutdown(prefix, exitCode);
   setTimeout(async () => {
     const deadline = Date.now() + SHUTDOWN_WATCHDOG_MS;
     const watchdog = setTimeout(() => {

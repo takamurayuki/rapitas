@@ -2,35 +2,22 @@
 /**
  * UsageBudgetClient
  *
- * Composes the usage-budget page: progress/forecast, daily × theme usage,
- * budget settings, theme shares and classification rules. Data and saving
- * live in useUsageBudget; this component only wires them together.
+ * Composes the usage page: daily × theme usage and classification rules. Data
+ * and saving live in useUsageBudget; this component only wires them together.
  */
 import { useTranslations } from 'next-intl';
 import { AlertCircle, PiggyBank } from 'lucide-react';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
-import { useUsageBudget, type ThemeShare, type UsageBudgetUnit } from '../_hooks/useUsageBudget';
-import { BudgetProjectionCard } from './BudgetProjectionCard';
+import { useUsageBudget } from '../_hooks/useUsageBudget';
 import { ThemeDailyUsageTable } from './ThemeDailyUsageTable';
-import { BudgetSettingsForm } from './BudgetSettingsForm';
-import { ThemeShareEditor } from './ThemeShareEditor';
 import { ClassificationRulesEditor } from './ClassificationRulesEditor';
 
-/** Usage-budget page body. */
+/** Usage page body. */
 export function UsageBudgetClient() {
   const t = useTranslations('usageBudget');
-  const { days, setDays, usage, status, rules, themes, loading, error, saveBudget, saveRules } =
-    useUsageBudget();
+  const { days, setDays, usage, rules, themes, loading, error, saveRules } = useUsageBudget();
 
   if (loading) return <LoadingSpinner />;
-
-  const configured = status?.configured ? status : null;
-  const saveSettings = (unit: UsageBudgetUnit, monthlyLimit: number) =>
-    saveBudget({ unit, monthlyLimit, shares: configured?.shares ?? [] });
-  const saveShares = (shares: ThemeShare[]) =>
-    configured
-      ? saveBudget({ unit: configured.unit, monthlyLimit: configured.monthlyLimit, shares })
-      : Promise.resolve(false);
 
   return (
     <div className="h-[calc(100vh-5rem)] overflow-auto bg-[var(--background)] scrollbar-thin">
@@ -53,24 +40,7 @@ export function UsageBudgetClient() {
           </div>
         )}
 
-        {status && <BudgetProjectionCard status={status} />}
         {usage && <ThemeDailyUsageTable usage={usage} days={days} onDaysChange={setDays} />}
-
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <BudgetSettingsForm
-            unit={configured?.unit ?? null}
-            monthlyLimit={configured?.monthlyLimit ?? null}
-            onSave={saveSettings}
-          />
-          <ThemeShareEditor
-            unit={configured?.unit ?? null}
-            shares={configured?.shares ?? []}
-            usage={configured?.themes ?? []}
-            suggestions={status?.suggestedShares ?? []}
-            themes={themes}
-            onSave={saveShares}
-          />
-        </div>
 
         <ClassificationRulesEditor rules={rules} themes={themes} onSave={saveRules} />
       </div>

@@ -100,7 +100,6 @@ export const LUCIDE_USED_ICONS = [
   'Cat',
   'ChartLine',
   'ChartNoAxesCombined',
-  'ChartScatter',
   'Check',
   'CheckCheck',
   'CheckCircle',

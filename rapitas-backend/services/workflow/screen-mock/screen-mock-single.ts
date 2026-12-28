@@ -31,6 +31,7 @@ import { readMockDesignRules } from './screen-mock-design-rules';
 import { readPastNotesSection } from './screen-mock-past-notes';
 import { MockTimeoutError, generateOne, type MockTask } from './screen-mock-settle';
 import { isCurrentRound, recordRound, withRoundLock } from './screen-mock-store';
+import { clearMockGenerating, markMockGenerating } from './screen-mock-inflight';
 import type { UsageContext } from './screen-mock-usage-context';
 
 const log = createLogger('screen-mock-single');
@@ -182,6 +183,16 @@ async function generateSingle(
  * @throws {ValidationError} A newer row replaced the question being answered / 古い質問への回答
  */
 export async function askSingleMock(task: MockTask, input: AskSingleInput): Promise<void> {
+  // NOTE: Marked before the generating row exists (see screen-mock-recovery.ts).
+  markMockGenerating(task.id);
+  try {
+    await drawSingle(task, input);
+  } finally {
+    clearMockGenerating(task.id);
+  }
+}
+
+async function drawSingle(task: MockTask, input: AskSingleInput): Promise<void> {
   const round = input.fromRound + 1;
   const base: ScreenMockMeta = {
     round,
