@@ -1,13 +1,12 @@
 /**
  * CI Green Keeper
  *
- * 本線の最新CI失敗を、失敗ジョブ・ステップ名付きの懸念として起票する。
+ * 本線の最新CI失敗を、失敗ジョブ・ステップ名付きの懸念として起票し、その場で修正タスクにする。
  * 通常ジョブはテーマ＋workflow、advisoryはテーマ＋workflow＋jobで重複を防ぐ。
  * Advisory (continue-on-error) jobs leave the workflow green, so for workflows
  * listed in ADVISORY_JOBS the run's jobs are read too and a red advisory job
  * is filed per theme+workflow+job (see ci-green-keeper-jobs.ts).
- * Not responsible for fixing anything — the concern→task pipeline is the
- * repair path. Scheduling lives in backlog-scheduler.ts (kind 'ci_watch').
+ * Not responsible for fixing anything — the repair task is. Scheduling lives in backlog-scheduler.ts (kind 'ci_watch').
  */
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -25,8 +24,10 @@ import {
   pickLatestCompletedRuns,
   type CiJob,
 } from './ci-green-keeper-jobs';
+import { findCiRedBlocker } from './ci-green-keeper-task';
 import {
   buildRedBody,
+  createCiRedTask,
   describeJobs,
   failedStepNames,
   fileJobConcern,
@@ -58,6 +59,7 @@ export interface CiRun {
   workflowName: string;
   status: string;
   conclusion: string | null;
+  createdAt?: string;
 }
 
 /**
@@ -83,7 +85,7 @@ export function pickFailingWorkflows(runs: CiRun[]): CiRun[] {
 async function listRecentRuns(cwd: string, branch: string): Promise<CiRun[] | null> {
   try {
     const { stdout } = await execAsync(
-      `${ghPath()} run list --branch ${branch} --limit ${RUNS_FETCHED} --json databaseId,workflowName,status,conclusion`,
+      `${ghPath()} run list --branch ${branch} --limit ${RUNS_FETCHED} --json databaseId,workflowName,status,conclusion,createdAt`,
       { cwd, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
     );
     const parsed: unknown = JSON.parse(stdout);
@@ -181,6 +183,11 @@ export async function runCiWatchWith(deps: CiWatchDeps): Promise<number> {
   });
 
   let filed = 0;
+  const track = async (concernId: number | null, run: CiRun) => {
+    if (concernId === null) return;
+    filed++;
+    await createCiRedTask(concernId, { workflow: run.workflowName, runCreatedAt: run.createdAt });
+  };
   for (const theme of themes) {
     const dir = theme.workingDirectory;
     if (!dir || !existsSync(join(dir, '.git'))) continue;
@@ -196,6 +203,19 @@ export async function runCiWatchWith(deps: CiWatchDeps): Promise<number> {
       // gh cost: jobs are read only for red runs and for workflows that own an
       // advisory job (whose red is invisible in the workflow conclusion).
       if (!failing && !advisoryNames) continue;
+
+      // NOTE: A run older than the finished repair says nothing new; until a newer
+      // run completes it would be filed again. A failed read does not skip —
+      // the conversion repeats the check and creates no task when it cannot read.
+      const blocker = await findCiRedBlocker({
+        themeId: theme.id,
+        workflow: run.workflowName,
+        observedAt: run.createdAt ? new Date(run.createdAt) : null,
+      }).catch(() => null);
+      if (blocker?.reason === 'stale') {
+        if (failing) red++;
+        continue;
+      }
 
       const view = await deps.viewJobs(dir, run.databaseId);
       const failedJobs =
@@ -221,7 +241,7 @@ export async function runCiWatchWith(deps: CiWatchDeps): Promise<number> {
       if (failing && (!view || failedJobs.length === 0 || blocking.length > 0)) {
         red++;
         const detail = describeJobs(view, view ? blocking : null);
-        if (await fileWorkflowConcern(theme, branch, run.workflowName, detail)) filed++;
+        await track(await fileWorkflowConcern(theme, branch, run.workflowName, detail), run);
       }
 
       const logText = advisoryFailures.length
@@ -237,7 +257,10 @@ export async function runCiWatchWith(deps: CiWatchDeps): Promise<number> {
             ? buildOsvConcernBody({ branch, jobName: job.name, url: view?.url, advisories })
             : buildRedBody(branch, run.workflowName, describeJobs(view, [job]));
           const location = advisories.length ? OSV_ADVISORY_LOCATION : undefined;
-          if (await fileJobConcern(theme, branch, run.workflowName, job, detail, location)) filed++;
+          await track(
+            await fileJobConcern(theme, branch, run.workflowName, job, detail, location),
+            run,
+          );
           continue;
         }
         const body = buildJobConcernBody({
@@ -249,7 +272,7 @@ export async function runCiWatchWith(deps: CiWatchDeps): Promise<number> {
           logUnavailable: logText === null,
           url: view?.url,
         });
-        if (await fileJobConcern(theme, branch, run.workflowName, job, body)) filed++;
+        await track(await fileJobConcern(theme, branch, run.workflowName, job, body), run);
       }
     }
     if (red === 0) {

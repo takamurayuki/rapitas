@@ -1,8 +1,9 @@
 /**
  * screen-result-diff
  *
- * Reads the code diff the result check shows when a task changed no screen file (#2311): the
- * diff from the task's fork point, plus the untracked files. Read-only.
+ * Reads the code diff the result check shows when a task changed no screen file (#2311), or
+ * when its Flutter screen could not be captured (#2346): the diff from the task's fork point,
+ * plus the untracked files. Read-only.
  * Not responsible for HTTP (routes/workflow/screen-result-diff.routes.ts).
  */
 import { execFile } from 'node:child_process';

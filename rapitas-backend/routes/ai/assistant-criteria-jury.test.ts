@@ -26,6 +26,7 @@ mock.module('../../utils/ai-client', () =>
 );
 mock.module('../../config/database', () => ({
   prisma: {
+    category: { findMany: async () => [] },
     theme: { findMany: async () => [], create: async () => ({ id: 5 }) },
     project: { findMany: async () => [], create: async () => ({ id: 6 }) },
     assistantAction: { create: async () => ({ id: 70 }) },

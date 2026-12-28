@@ -19,6 +19,7 @@
  * Not responsible for believing any of the answer — see `roadmap-draft.ts`.
  */
 import { NOTE_FIELD_TEXT_RULE } from '../notes/note-format-rules';
+import { CATEGORY_ICON_CHOICES } from './roadmap-category';
 
 /** Most steps one draft may propose. A roadmap is not a backlog dump. */
 export const MAX_ROADMAP_STEPS = 12;
@@ -39,7 +40,7 @@ export const MAX_ROADMAP_QUESTIONS = 6;
 const SHAPE = `{
   "goal": string,
   "examName": string | null,
-  "themeChoice": { "kind": "existing", "id": number } | { "kind": "new", "name": string, "reason": string },
+  "themeChoice": { "kind": "existing", "id": number } | { "kind": "new", "name": string, "reason": string, "category": { "kind": "existing", "id": number } | { "kind": "new", "name": string, "icon": string } },
   "projectChoice": { "kind": "existing", "id": number } | { "kind": "new", "name": string, "reason": string } | { "kind": "none", "reason": string },
   "deadlineInDays": number | null,
   "assumptions": string[],
@@ -55,6 +56,9 @@ const COMMON = `テーマとプロジェクトについて:
 - themeChoice は作業を置くテーマ。既存に合うものがあれば existing、無ければ new。無理に既存へ当てはめない。
 - projectChoice はまとまりとしてのプロジェクト。既存・新規・不要(none)のいずれか。テーマとは独立した別の分類で、階層ではない。
 - id は提示された一覧のものだけを使う。無ければ new または none にする。
+- テーマは「カテゴリ名 > テーマ名」の形で示す。カテゴリが作業の種類に合わないテーマには置かない（例: 試験の勉強を読書のテーマに置かない）。合うカテゴリが無ければ new で作る。
+- themeChoice が new のときは category にテーマを入れるカテゴリを書く。既存のカテゴリが合えば existing、無ければ new。
+- 新しいカテゴリの icon は次の中から選ぶ: ${CATEGORY_ICON_CHOICES.join(', ')}
 
 ステップの書き方:
 - title は「何をするか」が一目で分かる短い文。
@@ -154,6 +158,17 @@ export interface NamedRef {
   description?: string | null;
   /** Theme.isDevelopment; read only to pick the criteria rules, never shown to the model. */
   isDevelopment?: boolean;
+  /** The category a theme sits under; themes only. */
+  categoryId?: number;
+  categoryName?: string;
+}
+
+/** A category the model is shown; the default flags pick the fallback. */
+export interface CategoryRef {
+  id: number;
+  name: string;
+  isDefault: boolean;
+  mode: string;
 }
 
 /** Today, as the model should read it. */
@@ -162,7 +177,10 @@ const isoDay = (date: Date) => date.toISOString().slice(0, 10);
 const list = (items: NamedRef[]) =>
   items.length > 0
     ? items
-        .map((i) => `- id=${i.id} 「${i.name}」${i.description ? ` — ${i.description}` : ''}`)
+        .map((i) => {
+          const name = i.categoryName ? `${i.categoryName} > ${i.name}` : i.name;
+          return `- id=${i.id} 「${name}」${i.description ? ` — ${i.description}` : ''}`;
+        })
         .join('\n')
     : '（まだありません）';
 
@@ -176,6 +194,7 @@ export function buildRoadmapMessage(input: {
   text: string;
   themes: NamedRef[];
   projects: NamedRef[];
+  categories?: CategoryRef[];
   answers?: RoadmapAnswer[];
   today: Date;
   /** What is known about the user (buildCompanionContext). / 利用者の前提 */
@@ -187,6 +206,7 @@ export function buildRoadmapMessage(input: {
   // instead of a job search. Omitted entirely when empty.
   const context = input.context?.trim();
   if (context) parts.push(context);
+  if (input.categories?.length) parts.push(`既存のカテゴリ:\n${list(input.categories)}`);
   parts.push(
     `既存のテーマ:\n${list(input.themes)}`,
     `既存のプロジェクト:\n${list(input.projects)}`,

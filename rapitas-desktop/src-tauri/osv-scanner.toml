@@ -77,3 +77,12 @@ effectiveUntil = 2027-02-03
 reason = """chrono 0.4.43 is unmaintained (no fixed version exists). Path: \
 tauri > tauri-utils > serde_with 3.24 > chrono. Nothing in src-tauri/src uses \
 chrono directly. Clears when tauri's dependency tree moves off chrono."""
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0724"
+effectiveUntil = 2027-01-31
+reason = """zbus 5.18.0 D-Bus disconnect on an unknown header field (DoS, fixed \
+in zbus 6). Path: tauri-plugin-notification 2.8.1 > notify-rust > zbus; the \
+plugin requires zbus ^5 until tauri-apps/plugins-workspace#3792 ships. Linux \
+notification path only; this project ships Windows binaries. Tracked by task \
+2344, which removes this entry and the matching .cargo/audit.toml ignore."""

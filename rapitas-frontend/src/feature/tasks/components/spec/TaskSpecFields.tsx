@@ -3,7 +3,8 @@
  * TaskSpecFields
  *
  * The input fields of a task's spec — goals, out of scope, constraints,
- * acceptance criteria, what the person checks, and the deliverable (#1555) —
+ * acceptance criteria, what the person checks, and, in a development project
+ * only, the deliverable (#1555) —
  * shared by the new-task form and the task detail's editor so both ask the
  * same way. In a development project the goals and a completion criterion are
  * marked required, and a refused save shows what is missing under the field.
@@ -121,11 +122,13 @@ export function TaskSpecFields(props: TaskSpecFieldsProps) {
           invalid={!!goals.error}
           describedBy={goalsErrorId}
         />
-        <DeliverablePicker
-          value={props.deliverable}
-          onChange={props.setDeliverable}
-          idPrefix={idPrefix}
-        />
+        {isDevelopment && (
+          <DeliverablePicker
+            value={props.deliverable}
+            onChange={props.setDeliverable}
+            idPrefix={idPrefix}
+          />
+        )}
       </section>
 
       <fieldset data-spec-field="completion" className="space-y-2">
