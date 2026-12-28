@@ -15,7 +15,7 @@ const TASK_ID = 2282;
 const REASON = '受入基準3が未達です。高さの小さい画面でボタンが枠外に出ます';
 const FALLBACK = '打ち切りの理由の記録が読めません。直前の verify.md の指摘を確認して直すこと。';
 
-let task: { status: string; workflowStatus: string | null };
+let task: { status: string; workflowStatus: string | null; haltReason?: string };
 /** Transition rows, newest first (the order the query asks for). */
 let rows: Row[] = [];
 let verify: string | null = null;
@@ -156,6 +156,7 @@ mock.module('../../services/self-improvement/review-viewpoints', () => ({
 }));
 
 const { taskMutationRoutes } = await import('./core/task-mutation-routes');
+const { errorHandler } = await import('../../middleware/error-handler');
 const { buildRoleContext } = await import('../../services/workflow/workflow-context-builder');
 
 const postRetry = (id: number) =>
@@ -350,5 +351,28 @@ describe('retryTask after a non-convergence stop', () => {
     failRead = true;
     await expect(retryFrom('in_progress')).rejects.toThrow('read failed');
     expect(taskUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /:id/retry on a halted task', () => {
+  test('a halted task gets 409 from POST /:id/retry and nothing is written', async () => {
+    task = {
+      status: 'blocked',
+      workflowStatus: 'in_progress',
+      haltReason: 'ci_repair_stale_reservation',
+    };
+    taskUpdate.mockClear();
+    const app = new Elysia().use(errorHandler).use(taskMutationRoutes);
+
+    const response = await app.handle(
+      new Request(`http://localhost/${TASK_ID}/retry`, { method: 'POST' }),
+    );
+    const body = (await response.json()) as { error: string };
+
+    expect(response.status).toBe(409);
+    expect(body.error).toContain('ci_repair_stale_reservation');
+    expect(body.error).toContain('release-halt');
+    expect(taskUpdate).not.toHaveBeenCalled();
+    expect(written).toBeNull();
   });
 });
