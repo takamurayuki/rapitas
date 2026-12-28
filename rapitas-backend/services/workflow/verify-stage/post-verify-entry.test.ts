@@ -14,9 +14,12 @@ let taskRow = {
   haltReason: null as string | null,
 };
 let readFails = false;
+let lastCause: string | null = null;
 const prismaMock = {
   task: { findUnique: async () => taskRow },
-  workflowTransition: { findFirst: async () => null },
+  workflowTransition: {
+    findFirst: async () => (lastCause ? { cause: lastCause, metadata: null } : null),
+  },
   timelineEvent: {
     findMany: async () => {
       if (readFails) throw new Error('down');
@@ -111,6 +114,7 @@ const getFiles = () =>
 beforeEach(() => {
   rows.length = 0;
   readFails = false;
+  lastCause = null;
   taskRow = { status: 'in-progress', workflowStatus: 'verify_done', haltReason: null };
   resetVerifyStageState();
   resetDeliveryDecided();
@@ -148,6 +152,14 @@ describe('post-verify entries', () => {
   test('reviewFields includes postVerify', async () => {
     await publish(INPUT.merge);
     expect((await reviewFields(4)).postVerify?.state).toBe('ci_waiting');
+  });
+
+  test('row2 exhausted reads auto_merge_stopped', async () => {
+    await publish(INPUT.merge);
+    lastCause = 'auto_merge_exhausted';
+    const stopped = { state: 'auto_merge_stopped', running: false };
+    expect((await getFiles()).postVerify).toEqual(stopped);
+    expect((await reviewFields(4)).postVerify).toEqual(stopped);
   });
 
   test('delivery and publicationId survive write and read back; old records read without them', async () => {
