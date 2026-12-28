@@ -16,6 +16,7 @@ import { notDelegatedActivity, notDelegatedTransition } from './delegated-answer
 import { saveCommittedRepairFeedback } from './verify-repair-feedback-save';
 import { sanitizeRepairReason } from './verify-repair-feedback-content';
 import { parseVerifyClaim } from './verify-claim';
+import { CLAIM_MISSING_REASON } from './verify-claim-unreadable';
 import {
   foldDuplicateReasons,
   isRepairStopped,
@@ -26,6 +27,12 @@ import {
 } from './verify-repair-duplicate-support';
 
 const log = createLogger('workflow:verify-repair-duplicate');
+
+/** How the reason of a repair raised only for a missing claim begins. */
+const CLAIM_MISSING_REASON_PREFIX = CLAIM_MISSING_REASON.slice(
+  0,
+  CLAIM_MISSING_REASON.indexOf(':') + 1,
+);
 
 /** Transition cause for a rejection folded into the repair already in flight. */
 export const VERIFY_REPAIR_DUPLICATE_CAUSE = 'verify_repair_duplicate';
@@ -162,7 +169,9 @@ export async function commitDuplicateRepair(
         }
         const baseSha = claimSha(meta.verifyContent);
         const newSha = claimSha(input.verifyContent);
-        const kind = classifyDuplicate({ started, baseSha, newSha });
+        const baseClaimMissing =
+          typeof meta.reason === 'string' && meta.reason.startsWith(CLAIM_MISSING_REASON_PREFIX);
+        const kind = classifyDuplicate({ started, baseSha, newSha, baseClaimMissing });
         if (kind === 'count') return { handled: false };
         const baseAttempt = Number(meta.attempt);
         const sha = newSha ?? baseSha;
