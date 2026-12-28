@@ -51,6 +51,22 @@ function initSqlHint(command, kind) {
   return INIT_SQL_SCRIPT.test(command) ? INIT_SQL_HINT : '';
 }
 
+// NOTE: added in task 2364 — task 2362 had a heredoc append and a `node -e` in one call, redid only
+// the latter after the denial and tested without the appended cases. Keep the word `quoted` and any
+// absolute path out: existing tests assert both are absent from non-quoting denials.
+const NOT_RUN_HINT =
+  ' No part of this rejected call ran, including the parts before and after the rejected one (for example heredoc appends, formatting and tests). Do not assume any of them took effect: run each part you still need again as its own call, and replace only the rejected part with an allowed form inside your task worktree.';
+
+/**
+ * Extra text saying the whole denied call never ran.
+ *
+ * @param kind - Denial kind from the classifier / 分類器が返した拒否種別
+ * @returns Text to append to the deny reason, or '' / 追記する文面（無ければ空文字）
+ */
+function notRunHint(kind) {
+  return kind === 'primary_mutation' ? NOT_RUN_HINT : '';
+}
+
 /**
  * All command-dependent text appended to a deny reason.
  *
@@ -60,7 +76,7 @@ function initSqlHint(command, kind) {
  * @returns Text to append to the deny reason, or '' / 追記する文面（無ければ空文字）
  */
 function commandHint(command, kind, viaRelative) {
-  return quotedDotDotHint(command, viaRelative) + initSqlHint(command, kind);
+  return quotedDotDotHint(command, viaRelative) + notRunHint(kind) + initSqlHint(command, kind);
 }
 
-module.exports = { quotedDotDotHint, initSqlHint, commandHint };
+module.exports = { quotedDotDotHint, notRunHint, initSqlHint, commandHint };
