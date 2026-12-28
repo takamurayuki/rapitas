@@ -7,7 +7,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { quotedDotDotHint, initSqlHint } = require('./primary-guard-hook-hints.cjs');
+const { quotedDotDotHint, initSqlHint, notRunHint } = require('./primary-guard-hook-hints.cjs');
 const { decision, classify } = require('./primary-guard-hook.cjs');
 
 const PRIMARY = 'C:\\Projects\\rapitas';
@@ -185,4 +185,52 @@ test('advised generator commands are not denied', () => {
 
 test('initSqlHint is case-insensitive', () => {
   assert.match(initSqlHint('BUN RUN DB:PREPARE:SQLITE', 'prisma'), INIT_SQL_MARK);
+});
+
+// Task 2364: task 2362 chained a heredoc append with a denied `node -e`, redid only the latter and
+// ran the tests without the appended cases, because no message said the whole call never ran.
+const NOT_RUN_MARK = /No part of this rejected call ran/;
+
+test('notRunHint returns empty for missing or unknown kind', () => {
+  for (const kind of [undefined, null, '', 'unknown']) assert.equal(notRunHint(kind), '');
+});
+
+test('notRunHint appends only for primary_mutation', () => {
+  assert.match(notRunHint('primary_mutation'), NOT_RUN_MARK);
+  for (const kind of ['primary_readonly', 'prisma', 'process_kill', 'package_install'])
+    assert.equal(notRunHint(kind), '', kind);
+});
+
+test('not-run sentence is added without a relative path', () => {
+  const command = `git -C ${PRIMARY} commit -m x`;
+  assert.equal(classify(command, ctx), 'primary_mutation');
+  assert.match(reasonOf(command), NOT_RUN_MARK);
+});
+
+test('other deny kinds carry no not-run sentence', () => {
+  for (const [command, kind] of [
+    ['bunx prisma generate', 'prisma'],
+    [DENIED_2225, 'prisma'],
+    ['taskkill /F /IM bun.exe', 'process_kill'],
+  ]) {
+    assert.equal(classify(command, ctx), kind, command);
+    assert.doesNotMatch(reasonOf(command), NOT_RUN_MARK, command);
+  }
+});
+
+test('not-run sentence applies to PowerShell denials', () => {
+  const command = `Set-Content -Path ${PRIMARY}\\x.txt -Value y`;
+  const reason = decision({ tool_name: 'PowerShell', cwd: WT, tool_input: { command } }, ctx)
+    ?.hookSpecificOutput?.permissionDecisionReason;
+  assert.match(reason, /modifies the primary checkout/);
+  assert.match(reason, NOT_RUN_MARK);
+});
+
+test('hook denies 2362-shaped compound command and says no part ran', () => {
+  const command = `cat >> a/b.test.ts <<'EOF'\ndescribe('x', () => {});\nEOF\n${NODE_2202}`;
+  assert.equal(classify(command, ctx), 'primary_mutation');
+  const reason = reasonOf(command);
+  assert.match(reason, NOT_RUN_MARK);
+  assert.match(reason, /heredoc appends/);
+  assert.match(reason, /replace only the rejected part with an allowed form/);
 });
