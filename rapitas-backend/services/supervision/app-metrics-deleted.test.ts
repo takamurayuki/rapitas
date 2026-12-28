@@ -63,6 +63,24 @@ describe('app metrics count tasks moved to the trash', () => {
     expect(m.autoFiledCancelRate).toEqual({ value: 2 / 3, numerator: 2, denominator: 3 });
   });
 
+  test('a deleted auto-filed task that was finished first is not discarded', async () => {
+    const m = await metricsOf({
+      deletedTask: [
+        trashed(
+          {
+            title: '[Bug] fixed then pruned',
+            status: 'done',
+            createdAt: jst('12-15'),
+            completedAt: jst('12-15', '18:00:00.000'),
+          },
+          jst('12-16'),
+        ),
+      ],
+    });
+
+    expect(m.autoFiledCancelRate).toEqual({ value: 0, numerator: 0, denominator: 1 });
+  });
+
   test('a deleted finished task stays in the completed count', async () => {
     const m = await metricsOf({
       workflowTransition: [{ cause: 'screen_mock_chosen', createdAt: jst('12-15') }],

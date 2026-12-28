@@ -15,12 +15,16 @@ const log = createLogger('services:app-metrics');
 /** The trash marks a deleted task with this status, beside cancelled. */
 export const DELETED_STATUS = 'deleted';
 
+/** Statuses of a task that did its job before it was deleted (pruned, not discarded). */
+const FINISHED_STATUSES = new Set(['done', 'completed']);
+
 /** A deleted task as the operation metrics count it. */
 export interface DeletedTaskRow {
   createdAt: Date;
   completedAt: Date | null;
   title: string;
-  status: typeof DELETED_STATUS;
+  /** The finished status it had, or {@link DELETED_STATUS} when it was discarded. */
+  status: string;
 }
 
 function toDate(value: unknown): Date | null {
@@ -45,7 +49,11 @@ function fromSnapshot(json: string): DeletedTaskRow | null {
     createdAt,
     completedAt: toDate(task.completedAt),
     title: task.title,
-    status: DELETED_STATUS,
+    // NOTE: A finished task removed by the completed-task cleanup was kept, not discarded.
+    status:
+      typeof task.status === 'string' && FINISHED_STATUSES.has(task.status)
+        ? task.status
+        : DELETED_STATUS,
   };
 }
 
