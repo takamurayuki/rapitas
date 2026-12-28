@@ -11,6 +11,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { attachFailureHints } from './check-catalog/failure-hints';
 import { measureTestFile, type MeasuredFileResult } from './test-triage-measured';
+import { runMeasuredTest } from './verification-test-measurement';
 import { triageTestFailures, type TriageRunnerOpts } from './test-triage';
 import { buildTriagedTestCheck } from './test-triage-report';
 import { testProject } from './verifier-project-typecheck-test';
@@ -134,7 +135,9 @@ describe('triage: other boundary rows', () => {
         return Promise.resolve(true);
       },
       measureFileFn: async (f) =>
-        f === bad ? { failed: true, unreadableReason: 'x' } : { failed: false, passedCount: 2 },
+        f === bad
+          ? { failed: true, comparison: { kind: 'item-names', names: ['A'] } }
+          : { failed: false, passedCount: 2 },
     });
     rmSync(main, { recursive: true, force: true });
     expect(triage?.preExisting).toEqual([bad]);
@@ -193,6 +196,44 @@ describe('triage: timeout makes the count unverifiable', () => {
       Promise.resolve({ code: 1, stdout: '', stderr: '' }),
     );
     expect(res.failed).toBe(true);
+  });
+});
+
+describe('comparison mark (task 2361)', () => {
+  const failedA = '<testcase name="A" classname="s"><failure /></testcase>';
+  const xml = `<testsuites tests="1" failures="1">${failedA}</testsuites>`;
+  const tally = '\n 0 pass\n 1 fail\n 1 error\nRan 1 test across 1 file. [1.00ms]\n';
+
+  /** One measured run whose report (when given) is written where the reporter would. */
+  const markOf = async (command: string, code: number, report?: string, stderr = '') => {
+    const out = await runMeasuredTest(command, '/nonexistent-root', 1000, (c) => {
+      const path = c.match(
+        /(?:outfile=|outputFile\.json=|destination=)"([^"]+\.(?:xml|json|tap))"/,
+      );
+      if (report !== undefined) writeFileSync(path![1]!, report);
+      return Promise.resolve({ code, stdout: '', stderr });
+    });
+    return out.comparison;
+  };
+
+  test('measureTestFile marks only comparable failed runs', async () => {
+    const bun = 'bun test "a.test.ts"';
+    expect(await markOf(bun, 1, xml)).toEqual({ kind: 'item-names', names: ['["s","A"]'] });
+    expect(await markOf(bun, 1, undefined, tally)).toEqual({ kind: 'bun-load-error' });
+    const unmarked: Array<Parameters<typeof markOf>> = [
+      [bun, 0, xml],
+      [bun, 0, undefined, tally],
+      [bun, 124, xml],
+      [bun, 1],
+      [bun, 1, ''],
+      [bun, 1, '', tally],
+      [bun, 1, xml.slice(0, -5), tally],
+      [bun, 1, '<testsuites tests="0" failures="0"></testsuites>'],
+      ['vitest run "a.test.ts"', 1, undefined, tally],
+      ['node --test "a.test.cjs"', 1, undefined, tally],
+      ['npm test', 1, undefined, tally],
+    ];
+    for (const args of unmarked) expect(await markOf(...args)).toBeUndefined();
   });
 });
 
