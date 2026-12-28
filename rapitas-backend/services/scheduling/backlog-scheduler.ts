@@ -105,16 +105,19 @@ function errorSummary(err: unknown): string {
  *
  * @param kind - Job that ran / 実行したジョブ
  * @param outcome - Success/failure/skip result / 実行結果
+ * @param startedAtMs - When the run started; unused for a skip / 開始時刻
  */
 async function recordManualRunOutcome(
   kind: BacklogJobKind,
   outcome: ManualRunOutcome,
+  startedAtMs?: number,
 ): Promise<void> {
   const label = BACKLOG_JOB_LABELS[kind];
   if (outcome.kind !== 'skipped') {
-    // Also guards against a same-day duplicate scheduled fire: isJobDue checks
-    // lastRunAt against the current local day.
-    await markScheduleRun(kind, new Date()).catch((err) =>
+    // Also guards against a duplicate scheduled fire (see isJobDue). ci_watch is
+    // timed from its start, so a slow manual run must not push the next one back.
+    const ranAt = kind === 'ci_watch' && startedAtMs ? new Date(startedAtMs) : new Date();
+    await markScheduleRun(kind, ranAt).catch((err) =>
       log.warn({ err, kind }, 'Failed to record manual run in lastRunAt'),
     );
   }
@@ -186,12 +189,12 @@ export async function runBacklogJobNow(
       log.info({ kind, tookMs }, `Backlog job ran ${Math.round(tookMs / 100) / 10}s`);
     }
     if (source === 'manual') {
-      await recordManualRunOutcome(kind, { kind: 'success', count });
+      await recordManualRunOutcome(kind, { kind: 'success', count }, startedAtMs);
     }
     return count;
   } catch (err) {
     if (source === 'manual') {
-      await recordManualRunOutcome(kind, { kind: 'failure', error: err });
+      await recordManualRunOutcome(kind, { kind: 'failure', error: err }, startedAtMs);
     }
     throw err;
   } finally {
@@ -200,7 +203,7 @@ export async function runBacklogJobNow(
   }
 }
 
-/** One poll: fire any job whose configured time has arrived and hasn't run today. */
+/** One poll: start at most one job that isJobDue reports as due. */
 async function tick(): Promise<void> {
   const now = new Date();
   let schedules;
@@ -218,7 +221,7 @@ async function tick(): Promise<void> {
   // `since` cursor for health_check so only new log entries are processed.
   const prevLastRunAt = s.lastRunAt ?? undefined;
 
-  // Claim the daily slot up front (persisted) so the next tick won't re-fire
+  // Claim the slot up front (persisted) so the next tick won't re-fire
   // even if the job runs longer than the poll interval or the server restarts.
   await markScheduleRun(s.kind, now).catch((err) =>
     log.warn({ err, kind: s.kind }, 'Failed to record run start'),

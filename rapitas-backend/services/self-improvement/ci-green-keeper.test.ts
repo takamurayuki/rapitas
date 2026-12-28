@@ -4,7 +4,7 @@
  * Unit tests for the pure latest-per-workflow failure picker. The gh-CLI /
  * prisma shell (runCiWatch) is exercised operationally via the backlog job.
  */
-import { afterAll, beforeEach, describe, it, expect, mock } from 'bun:test';
+import { afterAll, beforeEach, describe, it, expect, mock, setSystemTime } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -383,6 +383,15 @@ describe('runCiWatchWith (real SQLite + real submitConcern)', () => {
     const filed = (await tasks()).filter((t) => t.title === redTitle);
     expect(filed).toHaveLength(1);
     expect(filed[0]).toMatchObject({ themeId, autoCreatedFromBacklog: true, status: 'todo' });
+  });
+
+  it('前回の開始から55分たてば定期実行の入口から見回る', async () => {
+    // 正午に固定する。0時台だと1日1回の判定でも「翌日」扱いで通ってしまう。
+    setSystemTime(new Date(2026, 11, 28, 12, 0, 0));
+    const gh = await fireScheduledCiWatch(db, new Date(2026, 11, 28, 11, 5, 0)).finally(() =>
+      setSystemTime(),
+    );
+    expect(gh[0]).toContain(' run list ');
   });
 
   it('同じワークフローの未完了の赤タスクがあれば作らない', async () => {

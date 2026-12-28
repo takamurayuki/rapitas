@@ -80,6 +80,51 @@ describe('isJobDue', () => {
   });
 });
 
+describe('ci_watch の経過時間判定', () => {
+  const LAST_RUN = new Date(2024, 0, 15, 12, 0, 0);
+  const after = (min: number, sec = 0) => new Date(2024, 0, 15, 12, min, sec);
+  const ciWatch = (over: Partial<BacklogScheduleConfig> = {}) =>
+    makeSchedule({ kind: 'ci_watch', hour: 7, lastRunAt: LAST_RUN, ...over });
+
+  it('ci_watch は実行記録が無ければ設定時刻前でも対象になる', () => {
+    expect(isJobDue(ciWatch({ hour: 23, lastRunAt: null }), LAST_RUN)).toBe(true);
+  });
+
+  it('ci_watch は前回の開始から54分59秒では対象外で55分ちょうどで対象になる', () => {
+    expect(isJobDue(ciWatch(), after(54, 59))).toBe(false);
+    expect(isJobDue(ciWatch(), after(55))).toBe(true);
+  });
+
+  it('ci_watch は頻度・曜日・時刻の設定に関係なく経過時間で判定する', () => {
+    // 2024-01-15 は月曜。weekly・別曜日・時刻前のどれも効かない。
+    const weekly = ciWatch({ frequency: 'weekly', weekday: 5, hour: 23 });
+    expect(isJobDue(weekly, after(54, 59))).toBe(false);
+    expect(isJobDue(weekly, after(55))).toBe(true);
+  });
+
+  it('無効な ci_watch は55分を過ぎても対象にならない', () => {
+    expect(isJobDue(ciWatch({ enabled: false }), after(55))).toBe(false);
+  });
+
+  it('先に4件が due でも ci_watch の開始間隔は60分以下になる', () => {
+    const ahead = (['innovation', 'vuln_scan', 'health_check', 'loop_review'] as const).map(
+      (kind) => makeSchedule({ kind, hour: 0 }),
+    );
+    const schedules = [...ahead, ciWatch()];
+    // 55分に1秒足りない tick を引いた、最も遅い場合。
+    let now = after(54, 59);
+    let started: string | undefined;
+    for (let i = 0; i < 10 && started !== 'ci_watch'; i++) {
+      now = new Date(now.getTime() + 60_000);
+      const { start } = pickDueJob(schedules, now, () => false);
+      if (start) start.lastRunAt = now;
+      started = start?.kind;
+    }
+    expect(started).toBe('ci_watch');
+    expect(now).toEqual(after(59, 59));
+  });
+});
+
 describe('normalizeJobKind', () => {
   it('accepts known kinds', () => {
     expect(normalizeJobKind('innovation')).toBe('innovation');
