@@ -22,7 +22,7 @@
         },
         "ci_watch": {
           "label": "CI watch (mainline)",
-          "desc": "Checks each project's latest mainline CI runs and auto-files a concern (with failing job/step names) for every red workflow - the guardian that keeps mainline CI from rotting, separate from the PR-level CI repair loop."
+          "desc": "Checks each project's latest mainline CI runs about every hour, auto-files a concern (with failing job/step names) for every red workflow and creates a fix task (none while an unfinished one exists for that workflow). The frequency, weekday and hour settings do not apply to this job."
         },
         "security_alert_tasks": {
           "label": "Security alert tasks",

@@ -14,11 +14,25 @@
  * 6.4 KB — PR #915 then failed at 500.7 KB by adding one page. Every feature
  * adds strings to BOTH catalogs, so the eager chunk grew at twice the rate of
  * the feature work.
+ *
+ * Also renders the backlog settings screen against the shipped catalogs, to
+ * check that what it says about ci_watch reaches the user.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { createElement } from 'react';
+import { NextIntlClientProvider } from 'next-intl';
 import { readFileSync, statSync } from 'fs';
 import { join } from 'path';
+import BacklogSettingsClient from '@/app/backlog/settings/_components/BacklogSettingsClient';
 import { defaultLocale, locales } from '@/i18n/config';
+
+vi.mock('@/components/ui/toast/ToastContainer', () => ({
+  useToast: () => ({ showToast: vi.fn() }),
+}));
+vi.mock('@/app/backlog/settings/_components/ProjectOverridesSection', () => ({
+  default: () => null,
+}));
 
 const root = join(__dirname, '..', '..');
 const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
@@ -75,5 +89,30 @@ describe('full message catalogs stay out of the eager bundle', () => {
     expect(sizeKb('messages/fragments/ja/05-task.json')).toBeLessThan(
       sizeKb('messages/ja.json') / 2,
     );
+  });
+});
+
+describe('backlog settings screen', () => {
+  it.each([
+    ['ja', /約1時間ごと.*頻度・曜日・時刻の設定は使われません/],
+    ['en', /about every hour.*settings do not apply/],
+  ])('%s: the ci_watch row says it runs hourly', async (locale, expected) => {
+    const schedule = { kind: 'ci_watch', enabled: true, frequency: 'daily', hour: 7, weekday: 1 };
+    const body = { schedules: [{ ...schedule, lastRunAt: null }] };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => body })),
+    );
+    const messages = JSON.parse(read(`messages/${locale}.json`));
+
+    // Children go in props because the provider's type requires them there.
+    const children = createElement(BacklogSettingsClient);
+    const props = { locale, messages, timeZone: 'Asia/Tokyo', children };
+
+    const view = render(createElement(NextIntlClientProvider, props));
+
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+    view.unmount();
+    vi.unstubAllGlobals();
   });
 });

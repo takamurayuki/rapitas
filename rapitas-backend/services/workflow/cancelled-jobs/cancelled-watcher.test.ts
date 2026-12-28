@@ -21,6 +21,7 @@ const link = (jobId: number) => `https://github.com/o/r/actions/runs/777/job/${j
 let checksFixture: FixtureCheck[] = [];
 let rerunFailure: string | null = null;
 let jobsFixture: Array<{ databaseId: number; steps: unknown[] }> = [];
+let runAttempt = 1;
 const execCalls: string[] = [];
 
 type ExecCallback = (err: Error | null, result?: { stdout: string; stderr: string }) => void;
@@ -31,7 +32,9 @@ const execMock = mock((cmd: string, optsOrCb: unknown, cb?: ExecCallback) => {
     callback(Object.assign(new Error('Command failed'), { stderr: rerunFailure }));
     return;
   }
-  const stdout = cmd.includes('--json jobs') ? JSON.stringify({ jobs: jobsFixture }) : '[]';
+  const stdout = cmd.includes('--json jobs')
+    ? JSON.stringify({ jobs: jobsFixture, attempt: runAttempt })
+    : '[]';
   callback(null, { stdout, stderr: '' });
 });
 mock.module('node:child_process', () => ({ exec: execMock, execFile: execMock }));
@@ -116,6 +119,7 @@ mock.module('../../../utils/database/fail-closed-count', () => ({
 }));
 
 const { AutoMergeWatcher } = await import('../auto-merge-watcher');
+const { processCandidate } = await import('../auto-merge/process-candidate');
 
 const candidate = {
   taskId: 1672,
@@ -149,6 +153,7 @@ beforeEach(() => {
   jobsFixture = [{ databaseId: 1, steps: [] }];
   rerunFailure = null;
   priorReruns = 0;
+  runAttempt = 1;
 });
 
 describe('cancelled checks while the run is unfinished', () => {
@@ -201,5 +206,26 @@ describe('cancelled jobs that never ran a step', () => {
     await tick();
     expect(mockAttemptCiRepair.mock.calls[0]?.[1]).toEqual([LINT]);
     expect(mockSelfVerifyMiss).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Task 2348: through process-candidate's cancelled branch, a job that never got a
+// runner is re-run on the run's first attempt only.
+const step = () => processCandidate(candidate, new Set([MAC, LINT]));
+describe('the run attempt bounds the re-run of step-less jobs', () => {
+  test('runner が付かない取り消しは1回やり直す', async () => {
+    expect(await step()).toBe('hold');
+    expect(reruns()).toBe(1);
+    expect(transitions.map((t) => t.cause)).toEqual(['auto_merge_cancelled_rerun']);
+    expect(mockAttemptCiRepair).not.toHaveBeenCalled();
+  });
+
+  test('手順0の取り消しは2回目をやり直さず知らせる', async () => {
+    runAttempt = 2;
+    expect(await step()).toBe('hold');
+    expect(reruns()).toBe(0);
+    expect(transitions).toEqual([]);
+    expect(notifications.map((n) => n.type)).toEqual(['auto_merge_runner_unavailable']);
+    expect(mockAttemptCiRepair).not.toHaveBeenCalled();
   });
 });

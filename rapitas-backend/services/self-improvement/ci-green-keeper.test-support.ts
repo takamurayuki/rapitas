@@ -57,10 +57,11 @@ mock.module('../workflow/guard-incident-filer', () => ({
  * job it starts.
  *
  * @param db - Test database / テスト用DB
+ * @param lastRunAt - Previous ci_watch start; omitted means never run / 前回の開始時刻
  * @returns gh commands the watch ran / 実行されたghコマンド
  * @throws When no ci_watch job finishes / ジョブが終わらない場合
  */
-export async function fireScheduledCiWatch(db: PrismaClient): Promise<string[]> {
+export async function fireScheduledCiWatch(db: PrismaClient, lastRunAt?: Date): Promise<string[]> {
   const { startBacklogScheduler, stopBacklogScheduler } =
     await import('../scheduling/backlog-scheduler');
   const { BACKLOG_JOB_KINDS } = await import('../scheduling/backlog-schedule-service');
@@ -72,6 +73,7 @@ export async function fireScheduledCiWatch(db: PrismaClient): Promise<string[]> 
       frequency: 'daily',
       hour: 0,
       weekday: 1,
+      lastRunAt: kind === 'ci_watch' ? lastRunAt : null,
     })),
   });
   commands.length = 0;
