@@ -22,6 +22,9 @@ export interface FailedNames {
   ambiguous: boolean;
 }
 
+/** Present only on a failed run that may be compared with another version. */
+export type Comparison = { kind: 'item-names'; names: string[] } | { kind: 'bun-load-error' };
+
 /** A run whose failed item list cannot be confirmed complete: none of it is used. */
 export const UNCOMPARABLE: FailedNames = { names: [], ambiguous: true };
 

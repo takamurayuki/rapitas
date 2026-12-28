@@ -7,25 +7,29 @@
  */
 import { existsSync } from 'fs';
 import { join } from 'path';
+import type { Comparison } from './failed-item-names';
 import type { MeasuredFileResult } from './test-triage-measured';
 
 /** Baseline comparison of the currently-failing files. */
 export interface BaselineComparison {
   /** Files whose failure reproduced in both baseline runs. */
   baselineFailing: Set<string>;
-  /** Files whose baseline runs disagreed or whose item names cannot be compared. */
+  /** Files whose baseline runs disagreed or with a run that may not be compared. */
   unattributed: string[];
 }
 
-/**
- * True when every currently-failing item path is among the baseline's, matched
- * exactly. A named failure never matches an unnamed one.
- */
-function covers(current: MeasuredFileResult, baseline: MeasuredFileResult): boolean {
-  const now = current.failedNames ?? [];
-  const before = new Set(baseline.failedNames);
-  if (now.length === 0 || before.size === 0) return now.length === before.size;
-  return now.every((name) => before.has(name));
+/** The mark of a run; an empty name list counts as none (`every` would accept it). */
+function markOf(result: MeasuredFileResult): Comparison | undefined {
+  const mark = result.comparison;
+  return mark?.kind === 'item-names' && mark.names.length === 0 ? undefined : mark;
+}
+
+/** Load errors match each other; named failures need every current path, matched exactly. */
+function matches(current: Comparison, baseline: Comparison): boolean {
+  if (current.kind === 'bun-load-error') return baseline.kind === 'bun-load-error';
+  if (baseline.kind !== 'item-names') return false;
+  const before = new Set(baseline.names);
+  return current.names.every((name) => before.has(name));
 }
 
 /**
@@ -50,19 +54,16 @@ export async function compareWithBaseline(
     const first = await measure(file, baselineRoot);
     // Passing before the change decides it without any name: a new failure.
     if (!first.failed) continue;
-    if (current.ambiguousNames || first.ambiguousNames) {
+    const now = markOf(current);
+    const before = markOf(first);
+    if (!now || !before) {
       unattributed.push(file);
       continue;
     }
-    if (!covers(current, first)) continue;
-    // Matching unnamed failures count only when every run is a confirmed Bun load error.
-    if (current.unnamedUnconfirmed || first.unnamedUnconfirmed) {
-      unattributed.push(file);
-      continue;
-    }
+    if (!matches(now, before)) continue;
     const second = await measure(file, baselineRoot);
-    const usable = second.failed && !second.ambiguousNames && !second.unnamedUnconfirmed;
-    if (usable && covers(current, second)) baselineFailing.add(file);
+    const again = second.failed ? markOf(second) : undefined;
+    if (again && matches(now, again)) baselineFailing.add(file);
     else unattributed.push(file);
   }
   return { baselineFailing, unattributed };

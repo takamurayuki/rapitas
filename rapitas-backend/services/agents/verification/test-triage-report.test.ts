@@ -80,7 +80,11 @@ describe('buildTriagedTestCheck — baseline runs disagreed (task 2361)', () => 
   test('rows 2 and 6 carry no preExistingFailures from a real triage', async () => {
     const main = mkdtempSync(join(tmpdir(), 'rapitas-t2361-report-'));
     try {
-      for (const failedNames of [['A'], undefined]) {
+      const marks = [
+        { kind: 'item-names' as const, names: ['A'] },
+        { kind: 'bun-load-error' as const },
+      ];
+      for (const comparison of marks) {
         let baselineRuns = 0;
         const triage = await triageTestFailures('/w', '/w', ['a.test.ts'], {
           resolveBaseCommitFn: () => Promise.resolve('abc123'),
@@ -95,10 +99,11 @@ describe('buildTriagedTestCheck — baseline runs disagreed (task 2361)', () => 
           measureFileFn: (_file, root) => {
             // runs: current fails, baseline fails once, then passes
             const failed = root === '/w' || ++baselineRuns === 1;
-            return Promise.resolve({ failed, failedNames });
+            return Promise.resolve({ failed, comparison });
           },
         });
         const check = buildTriagedTestCheck({ ...base, triage });
+        expect(baselineRuns).toBe(2);
         expect(check.preExistingFailures).toBeUndefined();
         expect(check.indeterminate).toBe(true);
       }

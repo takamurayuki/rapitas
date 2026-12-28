@@ -9,7 +9,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
-import { UNCOMPARABLE, type FailedNames } from './failed-item-names';
+import type { Comparison, FailedNames } from './failed-item-names';
 import {
   isNodeTestCommand,
   parseNodeTapFailures,
@@ -38,12 +38,8 @@ interface MeasuredRun {
   passedCount?: number;
   failedCount?: number;
   unreadableReason?: string;
-  /** Failed test items; set only for a failed run whose report named some. */
-  failedNames?: string[];
-  /** Set on a failed run whose item names cannot be compared between versions. */
-  ambiguousNames?: true;
-  /** Set on a failed run with no item name that is not a confirmed Bun load error. */
-  unnamedUnconfirmed?: true;
+  /** Set only on a failed run that may be compared with another version. */
+  comparison?: Comparison;
 }
 
 const REPORT_FILES: Record<MeasuredRunner, string> = {
@@ -86,16 +82,15 @@ export function withReporter(command: string, runner: MeasuredRunner, outFile: s
     : `${command} --reporter=default --reporter=json --outputFile.json=${shellPath(outFile)}`;
 }
 
-/** Item names are only meaningful for a failed run. */
-function named(
+/** The only place a run is marked as comparable; an unmarked run is never pre-existing. */
+function comparisonOf(
   res: MeasuredCmdResult,
-  { names, ambiguous }: FailedNames,
-): Pick<MeasuredRun, 'failedNames' | 'ambiguousNames' | 'unnamedUnconfirmed'> {
-  if (res.code === 0) return {};
-  if (ambiguous) {
-    return { ...(names.length ? { failedNames: names } : {}), ambiguousNames: true };
-  }
-  return names.length ? { failedNames: names } : { unnamedUnconfirmed: true };
+  evidence: FailedNames | 'bun-load-error',
+): Pick<MeasuredRun, 'comparison'> {
+  if (res.code === 0 || res.code === 124) return {};
+  if (evidence === 'bun-load-error') return { comparison: { kind: 'bun-load-error' } };
+  const { names, ambiguous } = evidence;
+  return ambiguous || names.length === 0 ? {} : { comparison: { kind: 'item-names', names } };
 }
 
 /**
@@ -121,15 +116,11 @@ export async function runMeasuredTest(
     // A project's own script takes no reporter; its console summary may still prove a count.
     const res = await run(command, cwd, timeoutMs);
     const passedCount = res.code === 0 ? parseNodeSuiteSummary(res.stdout) : undefined;
-    return passedCount === undefined
-      ? { res, ...named(res, UNCOMPARABLE) }
-      : { res, passedCount, failedCount: 0 };
+    return passedCount === undefined ? { res } : { res, passedCount, failedCount: 0 };
   }
   // Only node runs fail on a missing count, so only they carry the reason.
   const unread = (res: MeasuredCmdResult, reason: string): MeasuredRun =>
-    runner === 'node'
-      ? { res, unreadableReason: reason, ...named(res, UNCOMPARABLE) }
-      : { res, ...named(res, UNCOMPARABLE) };
+    runner === 'node' ? { res, unreadableReason: reason } : { res };
   let dir: string | undefined;
   try {
     dir = mkdtempSync(join(tmpdir(), 'rapitas-verify-test-'));
@@ -160,7 +151,7 @@ export async function runMeasuredTest(
           'passed' in tap
             ? { res, passedCount: tap.passed, failedCount: tap.failed }
             : unread(res, tap.reason);
-        return { ...measured, ...named(res, parseNodeTapFailures(raw, cwd, selected[0]!)) };
+        return { ...measured, ...comparisonOf(res, parseNodeTapFailures(raw, cwd, selected[0]!)) };
       }
       const report = readReport(runner, raw);
       const canonical = (file: string) => resolve(cwd, file.replace(/\\/g, '/'));
@@ -170,11 +161,12 @@ export async function runMeasuredTest(
         res,
         passedCount: complete ? report?.passed : undefined,
         failedCount: complete ? report?.failed : undefined,
-        ...named(res, readFailedNames(runner, raw, cwd, selected[0] ?? '')),
+        ...comparisonOf(res, readFailedNames(runner, raw, cwd, selected[0] ?? '')),
       };
     } catch {
-      // A confirmed Bun load error has no item at all, so it compares as unnamed.
-      if (runner === 'bun' && !existsSync(outFile) && isBunLoadError(res.stderr)) return { res };
+      if (runner === 'bun' && !existsSync(outFile) && isBunLoadError(res.stderr)) {
+        return { res, ...comparisonOf(res, 'bun-load-error') };
+      }
       return unread(res, 'no report was written');
     }
   } finally {

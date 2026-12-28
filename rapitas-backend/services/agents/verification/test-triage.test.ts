@@ -229,8 +229,11 @@ describe('triageTestFailures — the baseline is run twice (task 2361)', () => {
 
   const PASS: MeasuredFileResult = { failed: false, passedCount: 1 };
   const TIMEOUT: MeasuredFileResult = { failed: false, unreadableReason: 'the run timed out' };
-  const fail = (...failedNames: string[]): MeasuredFileResult =>
-    failedNames.length ? { failed: true, failedNames } : { failed: true };
+  /** A comparable failed run: named items, or a confirmed Bun load error. */
+  const fail = (...names: string[]): MeasuredFileResult => ({
+    failed: true,
+    comparison: names.length ? { kind: 'item-names', names } : { kind: 'bun-load-error' },
+  });
 
   /** Runs each file once "now" and then against the queued baseline results. */
   async function run(
@@ -276,6 +279,44 @@ describe('triageTestFailures — the baseline is run twice (task 2361)', () => {
     const got = await one(now, base === null ? null : [...base]);
     expect(got.result).toEqual(expected as never);
     expect(got.baselineRuns).toBe(runs);
+  });
+
+  const marked: MeasuredFileResult = {
+    failed: true,
+    comparison: { kind: 'item-names', names: ['A'] },
+  };
+  const unmarked: MeasuredFileResult = { failed: true };
+  const emptyNames: MeasuredFileResult = {
+    failed: true,
+    comparison: { kind: 'item-names', names: [] },
+  };
+
+  // Task 2361: without an explicit mark on all three runs nothing is pre-existing.
+  test.each<[string, string, MeasuredFileResult, MeasuredFileResult[]]>([
+    ['no-mark', 'a.test.ts', unmarked, [unmarked, unmarked]],
+    ['empty-names', 'a.test.ts', emptyNames, [emptyNames, emptyNames]],
+    ['current-unmarked', 'a.test.ts', unmarked, [marked, marked]],
+    ['first-unmarked', 'a.test.ts', marked, [unmarked, marked]],
+    ['second-unmarked', 'a.test.ts', marked, [marked, unmarked]],
+    ['non-bun-boolean-only', 'a.test.cjs', unmarked, [unmarked, unmarked]],
+  ])('%s is indeterminate', async (_name, file, now, base) => {
+    expect((await run({ [file]: { now, base: [...base] } })).result).toBeNull();
+  });
+
+  test('real-boolean-only is indeterminate', async () => {
+    const result = await triageTestFailures('/w', '/w', ['a.test.ts'], {
+      resolveBaseCommitFn: () => Promise.resolve('abc123'),
+      getMainRepoRootFn: () => Promise.resolve(main),
+      createWorktreeFn: (_root, dir) => {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'a.test.ts'), '');
+        return Promise.resolve(true);
+      },
+      setupWorktreeFn: () => Promise.resolve(true),
+      removeWorktreeFn: () => Promise.resolve(),
+      isTestFileFailingFn: () => Promise.resolve(true),
+    });
+    expect(result).toBeNull();
   });
 
   test('a current item missing from the baseline is a new failure', async () => {
@@ -353,11 +394,9 @@ describe('triageTestFailures — the baseline is run twice (task 2361)', () => {
   /** A failed run as the real TAP reader reports it. */
   const measured = (entries: Entry[]): MeasuredFileResult => {
     const read = names(entries);
-    return {
-      failed: true,
-      ...(read.names.length ? { failedNames: read.names } : {}),
-      ...(read.ambiguous ? { ambiguousNames: true } : {}),
-    };
+    return read.ambiguous || read.names.length === 0
+      ? { failed: true }
+      : { failed: true, comparison: { kind: 'item-names', names: read.names } };
   };
   const plain = measured([ownA]);
   const twice = measured([ownA, ['A', 'pass']]);

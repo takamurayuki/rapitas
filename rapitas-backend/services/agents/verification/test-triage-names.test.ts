@@ -185,15 +185,14 @@ describe('failed item names (task 2361)', () => {
       );
     try {
       const single = await vitestRun('failed');
-      expect(single.failedNames).toEqual(['["s","x"]']);
-      expect(single.ambiguousNames).toBeUndefined();
-      expect((await vitestRun('failed', 'passed')).ambiguousNames).toBe(true);
+      expect(single.comparison).toEqual({ kind: 'item-names', names: ['["s","x"]'] });
+      expect((await vitestRun('failed', 'passed')).comparison).toBeUndefined();
       const node = await measured(
         'node --test "a.test.cjs"',
         /destination="([^"]+report\.tap)"/,
         tap('not ok 1 - y\n', 1, 1),
       );
-      expect(node.failedNames).toEqual(['["y"]']);
+      expect(node.comparison).toEqual({ kind: 'item-names', names: ['["y"]'] });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -202,23 +201,23 @@ describe('failed item names (task 2361)', () => {
   test('failed names are read from a real node --test run', async () => {
     const dir = root();
     try {
-      writeFileSync(
-        join(dir, 'a.test.cjs'),
-        "const { describe, test } = require('node:test');\ndescribe('s', () => { test('x #1', () => { throw new Error('boom'); }); test('a.test.cjs', () => { throw new Error('same name'); }); });\n",
-      );
+      const source = (second: string) =>
+        `const { describe, test } = require('node:test');\ndescribe('s', () => { test('x #1', () => { throw new Error('boom'); }); test('${second}', () => { throw new Error('two'); }); });\n`;
+      writeFileSync(join(dir, 'a.test.cjs'), source('y'));
       const result = await measureTestFile('a.test.cjs', dir);
       // node escapes `#` in TAP; the key only has to be stable between the two versions
-      expect(result.failedNames).toEqual([
-        JSON.stringify(['s', 'x \\#1']),
-        JSON.stringify(['s', 'a.test.cjs']),
-      ]);
-      expect(result.ambiguousNames).toBe(true);
+      expect(result.comparison).toEqual({
+        kind: 'item-names',
+        names: [JSON.stringify(['s', 'x \\#1']), JSON.stringify(['s', 'y'])],
+      });
+      // an item named as the file leaves the whole run unmarked
+      writeFileSync(join(dir, 'a.test.cjs'), source('a.test.cjs'));
+      expect((await measureTestFile('a.test.cjs', dir)).comparison).toBeUndefined();
       // a load error is the file's own entry, which is not a test item
       writeFileSync(join(dir, 'a.test.cjs'), "require('node:test'); require('./no-such');\n");
       const broken = await measureTestFile('a.test.cjs', dir);
       expect(broken.failed).toBe(true);
-      expect(broken.failedNames).toBeUndefined();
-      expect(broken.ambiguousNames).toBeUndefined();
+      expect(broken.comparison).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -291,11 +290,7 @@ describe('failed item names (task 2361)', () => {
           return Promise.resolve(true);
         },
         measureFileFn: (_file, at): Promise<MeasuredFileResult> =>
-          Promise.resolve(
-            at === '/w'
-              ? { failed: true, failedNames: ['A'], ambiguousNames: true }
-              : { failed: false, passedCount: 1 },
-          ),
+          Promise.resolve(at === '/w' ? { failed: true } : { failed: false, passedCount: 1 }),
       });
       expect(triage?.newFailures).toEqual(['a.test.ts']);
     } finally {
@@ -394,8 +389,8 @@ describe('failed item names (task 2361)', () => {
     expect(await realTriage(broken, broken, 'a.test.cjs')).toBeNull();
     const named =
       "const { test } = require('node:test'); test('A', () => { throw new Error('x'); });\n";
-    // one side named, the other not, stays a mismatch
-    expect((await realTriage(broken, named, 'a.test.cjs'))?.newFailures).toEqual(['a.test.cjs']);
+    // the current run carries no mark, so it is not compared at all
+    expect(await realTriage(broken, named, 'a.test.cjs')).toBeNull();
   }, 60_000);
 
   test('an unnamed failure read from a report is never pre-existing', async () => {
@@ -412,7 +407,7 @@ describe('failed item names (task 2361)', () => {
         );
         return Promise.resolve({ code: 1, stdout: '', stderr: '' });
       });
-      expect(vitestLoad.unnamedUnconfirmed).toBe(true);
+      expect(vitestLoad.comparison).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -459,7 +454,7 @@ describe('failed item names (task 2361)', () => {
           measureFileFn: (_file: string, at: string) =>
             Promise.resolve({
               failed: at === project || ++baselineRuns === 1,
-              failedNames: ['A'],
+              comparison: { kind: 'item-names' as const, names: ['A'] },
             }),
         },
       };

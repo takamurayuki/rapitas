@@ -77,7 +77,7 @@ export interface TriageResult {
 export interface TriageRunnerOpts {
   resolveBaseCommitFn?: (workdir: string) => Promise<string | null>;
   getMainRepoRootFn?: (workdir: string) => Promise<string | null>;
-  /** Failure-only runner (no count); used when `measureFileFn` is absent. */
+  /** Failure-only runner (no count, no comparison mark: never pre-existing); used when `measureFileFn` is absent. */
   isTestFileFailingFn?: (file: string, projectRoot: string) => Promise<boolean>;
   /** Measured single-file runner: failure plus passed count. */
   measureFileFn?: (file: string, projectRoot: string) => Promise<MeasuredFileResult>;
