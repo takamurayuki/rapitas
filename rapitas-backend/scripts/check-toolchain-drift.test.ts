@@ -7,6 +7,8 @@
  * 捕まえるべきものを捕まえ、捕まえてはいけないものを見逃すことの両方を固定する。
  */
 import { describe, test, expect } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { findToolchainViolations, findUnfrozenInstalls } from './check-toolchain-drift';
 
 const TC = { bun: '1.3.13', pnpm: '10.34.9', node: '24' };
@@ -196,5 +198,77 @@ describe('frozen install — 見逃すべきもの', () => {
 
   test('lockfile 更新ジョブは対象外（再解決がその目的）', () => {
     expect(checkFrozen('        run: bun install\n', 'update-lockfiles.yml')).toHaveLength(0);
+  });
+});
+
+// NOTE: setup-bun v1 downloads Bun from bun.sh, which returned 502 long enough to
+// cancel Quick Build Check at its 15-minute limit (PR #2373). v2 jobs kept passing.
+const SETUP_BUN_V1_SHA = 'f4d14e03ff726c06358e5557344e1da148b56cf7';
+const WORKFLOWS_DIR = join(import.meta.dir, '..', '..', '.github', 'workflows');
+
+/** Collect every setup-bun `uses:` line of a workflow and whether it is pinned below v2. */
+function findSetupBunRefs(content: string) {
+  return content.split(/\r?\n/).flatMap((raw, index) => {
+    const line = raw.trim();
+    if (line.startsWith('#')) return [];
+    const match = line.match(/oven-sh\/setup-bun@(\S+)(?:\s+#\s*v(\d+))?/);
+    if (!match) return [];
+    const ref = match[1]!;
+    // An unreadable major counts as old: a bare SHA cannot be shown to be v2+.
+    const major = Number(match[2] ?? ref.match(/^v(\d+)/)?.[1] ?? 0);
+    return [{ line: index + 1, outdated: major < 2 || ref === SETUP_BUN_V1_SHA }];
+  });
+}
+
+/** Read the setup-bun references of all workflow files in a directory. */
+function readSetupBunRefs(dir: string) {
+  return readdirSync(dir)
+    .filter((file) => /\.ya?ml$/.test(file))
+    .flatMap((file) =>
+      findSetupBunRefs(readFileSync(join(dir, file), 'utf8')).map((ref) => ({ file, ...ref })),
+    );
+}
+
+/** List `file:line` of the outdated references. */
+function outdatedLocations(refs: { file: string; line: number; outdated: boolean }[]) {
+  return refs.filter((ref) => ref.outdated).map((ref) => `${ref.file}:${ref.line}`);
+}
+
+describe('setup-bun の固定先', () => {
+  test('実ワークフローに setup-bun v1 固定が残っていないこと', () => {
+    expect(outdatedLocations(readSetupBunRefs(WORKFLOWS_DIR))).toEqual([]);
+    // CRLF checkouts must yield the same line numbers and verdicts as LF ones.
+    expect(findSetupBunRefs('a\r\n  uses: oven-sh/setup-bun@v1\r\n')).toEqual([
+      { line: 2, outdated: true },
+    ]);
+  });
+
+  test('実ワークフローの setup-bun 参照を読めていること', () => {
+    expect(readSetupBunRefs(WORKFLOWS_DIR).length).toBeGreaterThan(0);
+    expect(() => readSetupBunRefs(join(WORKFLOWS_DIR, 'missing'))).toThrow();
+  });
+
+  test.each([
+    [`uses: oven-sh/setup-bun@${SETUP_BUN_V1_SHA} # v1`],
+    ['uses: oven-sh/setup-bun@v1'],
+    ['uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'],
+    [`uses: oven-sh/setup-bun@${SETUP_BUN_V1_SHA} # v2`],
+  ])('v1 と major 不明の参照は違反: %s', (line) => {
+    expect(findSetupBunRefs(line)).toEqual([{ line: 1, outdated: true }]);
+  });
+
+  test.each([
+    ['uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2'],
+    ['uses: oven-sh/setup-bun@v2'],
+    ['uses: oven-sh/setup-bun@1111111111111111111111111111111111111111 # v2.0.2'],
+    ['uses: oven-sh/setup-bun@1111111111111111111111111111111111111111 # v3'],
+  ])('v2 以降の参照は通ること: %s', (line) => {
+    expect(findSetupBunRefs(line)).toEqual([{ line: 1, outdated: false }]);
+  });
+
+  test('コメント行と無関係な行は対象外', () => {
+    expect(
+      findSetupBunRefs('  # uses: oven-sh/setup-bun@v1\nuses: actions/setup-node@v1\n'),
+    ).toEqual([]);
   });
 });
