@@ -11,6 +11,7 @@ import {
   HelpCircle,
   AlertTriangle,
   Hourglass,
+  CircleAlert,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -20,6 +21,7 @@ import {
   type VerifyReviewState,
 } from './viewer/verify-review';
 import {
+  MERGE_STOPPED_TONE,
   POST_VERIFY_TABLE,
   postVerifyLabelKey,
   postVerifyTooltipKey,
@@ -193,10 +195,15 @@ export default function WorkflowStatusIndicator({
   // The working mark (hourglass, blue) only while the state is running; a finished
   // one (PR made, merge manual) keeps the status colors with its own word.
   const working = after ? POST_VERIFY_TABLE[after].running : !!review;
-  const Icon = working ? Hourglass : isLightweightImplement ? Code : config.icon;
+  const stopped = after === 'auto_merge_stopped';
+  const idleIcon = stopped ? CircleAlert : isLightweightImplement ? Code : config.icon;
+  const idleTone = stopped
+    ? MERGE_STOPPED_TONE.pill
+    : `${config.bgColor} ${config.color} ${config.borderColor}`;
+  const Icon = working ? Hourglass : idleIcon;
   const tone = working
     ? VERIFY_REVIEW_TONE[after ? 'checking' : (review as VerifyReviewState)].pill
-    : `${config.bgColor} ${config.color} ${config.borderColor}`;
+    : idleTone;
   const sizeClasses = size === 'sm' ? 'text-xs px-2 py-0.5 gap-1' : 'text-sm px-3 py-1 gap-1.5';
   const iconSize = size === 'sm' ? 'w-3 h-3' : 'w-4 h-4';
 

@@ -4572,7 +4572,9 @@
       "done": "完了",
       "doneTooltip": "検証のあとの処理まで終わりました",
       "done_manual_commit": "自動の処理は完了（コミット・PR は設定でオフ）",
-      "done_manual_commitTooltip": "自動コミット・自動の PR 作成が設定でオフのため、検証のあとの自動の処理はありません"
+      "done_manual_commitTooltip": "自動コミット・自動の PR 作成が設定でオフのため、検証のあとの自動の処理はありません",
+      "auto_merge_stopped": "自動マージ保留",
+      "auto_merge_stoppedTooltip": "自動マージが止まっています"
     },
     "verifyReview": {
       "pending": "差分レビュー中",

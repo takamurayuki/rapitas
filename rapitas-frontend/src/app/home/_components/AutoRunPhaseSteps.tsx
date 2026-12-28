@@ -5,7 +5,7 @@
  * The phase list (調査・計画・実装・検証) and the answer-wait flag of the
  * auto-run strip, for whichever task the strip shows.
  */
-import { CheckCircle2, Circle, Hourglass } from 'lucide-react';
+import { CheckCircle2, Circle, CircleAlert, Hourglass } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import {
   POST_VERIFY_TABLE,
@@ -77,9 +77,17 @@ export function AutoRunPhaseSteps({ view }: { view: ProgressView }) {
         <span
           data-testid="post-verify-stage"
           title={t(postVerifyTooltipKey(after))}
-          className="inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap text-zinc-900 dark:text-zinc-50"
+          className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap ${
+            after === 'auto_merge_stopped'
+              ? 'text-zinc-600 dark:text-zinc-400'
+              : 'text-zinc-900 dark:text-zinc-50'
+          }`}
         >
-          <StepIcon state={POST_VERIFY_TABLE[after].running ? 'current' : 'done'} />
+          {after === 'auto_merge_stopped' ? (
+            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <StepIcon state={POST_VERIFY_TABLE[after].running ? 'current' : 'done'} />
+          )}
           {t(postVerifyLabelKey(after))}
         </span>
       )}

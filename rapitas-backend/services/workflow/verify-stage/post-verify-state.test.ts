@@ -186,6 +186,7 @@ describe('publication ownership and the delivery table (task 1875 replan)', () =
       pr_created_manual_merge: false,
       done: false,
       done_manual_commit: false,
+      auto_merge_stopped: false,
     });
   });
 

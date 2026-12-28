@@ -58,6 +58,20 @@ describe('PhaseTimelineHeader post-verify word', () => {
     expect(el?.querySelector('span')).toBeNull();
   });
 
+  it('header words a stopped merge in a neutral tone', () => {
+    const { container } = render(
+      <PhaseTimelineHeader
+        {...baseProps}
+        postVerify={{ state: 'auto_merge_stopped', running: false }}
+      />,
+    );
+    const el = container.querySelector('.bg-zinc-500\\/20');
+    expect(el?.textContent).toBe('postVerify.auto_merge_stopped');
+    expect(el?.className).not.toMatch(/amber|yellow|blue/);
+    expect(el?.querySelector('[data-testid="CircleAlert-icon"]')).not.toBeNull();
+    expect(container.querySelector('.animate-pulse')).toBeNull();
+  });
+
   it('keeps the old in-progress word without a post-verify state', () => {
     expect(badge(null)?.textContent).toBe('statusLabel.inProgress');
   });
