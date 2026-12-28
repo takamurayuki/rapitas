@@ -2,7 +2,8 @@
  * backlog-schedule-due
  *
  * The scheduler's pure timing core: whether a configured job is due at a given
- * moment, and which single due job a tick should start.
+ * moment, and which single due job a tick should start. ci_watch is judged by
+ * elapsed time alone; the other kinds follow their daily / weekly settings.
  *
  * Not responsible for running jobs, reading schedules, or persisting a run —
  * backlog-scheduler.ts owns all of that. Split out so the decisions stay
@@ -23,6 +24,9 @@ function isSameLocalDay(a: Date, b: Date): boolean {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
+// Red mainline CI must be noticed within an hour. 60 min minus one 60s poll and
+// the up to four kinds pickDueJob can start ahead of ci_watch.
+const CI_WATCH_INTERVAL_MS = 55 * 60 * 1000;
 
 /**
  * Whether a job should fire at `now`. Pure — the scheduler's testable core.
@@ -30,6 +34,9 @@ const WEEK_MS = 7 * DAY_MS;
  * The configured hour is a NOT-BEFORE, not an exact match, and a job that is
  * overdue by more than a full extra period fires immediately regardless of the
  * hour.
+ *
+ * ci_watch ignores frequency, weekday and hour: it is due 55 minutes after its
+ * last start, or at once when it has never run.
  *
  * NOTE: this used to require `now.getHours() === s.hour`, so the job only ran
  * if the 60-second poller happened to be alive during that one hour. Anything
@@ -47,6 +54,11 @@ const WEEK_MS = 7 * DAY_MS;
  */
 export function isJobDue(s: BacklogScheduleConfig, now: Date): boolean {
   if (!s.enabled) return false;
+
+  // Before the frequency branch so a stored weekly row cannot slow it down.
+  if (s.kind === 'ci_watch') {
+    return !s.lastRunAt || now.getTime() - s.lastRunAt.getTime() >= CI_WATCH_INTERVAL_MS;
+  }
 
   if (s.frequency === 'weekly') {
     // First ever run still waits for the configured weekday — without a prior
