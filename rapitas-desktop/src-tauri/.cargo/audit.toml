@@ -16,4 +16,13 @@ ignore = [
   # quick-xml >=0.41, then delete these two entries.
   "RUSTSEC-2026-0194",
   "RUSTSEC-2026-0195",
+  # RUSTSEC-2026-0724: zbus <6 can be cut off from D-Bus by a message with an
+  # unknown header field (DoS). Path: tauri-plugin-notification 2.8.1 >
+  # notify-rust > zbus 5.18; the plugin itself requires zbus ^5, so no
+  # compatible upgrade exists until tauri-apps/plugins-workspace#3792 ships.
+  # Exposure: D-Bus is the Linux notification path only; this project ships
+  # Windows binaries. Tracked by rapitas task 2344, which removes this entry.
+  # scripts/security/cargo-audit-ignore-expiry.test.cjs fails CI after the date.
+  # expires: 2027-01-31
+  "RUSTSEC-2026-0724",
 ]

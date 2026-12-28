@@ -30,6 +30,7 @@ import {
   recordRound,
   withRoundLock,
 } from './screen-mock-store';
+import { clearMockGenerating, markMockGenerating } from './screen-mock-inflight';
 
 const log = createLogger('screen-mock-settle');
 
@@ -74,6 +75,17 @@ async function readResearch(taskId: number): Promise<string | null> {
  * @returns Always true: the task is waiting for a person / 常に true（人の待ち）
  */
 export async function askScreenMock(task: MockTask, input: AskScreenMockInput): Promise<boolean> {
+  // NOTE: Marked before the generating row exists, so the stranded-round recovery
+  // (screen-mock-recovery.ts) never draws a round this process is still drawing.
+  markMockGenerating(task.id);
+  try {
+    return await drawRound(task, input);
+  } finally {
+    clearMockGenerating(task.id);
+  }
+}
+
+async function drawRound(task: MockTask, input: AskScreenMockInput): Promise<boolean> {
   const { round, fromStatus, rejections } = input;
   const base = { round, questionId: screenMockQuestionId(round), rejections };
   if (input.claim) {
