@@ -1,21 +1,44 @@
 /**
  * guard-incident-filer test
  *
- * Verifies NDJSON guard incidents become one concern per (task, kind) with a fixed dedup key.
+ * Verifies NDJSON guard incidents are handled once per (task, kind) and filed under a per-kind dedup key.
  */
-import { describe, test, expect, mock } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// The default guard-task lookup reads prisma; every case below injects its own
-// lookup, so the client must never be constructed here.
+// In-memory concern rows and task statuses, so the scenario rows below run the
+// real submitConcern dedup instead of a stand-in that never merges anything.
+type ConcernRow = { id: number; contentHash: string; sourceId: string };
+const concerns: ConcernRow[] = [];
+const taskStatuses = new Map<number, string>();
+
 mock.module('../../config/database', () => ({
-  prisma: { task: { findUnique: () => Promise.resolve(null) } },
+  prisma: {
+    knowledgeEntry: {
+      findMany: async ({ where }: { where: { contentHash: string } }) =>
+        concerns.filter((c) => c.contentHash === where.contentHash && c.sourceId !== 'resolved'),
+      create: async ({ data }: { data: Omit<ConcernRow, 'id'> }) => {
+        const row = { ...data, id: concerns.length + 1 };
+        concerns.push(row);
+        return row;
+      },
+    },
+    theme: { findMany: async () => [], findFirst: async () => null },
+    task: {
+      findUnique: async ({ where }: { where: { id: number } }) => {
+        const status = taskStatuses.get(where.id);
+        return status ? { status } : null;
+      },
+    },
+  },
   ensureDatabaseConnection: () => Promise.resolve(),
 }));
 
 const { fileGuardIncidents } = await import('./guard-incident-filer');
+const { startBacklogScheduler, stopBacklogScheduler } =
+  await import('../scheduling/backlog-scheduler');
 type GuardIncidentSubmit = import('./guard-incident-filer').GuardIncidentSubmit;
 
 function setup(lines: object[]): string {
@@ -28,7 +51,7 @@ function setup(lines: object[]): string {
 }
 
 describe('fileGuardIncidents', () => {
-  test('files one concern per task+kind with a fixed dedup key', async () => {
+  test('submits once per task+kind with a per-kind dedup key', async () => {
     const dir = setup([
       { ts: 'a', taskId: 907, kind: 'primary_mutation', command: 'cd /c/x && git pull' },
       { ts: 'b', taskId: 907, kind: 'primary_mutation', command: 'cd /c/x && git pull again' },
@@ -44,8 +67,8 @@ describe('fileGuardIncidents', () => {
     });
     expect(filed).toBe(2);
     expect(calls.map((c) => c.dedupKey).sort()).toEqual([
-      'guard-incident:907:primary_mutation',
-      'guard-incident:907:process_kill',
+      'guard-incident:primary_mutation',
+      'guard-incident:process_kill',
     ]);
     expect(calls[0].type).toBe('security');
     expect(calls[0].severity).toBe('high');
@@ -93,7 +116,7 @@ describe('fileGuardIncidents', () => {
       isGuardTask: async (id) => id === 1016,
     });
     expect(filed).toBe(1);
-    expect(calls.map((c) => c.dedupKey)).toEqual(['guard-incident:42:prisma']);
+    expect(calls.map((c) => c.dedupKey)).toEqual(['guard-incident:prisma']);
     // The self-referential key is persisted too, so a restart does not revisit it.
     expect(
       await fileGuardIncidents({
@@ -121,7 +144,7 @@ describe('fileGuardIncidents', () => {
       isGuardTask: async () => false,
     });
     expect(filed).toBe(1);
-    expect(calls.map((c) => c.dedupKey)).toEqual(['guard-incident:1078:primary_mutation']);
+    expect(calls.map((c) => c.dedupKey)).toEqual(['guard-incident:primary_mutation']);
     // Persisted like a filed key, so a restart does not reconsider it.
     expect(
       await fileGuardIncidents({
@@ -207,5 +230,136 @@ describe('fileGuardIncidents', () => {
       }),
     ).toBe(0);
     expect(await fileGuardIncidents({ dir, seen, submit: async () => ({ id: 1 }) })).toBe(1);
+  });
+});
+
+describe('one filing per denial kind', () => {
+  const TASK_A = 101;
+  const TASK_B = 102;
+  const TASK_C = 103;
+  const FOLLOW_UP = 500;
+
+  beforeEach(() => {
+    concerns.length = 0;
+    taskStatuses.clear();
+  });
+
+  const denial = (taskId: number, kind: string) => ({ taskId, kind, command: 'cd /c/x' });
+
+  // No `submit` override: the production submitConcern decides whether to merge.
+  const pass = (dir: string, seen: Set<string>) =>
+    fileGuardIncidents({
+      dir,
+      seen,
+      isGuardTask: async () => false,
+      resolveThemeId: async () => 1,
+    });
+
+  const append = (dir: string, record: object) =>
+    appendFileSync(join(dir, 'guard-incidents-2026-09-20.ndjson'), JSON.stringify(record) + '\n');
+
+  /** Files task A's denial and promotes the concern to a follow-up task. */
+  async function fileFirst(status: string): Promise<{ dir: string; seen: Set<string> }> {
+    const dir = setup([denial(TASK_A, 'primary_mutation')]);
+    const seen = new Set<string>();
+    await pass(dir, seen);
+    concerns[0].sourceId = `task_${FOLLOW_UP}`;
+    taskStatuses.set(FOLLOW_UP, status);
+    return { dir, seen };
+  }
+
+  /**
+   * Starts the production scheduler and keeps hold of the filer's timer callback,
+   * so the pass runs with every default (log dir, seen set, submitConcern).
+   */
+  function startSchedulerCapturingFiler(dir: string) {
+    const previousDir = process.env.RAPITAS_GUARD_LOG_DIR;
+    process.env.RAPITAS_GUARD_LOG_DIR = dir;
+    const realSetInterval = globalThis.setInterval;
+    let filer: (() => void) | undefined;
+    globalThis.setInterval = ((callback: () => void, ms: number) => {
+      if (ms === 5 * 60_000) filer = callback;
+      return 1;
+    }) as unknown as typeof setInterval;
+    try {
+      startBacklogScheduler();
+    } finally {
+      globalThis.setInterval = realSetInterval;
+    }
+
+    return {
+      /** Fires the timer once and waits until the pass records `filedKey`. */
+      async runFiler(filedKey: string): Promise<void> {
+        expect(filer).toBeDefined();
+        filer?.();
+        const state = join(dir, 'guard-incidents-filed.json');
+        const deadline = Date.now() + 3_000;
+        while (!(existsSync(state) && readFileSync(state, 'utf8').includes(filedKey))) {
+          if (Date.now() > deadline) throw new Error(`filer never recorded ${filedKey}`);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      },
+      stop(): void {
+        stopBacklogScheduler();
+        if (previousDir === undefined) delete process.env.RAPITAS_GUARD_LOG_DIR;
+        else process.env.RAPITAS_GUARD_LOG_DIR = previousDir;
+      },
+    };
+  }
+
+  test('row 1: the first primary_mutation files a concern', async () => {
+    await pass(setup([denial(TASK_A, 'primary_mutation')]), new Set());
+    expect(concerns).toHaveLength(1);
+  });
+
+  test('row 2: the same kind from another task joins the unfinished filing', async () => {
+    const dir = setup([denial(TASK_A, 'primary_mutation')]);
+    const scheduled = startSchedulerCapturingFiler(dir);
+    try {
+      await scheduled.runFiler(`guard-incident:${TASK_A}:primary_mutation`);
+      concerns[0].sourceId = `task_${FOLLOW_UP}`;
+      taskStatuses.set(FOLLOW_UP, 'in_progress');
+      append(dir, denial(TASK_B, 'primary_mutation'));
+      await scheduled.runFiler(`guard-incident:${TASK_B}:primary_mutation`);
+      expect(concerns).toHaveLength(1);
+    } finally {
+      scheduled.stop();
+    }
+    // The joined denial is recorded too: once the follow-up closes and the
+    // process restarts, task B's old log line must not file a new concern.
+    taskStatuses.set(FOLLOW_UP, 'done');
+    await pass(dir, new Set());
+    expect(concerns).toHaveLength(1);
+  });
+
+  test('row 3: the same kind files again once the follow-up task is done', async () => {
+    const { dir, seen } = await fileFirst('done');
+    append(dir, denial(TASK_C, 'primary_mutation'));
+    await pass(dir, seen);
+    expect(concerns).toHaveLength(2);
+  });
+
+  test('row 4: a different kind files while the first is unfinished', async () => {
+    const { dir, seen } = await fileFirst('in_progress');
+    append(dir, denial(TASK_B, 'prisma'));
+    await pass(dir, seen);
+    expect(concerns).toHaveLength(2);
+  });
+
+  test('row 5: the same task and kind is not counted again after a restart', async () => {
+    // Follow-up done, so only the sidecar can stop a second filing.
+    const { dir } = await fileFirst('done');
+    append(dir, denial(TASK_A, 'primary_mutation'));
+    await pass(dir, new Set());
+    expect(concerns).toHaveLength(1);
+    // The sidecar key format must not change, or past denials would all re-file.
+    expect(JSON.parse(readFileSync(join(dir, 'guard-incidents-filed.json'), 'utf8'))).toEqual([
+      `guard-incident:${TASK_A}:primary_mutation`,
+    ]);
+  });
+
+  test('row 6: a read-only denial files nothing', async () => {
+    await pass(setup([denial(TASK_A, 'primary_readonly')]), new Set());
+    expect(concerns).toHaveLength(0);
   });
 });
