@@ -149,8 +149,15 @@ describe('building the parts', () => {
     expect(LINE_LIMIT_CRITERION).toContain(
       '既に300行を超えている製品のファイルは、このタスクで行数を増やさない',
     );
-    expect(LINE_LIMIT_CRITERION).toContain('このタスクの後に行う');
+    expect(LINE_LIMIT_CRITERION).toContain('このタスクの後に別のタスクで行う');
     expect(LINE_LIMIT_CRITERION).not.toContain('このタスクを依存させ');
+  });
+
+  // NOTE: Verifiers read "file a split task" as a requirement even when no large file grew,
+  // and held 2126 and 2202 (2026-12-22) as unverified for want of a split task.
+  it('keeps the split out of the criteria so a missing split task is not a failure', () => {
+    expect(LINE_LIMIT_CRITERION).toContain('分割はこのタスクの完了条件に含まない');
+    expect(LINE_LIMIT_CRITERION).not.toContain('起票し');
   });
 
   // NOTE: 1827 was bounced (2026-12-07) because registering its new tests grew
@@ -207,9 +214,26 @@ describe('filing', () => {
     expect(applied?.[0].metadata).toMatchObject({ stage: 'research', unassignedCriteria: [] });
   });
 
-  it('keeps follow-ups excluded when the task itself is excluded', async () => {
+  // 2324 kept a copied exclusion after its excluded parent 2319 merged; nothing lifted it.
+  it('makes follow-ups wait for an excluded task instead of copying its exclusion', async () => {
     original.autoRunExcluded = true;
     await runTaskFitSplit(ORIGINAL, parts());
+    expect(filed.map((t) => t.autoRunExcluded)).toEqual([false, false]);
+    expect(setPrerequisites.mock.calls).toEqual([
+      [101, [100]],
+      [100, [ORIGINAL]],
+      [101, [100, ORIGINAL]],
+    ]);
+  });
+
+  it('keeps follow-ups excluded when waiting for the excluded task is refused', async () => {
+    original.autoRunExcluded = true;
+    setPrerequisites.mockImplementation(async (id: number, ids: number[]) =>
+      ids.includes(ORIGINAL) ? ({ ok: false, ids: [] } as never) : { ok: true, ids },
+    );
+    const result = await runTaskFitSplit(ORIGINAL, parts());
+    setPrerequisites.mockImplementation(async (_id: number, ids: number[]) => ({ ok: true, ids }));
+    expect(result.ok).toBe(false);
     expect(filed.map((t) => t.autoRunExcluded)).toEqual([true, true]);
   });
 

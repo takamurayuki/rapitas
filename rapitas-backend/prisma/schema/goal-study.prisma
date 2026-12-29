@@ -1,0 +1,44 @@
+// ============================================================================
+// goal-study.prisma — learning results per goal (task #2279).
+// The goal's own result kinds and fields, and one row per solved attempt.
+// Kinds, fields and mistakes are JSON and referenced by server-issued ids, so a
+// rename keeps past results. See services/goals/goal-study-config.ts.
+// ============================================================================
+
+model GoalStudyConfig {
+  id          Int      @id @default(autoincrement())
+  /// Owning workspace; NULL = the default one until stage 4 makes this required.
+  workspaceId Int?
+  projectId   Int      @unique
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// JSON: [{ id, name, passingScore, maxScore }], in display order.
+  kindsJson   String
+  /// JSON: [{ id, name }], in display order.
+  fieldsJson  String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([workspaceId])
+}
+
+model GoalStudyResult {
+  id           Int      @id @default(autoincrement())
+  /// Owning workspace; NULL = the default one until stage 4 makes this required.
+  workspaceId  Int?
+  /// The goal at the time of recording; moving the task does not move the result.
+  projectId    Int
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  taskId       Int?
+  task         Task?    @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  kindId       String
+  score        Int
+  /// JSON: [{ fieldId, count }].
+  mistakesJson String
+  /// YYYY-MM-DD.
+  solvedOn     String
+  createdAt    DateTime @default(now())
+
+  @@index([workspaceId])
+  @@index([projectId, solvedOn])
+  @@index([taskId])
+}

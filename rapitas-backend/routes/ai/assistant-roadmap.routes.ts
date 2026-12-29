@@ -46,35 +46,45 @@ import {
 } from '../../services/assistant/criteria-proposal';
 import { summarizeRoadmapSteps } from '../../services/assistant/preferences/proposal-outcome';
 import { linkCompanionSource, type CompanionDb } from '../../services/companion';
-
-/** A placement as the payload states it, before it is trusted as a plan. */
-const placement = t.Union([
-  t.Object({ kind: t.Literal('existing'), id: t.Number(), name: t.Optional(t.String()) }),
-  t.Object({ kind: t.Literal('new'), name: t.String(), reason: t.Optional(t.String()) }),
-  t.Object({ kind: t.Literal('none'), reason: t.Optional(t.String()) }),
-]);
+import { placement, themePlacement } from './assistant-roadmap.schema';
 
 export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' })
   .post(
     '/draft',
     async ({ body }) => {
       // Descriptions as well as names: a theme is chosen by what it is for,
-      // not by its name appearing in the sentence.
-      const [themes, projects] = await Promise.all([
+      // not by its name appearing in the sentence. Its category too: a theme
+      // filed under another kind of work is not where this work belongs.
+      const [themeRows, projects, categories] = await Promise.all([
         prisma.theme.findMany({
-          select: { id: true, name: true, description: true },
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            isDevelopment: true,
+            categoryId: true,
+            category: { select: { name: true } },
+          },
           orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
         }),
         prisma.project.findMany({
           select: { id: true, name: true, description: true },
           orderBy: { id: 'asc' },
         }),
+        prisma.category.findMany({
+          select: { id: true, name: true, isDefault: true, mode: true },
+          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+        }),
       ]);
+      const themes = themeRows.map(({ categoryId, category, ...theme }) => ({
+        ...theme,
+        ...(categoryId && category ? { categoryId, categoryName: category.name } : {}),
+      }));
 
       const answers = body.answers ?? [];
       const draft = await draftRoadmap(
         body.text,
-        { themes, projects },
+        { themes, projects, categories },
         answers.length > 0 ? { answers } : {},
       );
       const proposalId = await recordAction({
@@ -113,7 +123,8 @@ export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' 
               question: t.String({ minLength: 1, maxLength: 200 }),
               answer: t.String({ minLength: 1, maxLength: 200 }),
             }),
-            { maxItems: MAX_ROADMAP_QUESTIONS },
+            // One over: a certification draft may add a question about materials.
+            { maxItems: MAX_ROADMAP_QUESTIONS + 1 },
           ),
         ),
       }),
@@ -190,6 +201,7 @@ export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' 
         projectChoice: body.projectChoice as ApprovedPlacement,
         steps: steps.map(({ confirmedCount: _count, ...step }) => step),
         milestones: body.milestones ?? [],
+        ...(body.studyMaterials?.length ? { studyMaterials: body.studyMaterials } : {}),
       });
 
       const actionId = await recordAction({
@@ -218,7 +230,7 @@ export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' 
       body: t.Object({
         confirmed: t.Boolean(),
         goal: t.String({ minLength: 1, maxLength: MAX_TEXT_LENGTH }),
-        themeChoice: placement,
+        themeChoice: themePlacement,
         projectChoice: placement,
         // Bounded for the same reason the draft caps its own output: a
         // payload is not a backlog import.
@@ -264,6 +276,19 @@ export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' 
               dueDate: t.Optional(t.String({ pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' })),
             }),
             { maxItems: 20 },
+          ),
+        ),
+        // Declared, or t.Object would drop it; commit re-checks each source URL.
+        studyMaterials: t.Optional(
+          t.Array(
+            t.Object({
+              name: t.String({ maxLength: 200 }),
+              kind: t.Union([t.Literal('book'), t.Literal('site')]),
+              url: t.String({ maxLength: MAX_TEXT_LENGTH }),
+              reason: t.String({ maxLength: 200 }),
+              scope: t.String({ maxLength: 200 }),
+            }),
+            { maxItems: 5 },
           ),
         ),
       }),

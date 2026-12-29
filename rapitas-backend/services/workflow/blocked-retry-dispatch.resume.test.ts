@@ -275,6 +275,20 @@ describe('resetBlockedTaskForRetry resume stage (task 1563)', () => {
     });
   });
 
+  describe('operator exclusion right after the fresh read', () => {
+    test.each([
+      ['in_progress', { dirExists: true }],
+      ['research_done', {}],
+      ['verify_done', { hasPr: true, prState: 'open' }],
+    ] as const)('%s: the write is refused and nothing is recorded', async (stage, facts) => {
+      excludeAfterRead = true;
+      const outcome = await run(stage, facts);
+      expect(outcome).toBe('not_needed');
+      expect(taskRow.status).toBe('blocked');
+      expect(transitions).toHaveLength(0);
+    });
+  });
+
   describe('history-restored stage (task row workflowStatus is null)', () => {
     test('復元した段階を task 行へ保存する', async () => {
       await run(null, { stage: 'in_progress', dirExists: true });

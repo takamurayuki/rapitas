@@ -192,7 +192,7 @@ export async function applySelfCheckHandoff(
   if ((process.env.RAPITAS_SELF_CHECK_HANDOFF ?? 'on').toLowerCase() === 'off') return 'proceed';
   let decision: HandoffDecision;
   let runId: string | null;
-  let title = `#${taskId}`;
+  let title: string; // assigned in try before any read; catch returns
   try {
     const task = await deps.readTask(taskId);
     // The implementer itself asked a question: stay paused, never start the verifier.

@@ -13,20 +13,33 @@ import type { RecoveryDeps } from './recovery';
  */
 export async function loadDefaultRecoveryDeps(): Promise<RecoveryDeps> {
   // Dynamic imports: the callers sit on hot paths and these reach the verification layer.
-  const [{ prisma }, round, target, presave, checks, red, github, records, recorder, cancel, hold] =
-    await Promise.all([
-      import('../../../../config'),
-      import('../round-state'),
-      import('../publish-target'),
-      import('../presave-checks'),
-      import('../../auto-merge-checks'),
-      import('../../auto-merge-cancelled-checks'),
-      import('./github'),
-      import('./records'),
-      import('../../transition-recorder'),
-      import('../../publication-cancellation-guard'),
-      import('../../required-merge-hold'),
-    ]);
+  const [
+    { prisma },
+    project,
+    round,
+    target,
+    presave,
+    checks,
+    red,
+    github,
+    records,
+    recorder,
+    cancel,
+    hold,
+  ] = await Promise.all([
+    import('../../../../config'),
+    import('../../auto-merge/project-checks'),
+    import('../round-state'),
+    import('../publish-target'),
+    import('../presave-checks'),
+    import('../../auto-merge-checks'),
+    import('../../auto-merge-cancelled-checks'),
+    import('./github'),
+    import('./records'),
+    import('../../transition-recorder'),
+    import('../../publication-cancellation-guard'),
+    import('../../required-merge-hold'),
+  ]);
   return {
     readRound: (id) => round.readCiRepairRound(id),
     isCancelled: (id) => cancel.isLatestExecutionCancelled(id),
@@ -40,7 +53,9 @@ export async function loadDefaultRecoveryDeps(): Promise<RecoveryDeps> {
     readFailedChecks: async (cwd, pr) => {
       const blocking = checks.blockingChecks();
       const all = blocking ? await checks.readPrChecks(cwd, pr) : null;
-      return all && blocking ? red.splitRedChecks(all, blocking).failed : null;
+      if (!all) return null;
+      const gating = await project.resolveGatingNames({ cwd, prNumber: pr }, all, blocking);
+      return gating ? red.splitRedChecks(all, gating).failed : null;
     },
     readBehindBy: github.readBehindBy,
     readRun: github.readRunState,

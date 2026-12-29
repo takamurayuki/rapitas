@@ -223,10 +223,10 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   const criteriaRewrite = await commitCriteriaChanges(taskId, criteriaChanges, actor);
   const rewritten = criteriaRewrite ? { criteriaRewrite } : {};
   if (target.cause === 'criteria_review_question') {
-    const review = { taskId, meta, kind, answer, selections, extraMetadata, stopOverridden };
-    if (await applyCriteriaReviewAnswer(review)) {
-      return { taskId, ok: true, toStatus: 'awaiting_question', kind };
-    }
+    const review = { ...mockAnswer, kind, extraMetadata, stopOverridden };
+    const stop = await applyCriteriaReviewAnswer(review);
+    const toStatus = stop === true ? 'awaiting_question' : stop;
+    if (toStatus) return { taskId, ok: true, toStatus, kind };
   }
   const decision = decideAnswerRouting(selected, {
     human: actor === 'user',

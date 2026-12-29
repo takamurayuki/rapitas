@@ -14,6 +14,7 @@ import {
   buildDelegationMarker,
   DELEGATED_SOURCE_LABEL,
   DELEGATION_MARKER_KEY,
+  type KindActivation,
 } from '../../workflow/delegated-answer-marker';
 import type { DelegatedSelection } from './delegation-exclusion';
 import { DELEGATED_ANSWER_CAPABILITY } from './delegation-policy';
@@ -84,7 +85,8 @@ export interface DelegatedAnswerInput {
   file: QuestionFileSnapshot;
   taskUpdatedAt: Date;
   category: string;
-  activationId: string;
+  /** One entry per kind in the question; several only when `category` is `mixed`. */
+  activations: KindActivation[];
   shadowActionId: number;
   selections: DelegatedSelection[];
 }
@@ -97,6 +99,15 @@ export interface DelegationAuditDb {
   };
 }
 
+/** What the mark and the audit record keep about the kinds. */
+function kindFields({ category, activations }: DelegatedAnswerInput) {
+  return {
+    category,
+    activationId: activations[0].activationId,
+    ...(category === 'mixed' ? { kinds: activations } : {}),
+  };
+}
+
 function answerText(input: DelegatedAnswerInput): string {
   return [
     DELEGATED_SOURCE_LABEL,
@@ -106,11 +117,13 @@ function answerText(input: DelegatedAnswerInput): string {
 }
 
 function noteBlock(input: DelegatedAnswerInput): string {
+  const kinds = input.activations.map((a) => a.category).join('、');
+  const ids = input.activations.map((a) => a.activationId).join('、');
   return [
     '',
     '',
     `## ${DELEGATED_SOURCE_LABEL}`,
-    `種類「${input.category}」の委任により、ラピが影の回答案をそのまま適用しました（起点 ${input.activationId}）。`,
+    `種類「${kinds}」の委任により、ラピが影の回答案をそのまま適用しました（起点 ${ids}）。`,
     ...input.selections.map((s) => `- ${s.questionId}: ${s.selectedKey}`),
   ].join('\n');
 }
@@ -129,8 +142,7 @@ async function recordAudit(db: DelegationAuditDb, input: DelegatedAnswerInput, n
       taskId: input.taskId,
       argumentsJson: key,
       resultJson: JSON.stringify({
-        category: input.category,
-        activationId: input.activationId,
+        ...kindFields(input),
         pauseTransitionId: input.pauseTransitionId,
         taskId: input.taskId,
         selections: input.selections,
@@ -155,8 +167,7 @@ export async function applyDelegatedAnswer(
   deps: { applyAnswer: ApplyAnswer; now?: Date },
 ): Promise<'applied' | 'conflict'> {
   const marker = buildDelegationMarker({
-    category: input.category,
-    activationId: input.activationId,
+    ...kindFields(input),
     pauseTransitionId: input.pauseTransitionId,
     shadowActionId: input.shadowActionId,
   });

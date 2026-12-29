@@ -26,6 +26,7 @@ import {
   handleRunVerificationLatest,
 } from '../handlers/workflow-handlers';
 import { handleRevisePlan } from '../handlers/workflow-handlers-plan-revision';
+import { handleGetPlanApprovalRequirements } from '../handlers/workflow-handlers-plan-requirements';
 import {
   handleDryRun,
   handleDryRunHistory,
@@ -87,6 +88,12 @@ export const workflowRoutes = new Elysia({ prefix: '/workflow' })
 
   .post('/tasks/:taskId/approve-plan', (ctx) =>
     handleApprovePlan(ctx as Parameters<typeof handleApprovePlan>[0]),
+  )
+
+  .get('/tasks/:taskId/plan-approval-requirements', (ctx) =>
+    handleGetPlanApprovalRequirements(
+      ctx as Parameters<typeof handleGetPlanApprovalRequirements>[0],
+    ),
   )
 
   /**

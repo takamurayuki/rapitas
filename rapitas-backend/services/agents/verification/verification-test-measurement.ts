@@ -6,11 +6,18 @@
  * Not responsible for choosing commands, judging pass/fail or triaging failures
  * — that stays in the verifier; this only adds the structured count.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
-import { isNodeTestCommand, parseNodeTapReport, withNodeReporter } from './node-test-runner';
-import { isCount, readReport } from './test-report-parsers';
+import type { Comparison, FailedNames } from './failed-item-names';
+import {
+  isNodeTestCommand,
+  parseNodeTapFailures,
+  parseNodeTapReport,
+  withNodeReporter,
+} from './node-test-runner';
+import { parseNodeSuiteSummary } from './node-suite-summary';
+import { isBunLoadError, isCount, readFailedNames, readReport } from './test-report-parsers';
 
 export { parsePassedCount } from './test-report-parsers';
 
@@ -31,6 +38,8 @@ interface MeasuredRun {
   passedCount?: number;
   failedCount?: number;
   unreadableReason?: string;
+  /** Set only on a failed run that may be compared with another version. */
+  comparison?: Comparison;
 }
 
 const REPORT_FILES: Record<MeasuredRunner, string> = {
@@ -73,6 +82,17 @@ export function withReporter(command: string, runner: MeasuredRunner, outFile: s
     : `${command} --reporter=default --reporter=json --outputFile.json=${shellPath(outFile)}`;
 }
 
+/** The only place a run is marked as comparable; an unmarked run is never pre-existing. */
+function comparisonOf(
+  res: MeasuredCmdResult,
+  evidence: FailedNames | 'bun-load-error',
+): Pick<MeasuredRun, 'comparison'> {
+  if (res.code === 0 || res.code === 124) return {};
+  if (evidence === 'bun-load-error') return { comparison: { kind: 'bun-load-error' } };
+  const { names, ambiguous } = evidence;
+  return ambiguous || names.length === 0 ? {} : { comparison: { kind: 'item-names', names } };
+}
+
 /**
  * Run a test command and measure its passed-case count. The report lives in a
  * per-run temp dir that is removed in `finally`, so concurrent runs never read
@@ -92,7 +112,12 @@ export async function runMeasuredTest(
   run: RunCmd,
 ): Promise<MeasuredRun> {
   const runner = detectMeasuredRunner(command);
-  if (!runner) return { res: await run(command, cwd, timeoutMs) };
+  if (!runner) {
+    // A project's own script takes no reporter; its console summary may still prove a count.
+    const res = await run(command, cwd, timeoutMs);
+    const passedCount = res.code === 0 ? parseNodeSuiteSummary(res.stdout) : undefined;
+    return passedCount === undefined ? { res } : { res, passedCount, failedCount: 0 };
+  }
   // Only node runs fail on a missing count, so only they carry the reason.
   const unread = (res: MeasuredCmdResult, reason: string): MeasuredRun =>
     runner === 'node' ? { res, unreadableReason: reason } : { res };
@@ -122,9 +147,11 @@ export async function runMeasuredTest(
       if (runner === 'node') {
         if (selected.length !== 1) return unread(res, 'a TAP report covers one file only');
         const tap = parseNodeTapReport(raw, cwd, selected[0]!);
-        return 'passed' in tap
-          ? { res, passedCount: tap.passed, failedCount: tap.failed }
-          : unread(res, tap.reason);
+        const measured =
+          'passed' in tap
+            ? { res, passedCount: tap.passed, failedCount: tap.failed }
+            : unread(res, tap.reason);
+        return { ...measured, ...comparisonOf(res, parseNodeTapFailures(raw, cwd, selected[0]!)) };
       }
       const report = readReport(runner, raw);
       const canonical = (file: string) => resolve(cwd, file.replace(/\\/g, '/'));
@@ -134,8 +161,12 @@ export async function runMeasuredTest(
         res,
         passedCount: complete ? report?.passed : undefined,
         failedCount: complete ? report?.failed : undefined,
+        ...comparisonOf(res, readFailedNames(runner, raw, cwd, selected[0] ?? '')),
       };
     } catch {
+      if (runner === 'bun' && !existsSync(outFile) && isBunLoadError(res.stderr)) {
+        return { res, ...comparisonOf(res, 'bun-load-error') };
+      }
       return unread(res, 'no report was written');
     }
   } finally {

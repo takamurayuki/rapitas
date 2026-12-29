@@ -43,8 +43,60 @@ describe('isScreenFile', () => {
     ).toEqual([]);
   });
 
+  // Task 2307: a test-only helper beside its tests raised a screen mock for a test-only change.
+  it('test helper files stay quiet', () => {
+    expect(
+      screenFilesOf([
+        'rapitas-frontend/src/components/workflow/screen-mock-comment-test-helpers.tsx',
+        'src/a-test-helper.tsx',
+        'src/a-test-utils.tsx',
+        'src/a-test-util.jsx',
+        'src/A-TEST-HELPERS.TSX',
+      ]),
+    ).toEqual([]);
+  });
+
+  it('a name that only contains the words stays a screen file', () => {
+    expect(isScreenFile('src/TestHelpersPanel.tsx')).toBe(true);
+    expect(isScreenFile('src/latest-helpers.tsx')).toBe(true);
+    expect(isScreenFile('src/contest-utils-page.tsx')).toBe(true);
+  });
+
   it('keeps only the screen files, in order', () => {
     expect(screenFilesOf(['a.ts', 'b.tsx', 'docs/c.html'])).toEqual(['b.tsx', 'docs/c.html']);
     expect(screenFilesOf([])).toEqual([]);
+  });
+});
+
+// Task 2346: the mobile app's screens are Dart files under rapitas-mobile/lib.
+describe('isScreenFile for Flutter', () => {
+  it('lib の .dart は画面と判定する', () => {
+    expect(isScreenFile('rapitas-mobile/lib/screens/x.dart')).toBe(true);
+    expect(isScreenFile('rapitas-mobile/lib/x.DART')).toBe(true);
+    expect(isScreenFile('rapitas-mobile\\lib\\screens\\画面.dart')).toBe(true);
+  });
+
+  it('test の _test.dart は画面でない', () => {
+    expect(isScreenFile('rapitas-mobile/test/x_test.dart')).toBe(false);
+    expect(isScreenFile('rapitas-mobile/test/screens/x_screenshot_test.dart')).toBe(false);
+  });
+
+  it('生成物の .g.dart と .freezed.dart は画面でない', () => {
+    expect(isScreenFile('rapitas-mobile/lib/models/x.g.dart')).toBe(false);
+    expect(isScreenFile('rapitas-mobile/lib/models/x.freezed.dart')).toBe(false);
+  });
+
+  it('rapitas-mobile/lib の外と作業用の場所の .dart は画面でない', () => {
+    for (const file of [
+      'lib/x.dart',
+      'other/lib/x.dart',
+      'not-rapitas-mobile/lib/x.dart',
+      '.worktrees/task-1/rapitas-mobile/lib/x.dart',
+      '.wf-screens/rapitas-mobile/lib/x.dart',
+      'rapitas-mobile/lib/__tests__/x.dart',
+      'rapitas-mobile/lib/x.dart.orig',
+    ]) {
+      expect({ file, screen: isScreenFile(file) }).toEqual({ file, screen: false });
+    }
   });
 });

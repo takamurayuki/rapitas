@@ -3,17 +3,11 @@
 import { useState, useRef, useEffect } from 'react';
 import type { Task, Status } from '@/types';
 import { getStatusDisplay } from '@/feature/tasks/config/StatusConfig';
-import { useToast } from '@/components/ui/toast/ToastContainer';
-import { useConfirmDialog } from '@/components/ui/dialog/ConfirmDialogProvider';
-import { API_BASE_URL } from '@/utils/api';
 import { prefetch } from '@/lib/api-client';
 import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { useTranslations } from 'next-intl';
-import { createLogger } from '@/lib/logger';
 import { useElapsedTime } from '@/hooks/common/useElapsedTime';
 import { useProgressColors } from '../completion/TaskCompletionAnimation';
-
-const logger = createLogger('TaskCard');
 
 /**
  * The one surface every task card sits on.
@@ -34,34 +28,23 @@ export type { ExecutionClasses, WaitingAmberConfig, TaskCardHook };
  *
  * @param task - The task being displayed.
  * @param onStatusChange - Parent callback for status changes.
- * @param onTaskUpdated - Parent callback after task is mutated.
+ * @param _onTaskUpdated - Parent callback after task is mutated (unused since the right-click menu was removed).
  * @param onTaskClick - Parent callback when the card is clicked.
  * @returns All hooks and helpers needed by the TaskCard render tree.
  */
 export function useTaskCard(
   task: Task,
   onStatusChange: (taskId: number, status: Status, cardElement?: HTMLElement) => void,
-  onTaskUpdated?: () => void,
+  _onTaskUpdated?: () => void,
   _onTaskClick?: (taskId: number) => void,
 ): TaskCardHook {
   const t = useTranslations('task');
-  const tc = useTranslations('common');
-  const tHome = useTranslations('home');
 
   const cardRef = useRef<HTMLDivElement>(null);
-  const contextMenuRef = useRef<HTMLDivElement>(null);
   const prefetchedRef = useRef(false);
 
   const [expandedSubtasks, setExpandedSubtasks] = useState(false);
-  const [showContextMenu, setShowContextMenu] = useState(false);
-  const [contextMenuPosition, setContextMenuPosition] = useState({
-    x: 0,
-    y: 0,
-  });
   const [localSubtasks, setLocalSubtasks] = useState(task.subtasks || []);
-
-  const { showToast } = useToast();
-  const confirm = useConfirmDialog();
 
   const storeExecutionStatus = useExecutionStateStore((state) =>
     state.getExecutingTaskStatus(task.id),
@@ -93,21 +76,6 @@ export function useTaskCard(
     executionStatus === 'running' || executionStatus === 'waiting_for_input',
     storeExecutionActiveMs,
   );
-
-  // Close context menu on outside click
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
-        setShowContextMenu(false);
-      }
-    };
-    if (showContextMenu) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [showContextMenu]);
 
   // NOTE: local only. SubtaskStatusButtons sends the PATCH itself; forwarding to
   // onStatusChange made the home list send a second, concurrent PATCH for the
@@ -204,60 +172,8 @@ export function useTaskCard(
     }
   };
 
-  const duplicateTask = async () => {
-    try {
-      const res = await fetch(`${API_BASE_URL}/tasks`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: `${task.title} ${tc('copySuffix')}`,
-          status: task.status,
-          priority: task.priority,
-          themeId: task.themeId,
-          description: task.description,
-          estimatedHours: task.estimatedHours,
-        }),
-      });
-      if (!res.ok) throw new Error(tHome('duplicateFailed'));
-      showToast(tHome('duplicated'), 'success');
-      onTaskUpdated?.();
-      setShowContextMenu(false);
-    } catch (e) {
-      logger.error(e);
-      showToast(tHome('duplicateFailed'), 'error');
-    }
-  };
-
-  const deleteTask = async () => {
-    // Protected tasks can't be deleted; surface a toast before the confirm so
-    // the user understands why (backend also enforces this with a 409).
-    if (task.isProtected) {
-      showToast(t('taskCard.protectedDeleteError'), 'error');
-      setShowContextMenu(false);
-      return;
-    }
-    if (!(await confirm({ message: tHome('deleteConfirm'), variant: 'destructive' }))) return;
-    try {
-      const res = await fetch(`${API_BASE_URL}/tasks/${task.id}`, {
-        method: 'DELETE',
-      });
-      if (!res.ok) throw new Error(tHome('deleteFailed'));
-      showToast(tHome('taskDeleted'), 'success');
-      onTaskUpdated?.();
-      setShowContextMenu(false);
-    } catch (e) {
-      logger.error(e);
-      showToast(tHome('deleteFailed'), 'error');
-    }
-  };
-
   return {
     cardRef,
-    contextMenuRef,
-    showContextMenu,
-    contextMenuPosition,
-    setContextMenuPosition,
-    setShowContextMenu,
     expandedSubtasks,
     setExpandedSubtasks,
     localSubtasks,
@@ -272,7 +188,5 @@ export function useTaskCard(
     cardBgColor,
     sweepColors,
     handleMouseEnter,
-    duplicateTask,
-    deleteTask,
   };
 }

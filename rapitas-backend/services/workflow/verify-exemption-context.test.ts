@@ -185,16 +185,161 @@ describe('実際の一覧の読み取り', () => {
     },
   );
 
+  /** An advisory caller, optionally with one child promoted to required. */
+  const childGates = (promoted: string | null) =>
+    JSON.stringify({
+      checks: [
+        { name: 'Anchor', job: 'anchor', mode: 'required' },
+        { name: 'security', job: 'security', mode: 'advisory' },
+        ...(promoted
+          ? [{ name: `security / ${promoted}`, job: 'security', mode: 'required' }]
+          : []),
+      ],
+    });
+  const rowVerdict = async (name: string) =>
+    (await verdict(REPORT.replace('Nightly Scan', name))).ok;
+
   test('子だけの必須指定は他の子を必須化せず、再読み取りで解除される', async () => {
-    task = taskIn(REPO_ROOT);
+    task = taskIn(repo('child-override', childGates(null)));
     process.env.RAPITAS_AUTOMERGE_CHECKS = 'zizmor';
-    expect((await verdict(REPORT.replace('Nightly Scan', 'zizmor'))).ok).toBe(false);
-    expect((await verdict(REPORT.replace('Nightly Scan', 'osv-scanner'))).ok).toBe(true);
+    expect(await rowVerdict('zizmor')).toBe(false);
+    expect(await rowVerdict('osv-scanner')).toBe(true);
     process.env.RAPITAS_AUTOMERGE_CHECKS = 'security';
-    expect((await verdict(REPORT.replace('Nightly Scan', 'osv-scanner'))).ok).toBe(false);
+    expect(await rowVerdict('osv-scanner')).toBe(false);
     delete process.env.RAPITAS_AUTOMERGE_CHECKS;
-    expect((await verdict(REPORT.replace('Nightly Scan', 'zizmor'))).ok).toBe(true);
-    expect((await verdict(REPORT.replace('Nightly Scan', 'osv-scanner'))).ok).toBe(true);
+    expect(await rowVerdict('zizmor')).toBe(true);
+    expect(await rowVerdict('osv-scanner')).toBe(true);
+  });
+
+  test('必須の子は他の子を必須化しない', async () => {
+    task = taskIn(repo('child-required', childGates('workflow-lint / zizmor')));
+    expect(await rowVerdict('zizmor')).toBe(false);
+    expect(await rowVerdict('security / workflow-lint / zizmor')).toBe(false);
+    expect(await rowVerdict('osv-scanner')).toBe(true);
+    expect(await rowVerdict('security / dependency-scan / osv-scanner')).toBe(true);
+    const context = await loadVerifyExemptionContext(5);
+    expect(context?.requiredNames).toContain('zizmor');
+    expect(context?.requiredNames).not.toContain('security');
+    expect(context?.requiredNames).not.toContain('osv-scanner');
+    expect(context?.nonRequiredNames).not.toContain('zizmor');
+    expect(context?.nonRequiredNames).toContain('osv-scanner');
+  });
+
+  test('子が必須なら裸の security の行は免除しない', async () => {
+    task = taskIn(repo('bare-without-child', childGates(null)));
+    expect(await rowVerdict('security')).toBe(true);
+    task = taskIn(repo('bare-with-child', childGates('workflow-lint / zizmor')));
+    expect(await rowVerdict('security')).toBe(false);
+    expect((await loadVerifyExemptionContext(5))?.nonRequiredNames).not.toContain('security');
+  });
+
+  // [override, the child row it names]: every spelling that makes one child required.
+  test.each([
+    ['zizmor', 'zizmor'],
+    ['osv-scanner', 'osv-scanner'],
+    ['gitleaks', 'gitleaks'],
+    ['actionlint', 'actionlint'],
+    ['codeql', 'codeql'],
+    ['ZIZMOR', 'zizmor'],
+    ['ｏｓｖ－ｓｃａｎｎｅｒ', 'osv-scanner'],
+    ['security / zizmor', 'zizmor'],
+    ['security / workflow-lint / zizmor', 'zizmor'],
+    ['security/dependency-scan/osv-scanner', 'osv-scanner'],
+    ['security ／ dependency-scan ／ osv-scanner', 'osv-scanner'],
+    ['workflow-lint / actionlint', 'actionlint'],
+    ['Nightly Scan, zizmor', 'zizmor'],
+  ])('子の override %s では裸の security の行を免除しない', async (override, child) => {
+    process.env.RAPITAS_AUTOMERGE_CHECKS = override;
+    for (const name of ['security', 'Security checks']) {
+      task = taskIn(
+        repo(
+          'child-override-bare',
+          JSON.stringify({
+            checks: [
+              { name: 'Anchor', job: 'anchor', mode: 'required' },
+              { name, job: 'security', mode: 'advisory' },
+            ],
+          }),
+        ),
+      );
+      expect(await rowVerdict(name)).toBe(false);
+      expect(await rowVerdict(child)).toBe(false);
+      expect((await loadVerifyExemptionContext(5))?.nonRequiredNames).not.toContain('security');
+    }
+  });
+
+  test.each(['', 'Nightly Scan', 'src/zizmor-rules', 'my-zizmor'])(
+    '子を指さない override %s では裸の security の行は免除のまま',
+    async (override) => {
+      task = taskIn(repo('unrelated-override', childGates(null)));
+      process.env.RAPITAS_AUTOMERGE_CHECKS = override;
+      expect(await rowVerdict('security')).toBe(true);
+    },
+  );
+
+  const ROW = '| Nightly Scan | ❌ | develop でも失敗 |';
+  const lineVerdict = async (line: string) => (await verdict(REPORT.replace(ROW, line))).ok;
+  // Every way a row names the bare caller; wording must not excuse any of them.
+  const BARE_CALLER_ROWS = [
+    '| security | ❌ | 非必須 |',
+    '| `Security` | ❌ | 無関係 |',
+    '| ｓｅｃｕｒｉｔｙ | ❌ | 必須でない |',
+    '| security ジョブ | ❌ | unrelated |',
+    '| security (CI) | ❌ | not required |',
+    '| CI security | ❌ | 既存の失敗 |',
+    '| CI | security | ❌ 非必須 |',
+    '- ❌ security: 非必須',
+    '- ❌ security job は無関係',
+    '- ❌ security failed (unrelated)',
+    '| security scan step | ❌ | 非必須 |',
+  ];
+
+  test.each(['zizmor', 'osv-scanner', null])(
+    '子が必須なら裸の security の行は免除の文言があっても数える: override=%s',
+    async (override) => {
+      // null: the child is required by the repository's own gates file.
+      task = taskIn(override ? repo('bare-worded', childGates(null)) : REPO_ROOT);
+      if (override) process.env.RAPITAS_AUTOMERGE_CHECKS = override;
+      for (const row of BARE_CALLER_ROWS) {
+        expect([row, await lineVerdict(row)]).toEqual([row, false]);
+      }
+    },
+  );
+
+  test('裸の security の行は子が必須でなければ免除の文言で免除される', async () => {
+    task = taskIn(repo('bare-optional', childGates(null)));
+    for (const row of BARE_CALLER_ROWS) {
+      expect([row, await lineVerdict(row)]).toEqual([row, true]);
+    }
+  });
+
+  test.each([
+    '| security / dependency-scan / osv-scanner | ❌ | 非必須 |',
+    '| osv-scanner | ❌ | security の非必須検査 |',
+    '| security/dependency-scan/osv-scanner | ❌ | security の参考検査 |',
+    '- ❌ security / dependency-scan / osv-scanner は非必須',
+    '| src/security/auth.ts の既存警告 | ❌ | 無関係 |',
+    '| Full Suite (Advisory) | ❌ | security とは無関係 |',
+  ])('子が必須でも別の検査の行は免除のまま: %s', async (row) => {
+    task = taskIn(REPO_ROOT);
+    expect(await lineVerdict(row)).toBe(true);
+  });
+
+  test('表の外の見出しにある裸の security の ❌ も隠さない', async () => {
+    task = taskIn(REPO_ROOT);
+    expect(await lineVerdict('| osv-scanner | ❌ | 非必須 |\n\n### security ❌')).toBe(false);
+  });
+
+  test('このリポジトリは security の3検査が必須で osv-scanner は必須でない', async () => {
+    task = taskIn(REPO_ROOT);
+    for (const name of [
+      'security / secret-scan / gitleaks',
+      'security / workflow-lint / actionlint',
+      'security / workflow-lint / zizmor',
+    ]) {
+      expect(await rowVerdict(name)).toBe(false);
+    }
+    expect(await rowVerdict('security / dependency-scan / osv-scanner')).toBe(true);
   });
 
   test('このリポジトリの quality-gates.json で必須と必須でないを分ける', async () => {
@@ -204,7 +349,8 @@ describe('実際の一覧の読み取り', () => {
     expect(context?.requiredNames).toContain('test-backend');
     expect(context?.requiredNames).not.toContain('Full Suite (Advisory)');
     expect(context?.nonRequiredNames).toContain('Full Suite (Advisory)');
-    expect(context?.nonRequiredNames).toContain('zizmor');
+    expect(context?.requiredNames).toContain('zizmor');
+    expect(context?.nonRequiredNames).not.toContain('zizmor');
     expect(context?.nonRequiredNames).toContain('osv-scanner');
     expect(context?.nonRequiredNames).not.toContain('Test Backend');
   });

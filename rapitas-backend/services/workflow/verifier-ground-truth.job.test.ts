@@ -11,12 +11,25 @@ import { beforeEach, expect, mock, test } from 'bun:test';
 mock.module('../../config/database', () => ({
   prisma: {
     agentExecution: { findFirst: async () => ({ id: 5 }) },
-    task: { findUnique: async () => ({ acceptanceCriteria: null }) },
+    workflowFile: {
+      findUnique: async () => {
+        if (planReadFails) throw new Error('db down');
+        return planText === null ? null : { content: planText };
+      },
+    },
+    task: {
+      findUnique: async () => {
+        if (taskReadFails) throw new Error('db down');
+        return taskRow;
+      },
+    },
   },
 }));
-mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => null }));
+let planText: string | null = null;
+mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => planText }));
+let criteriaForGate: string[] = [];
 mock.module('../agents/verification/acceptance-self-check', () => ({
-  resolveAcceptanceCriteria: () => [],
+  resolveAcceptanceCriteria: () => criteriaForGate,
 }));
 const record = mock(async (..._a: unknown[]) => {});
 mock.module('../agents/verification/verification-measurement-record', () => ({
@@ -42,26 +55,43 @@ const begin = mock(async (..._a: unknown[]) => ({
 }));
 let jobResult: unknown = null;
 const runAndRecord = mock(async (..._a: unknown[]) => jobResult);
+let currentKey: string | null = 'fp-1';
+let planReadFails = false;
+let taskReadFails = false;
+let taskRow: { acceptanceCriteria: null } | null = { acceptanceCriteria: null };
+let onBegin: (() => void) | null = null;
 let beginFails = false;
 let beginRefuses = false;
 // Mirrors every value export of the module.
 mock.module('./verification-job-runner', () => ({
   beginVerificationRun: async (...a: unknown[]) => {
+    onBegin?.();
     if (beginFails) throw new Error('timeline down');
     if (beginRefuses) throw new VerificationRefusedError('commit the merge first', 'r', 783);
     return begin(...a);
   },
   runVerificationGateAndRecord: runAndRecord,
   buildCacheInputs: async () => ({}),
-  computeVerificationCacheKey: async () => null,
+  computeVerificationCacheKey: async () => currentKey,
 }));
 
 const completedJob = {
   runId: 'run-1',
   status: 'completed',
   revision: 'abc123',
+  fingerprintAtFinish: 'fp-1',
   acceptanceCriteria: ['c1', 'c2'],
   checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 42 }],
+  commands: [
+    {
+      command: 'bun test --isolate x.test.ts',
+      cwd: '/wt',
+      exitCode: 0,
+      signal: null,
+      status: 'exited',
+      check: 'test',
+    },
+  ],
 };
 let storedJob: Record<string, unknown> | null = completedJob;
 let lookupFails = false;
@@ -96,6 +126,13 @@ beforeEach(() => {
   beginFails = false;
   beginRefuses = false;
   lookupFails = false;
+  criteriaForGate = [];
+  planText = null;
+  onBegin = null;
+  taskReadFails = false;
+  planReadFails = false;
+  taskRow = { acceptanceCriteria: null };
+  currentKey = 'fp-1';
   storedJob = completedJob;
   record.mockClear();
   jobResult = { ok: true, verdict: 'pass', summary: 'via-job', changedFiles: [], checks: [] };
@@ -177,4 +214,56 @@ test('ひな形が null なら理由を書く', async () => {
     expect(block).toContain('RENDERED via-job'); // 実測は残る
     expect(block).not.toContain('```json:verify-claim');
   }
+});
+
+test('appends the reuse table to the job-path block', async () => {
+  for (const language of ['ja', 'en'] as const) {
+    const block = await buildGroundTruthBlock({ ...args, language });
+    expect(block).toContain(
+      '| test | `/wt` | `bun test --isolate x.test.ts` | passed 42 | run-1 |',
+    );
+    expect(block.indexOf('| test |')).toBeGreaterThan(block.indexOf('json:verify-claim'));
+  }
+});
+
+test('adds nothing on the direct-measurement path', async () => {
+  beginFails = true;
+  const block = await buildGroundTruthBlock(args);
+  expect(block).toContain('RENDERED direct');
+  expect(block).not.toContain('| run-1 |');
+});
+
+test('adds no table when the job ran on code that changed afterwards', async () => {
+  storedJob = { ...completedJob, unverifiable: true };
+  const block = await buildGroundTruthBlock(args);
+  expect(block).not.toContain('| run-1 |');
+});
+
+test('adds no table when the code changed after the job finished', async () => {
+  currentKey = 'fp-2'; // an edit landed between the job finishing and the block being built
+  const block = await buildGroundTruthBlock(args);
+  expect(block).toContain('RENDERED via-job');
+  expect(block).not.toContain('| run-1 |');
+});
+
+test('AC4: the table does not depend on the criteria text or on reading the plan (planForGate is not used for the table)', async () => {
+  // Criteria naming a command, a plan that cannot be read and a task row that is gone:
+  // the table is the same, because nothing reads any of them.
+  const baseline = await buildGroundTruthBlock(args);
+  criteriaForGate = ['`node --test` が通る', 'pnpm build が成功する'];
+  planText = '# 計画\n\n## 完了条件\n\n- [ ] `npm test` が通る\n';
+  planReadFails = true;
+  taskReadFails = true;
+  const changed = await buildGroundTruthBlock(args);
+  expect(changed).toBe(baseline);
+  expect(changed).toContain(
+    '| test | `/wt` | `bun test --isolate x.test.ts` | passed 42 | run-1 |',
+  );
+  expect(changed).toMatch(/not in the table[^\n]*you run/i);
+});
+
+test('AC4: a command the job did not run is not in the table', async () => {
+  storedJob = { ...completedJob, commands: [] };
+  const block = await buildGroundTruthBlock(args);
+  expect(block).not.toContain('| run-1 |');
 });

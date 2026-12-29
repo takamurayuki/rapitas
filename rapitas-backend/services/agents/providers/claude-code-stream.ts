@@ -8,7 +8,7 @@ import { spawnLowPriority } from '../process-priority';
 import type { AgentExecutionContext, AgentExecutionResult } from '../abstraction/types';
 import { resolveCliPath } from './cli-utils';
 import { processStreamEvent } from './stream-event-parser';
-import { buildSanitizedSpawnEnv } from '../../../utils/agent';
+import { buildClaudeStreamEnv } from '../claude-code/claude-spawn-env';
 
 export { processStreamEvent } from './stream-event-parser';
 
@@ -190,7 +190,7 @@ export async function runClaudeCode(
         // to print/exfiltrate its own env), so start from a sanitized base —
         // never the raw inherited env — to keep ENCRYPTION_KEY/DATABASE_URL/
         // GITHUB_TOKEN/etc out of its reach.
-        env: buildSanitizedSpawnEnv({ FORCE_COLOR: '0', NO_COLOR: '1', CI: '1', TERM: 'dumb' }),
+        env: buildClaudeStreamEnv(),
       });
 
       if (proc.stdout) proc.stdout.setEncoding('utf8');

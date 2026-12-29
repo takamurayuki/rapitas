@@ -42,6 +42,16 @@ export const RECORD_ONLY_TRANSITION_CAUSES: string[] = [
 ];
 
 /**
+ * Watcher records after which the merge stays stopped. The UI words them 自動マージ保留 and the
+ * incremental task fetch resends a task that records one (task 2350).
+ */
+export const MERGE_STOPPED_CAUSES: string[] = [
+  'auto_merge_exhausted',
+  'auto_merge_blocked',
+  'auto_merge_conflict_filed',
+];
+
+/**
  * Auto-merge watcher records written while the PR still waits for CI to finish
  * (a re-run or a branch update is in flight, or the only failures are the
  * base branch's). Display readers skip them when asking "is this task waiting
@@ -54,6 +64,7 @@ export const CI_WAIT_CONTINUING_CAUSES: string[] = [
   'auto_merge_update_branch_attempted',
   'auto_merge_env_failure_rerun',
   'auto_merge_cancelled_rerun',
+  'auto_merge_conflict_local_merged',
 ];
 
 /** Every cause a "is the task waiting for CI?" reader skips: record-only plus continuing. */

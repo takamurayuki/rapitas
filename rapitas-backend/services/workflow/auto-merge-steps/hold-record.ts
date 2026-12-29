@@ -95,7 +95,10 @@ export async function recordGuardRefusal(
       await import('../auto-merge-checks');
     const checks = await readPrChecks(c.cwd, c.prNumber);
     if (checks === null) return;
-    const state = evaluateAutoMergeChecks(checks, blocking);
+    const { resolveGatingNames } = await import('../auto-merge/project-checks');
+    const gating = await resolveGatingNames(c, checks, blocking);
+    if (!gating) return;
+    const state = evaluateAutoMergeChecks(checks, gating);
     // Same no-CI fallback as the watcher: `unknown` + CLEAN counts as green.
     const green =
       state === 'pass' ||

@@ -25,6 +25,7 @@ const MODULES = [
   'port-free',
   'pid-files',
   'prisma-prepare',
+  'sanitize-log',
   'backend/index',
   'backend/notify',
   'backend/start',
@@ -32,6 +33,7 @@ const MODULES = [
   'backend/stop',
   'backend/dependency-sync',
   'backend/restart',
+  'backend/skip-pull-marker',
   'frontend/index',
   'frontend/next-cache',
   'frontend/process',
@@ -98,7 +100,7 @@ const stackFiles = () =>
   fs
     .readdirSync(STACK_DIR, { recursive: true })
     .map((file) => file.replace(/\\/g, '/'))
-    .filter((file) => file.endsWith('.cjs'))
+    .filter((file) => file.endsWith('.cjs') && !file.endsWith('.test.cjs'))
     .sort();
 
 const read = (...parts) => fs.readFileSync(path.join(__dirname, ...parts), 'utf8');

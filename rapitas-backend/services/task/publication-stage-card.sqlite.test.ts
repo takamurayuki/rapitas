@@ -234,6 +234,50 @@ describe('attachAutoRunCardStatus — postVerify after the publication ended', (
     await settled(task.id, 'passed');
     expect(await listPostVerify()).toEqual([null]);
   });
+
+  /** Writes transitions of the task, oldest first. */
+  const transitions = async (taskId: number, ...causes: string[]) => {
+    for (const [i, cause] of causes.entries()) {
+      await db.workflowTransition.create({
+        data: {
+          taskId,
+          fromStatus: 'verify_done',
+          toStatus: 'verify_done',
+          actor: 'system',
+          cause,
+          metadata: JSON.stringify({ reason: 'review_hold' }),
+          createdAt: new Date(OLD.getTime() + i * 1000),
+        },
+      });
+    }
+  };
+
+  test('row2 a passed publication whose merge is exhausted is not the CI wait', async () => {
+    const task = await verifyDone();
+    await settled(task.id, 'passed');
+    await transitions(task.id, 'verify_awaiting_required_merge', 'auto_merge_exhausted');
+    expect(await listPostVerify()).toEqual(['auto_merge_stopped']);
+  });
+
+  test('a CI wait without a settle record still reads ci_waiting', async () => {
+    const task = await verifyDone();
+    await transitions(task.id, 'verify_passed_awaiting_ci');
+    expect(await listPostVerify()).toEqual(['ci_waiting']);
+  });
+
+  test('a later unrelated hold keeps the stopped state', async () => {
+    const task = await verifyDone();
+    await settled(task.id, 'passed');
+    await transitions(task.id, 'auto_merge_blocked', 'auto_merge_held');
+    expect(await listPostVerify()).toEqual(['auto_merge_stopped']);
+  });
+
+  test('row1 required-merge hold after a stop reads ci_waiting', async () => {
+    const task = await verifyDone();
+    await settled(task.id, 'passed');
+    await transitions(task.id, 'auto_merge_exhausted', 'verify_awaiting_required_merge');
+    expect(await listPostVerify()).toEqual(['ci_waiting']);
+  });
 });
 
 describe('buildTaskSinceConditions — stage records', () => {

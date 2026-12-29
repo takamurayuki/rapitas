@@ -62,6 +62,7 @@ mock.module('../../../config/database', () => ({
 }));
 mock.module('../../../services/tenancy/workspace-provisioning', () => ({
   ensureWorkspaceForUser: mockEnsureWorkspace,
+  markDefaultWorkspaceIfNone: () => Promise.resolve(false),
 }));
 mock.module('../../../config/logger', () => ({
   createLogger: () => ({

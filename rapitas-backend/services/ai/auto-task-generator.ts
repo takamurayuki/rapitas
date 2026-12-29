@@ -18,6 +18,7 @@ import {
   markIdeaAsUsed,
   type IdeaBoxEntry,
 } from '../memory/idea-box-service';
+import { withThemeGoal } from '../task/task-theme-goal';
 
 const log = createLogger('ai:auto-task-generator');
 
@@ -286,7 +287,7 @@ export async function autoGenerateTasks(
 
   for (const suggestion of suggestions) {
     const task = await prisma.task.create({
-      data: {
+      data: await withThemeGoal(prisma, {
         title: suggestion.title,
         description: suggestion.description,
         priority: suggestion.priority || 'medium',
@@ -296,7 +297,7 @@ export async function autoGenerateTasks(
         autoExecutable: autoExecute,
         agentGenerated: true,
         isDeveloperMode: true,
-      },
+      }),
     });
 
     createdTasks.push({ ...suggestion, taskId: task.id });

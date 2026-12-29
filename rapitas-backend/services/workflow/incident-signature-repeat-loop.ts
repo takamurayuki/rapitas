@@ -18,6 +18,12 @@ const AWAITING_MERGE_CAUSE = 'verify_awaiting_required_merge';
 // normal repair cycle as a loop; the bounces themselves are still counted.
 const VERIFICATION_STOPPED_CAUSE = 'verification_stopped';
 
+// Mirrors auto-run/parallel/recheck/recheck-state.ts's RECHECK_PENDING_CAUSE (same reason as above).
+// The row is a durable "recheck owed" marker written by several paths (companion mark, parked-
+// selection release), so its count follows the number of parallel neighbours, not failures (task 2206).
+// theme_slot_parked / parallel_recheck_held stay counted, so a real park/release loop is still found.
+const PARALLEL_RECHECK_PENDING_CAUSE = 'parallel_recheck_pending';
+
 /** Task statuses that are terminal — a finished task can never be looping. */
 const TERMINAL_TASK_STATUSES = new Set(['done', 'cancelled', 'archived', 'completed']);
 
@@ -88,6 +94,14 @@ const FILE_SAVED_VERIFY_CAUSE = 'file_saved:verify';
 const VERIFY_REVIEW_ADMITTED_CAUSE = 'verify_review_admitted';
 
 /**
+ * Written once after a verify.md save while the verifier's model is still unreported. Mirrors
+ * verifier-eligibility-deferral.ts's cause; duplicated because this module stays DB-independent.
+ * One is excused per `file_saved:verify` (task 2149: 3 rounds on #2146 read as a loop). A real
+ * save loop is still reported through `file_saved:verify` itself.
+ */
+const VERIFIER_DEFERRED_CAUSE = 'verifier_eligibility_deferred';
+
+/**
  * Causes that indicate a self-repair bounce (verify/CI sent a phase back for
  * another attempt). Their presence in the window is what tells
  * {@link detectRepeatLoop} that repeated `phase_completed:*` causes are a
@@ -145,6 +159,7 @@ export function isRepairBounceCause(cause: string): boolean {
  * its repair budget (e.g. verifyRepairLimit=3 producing exactly 3 `verify_repair` bounces) must
  * not itself be misreported as a loop — only bounces beyond the caller-supplied budget are
  * flagged (task 837).
+ * `parallel_recheck_pending` marks are never counted (see {@link PARALLEL_RECHECK_PENDING_CAUSE}).
  * A terminal taskStatus (see TERMINAL_TASK_STATUSES) short-circuits to null — a finished task is
  * not "looping" even if it churned through retry cycles on the way there (mirrors
  * detectStagnation's guard; caught a false positive on #607, which completed 12s before the
@@ -185,7 +200,9 @@ export function detectRepeatLoop(input: {
   // re-authorizes one planner re-run, so replan causes are kept for the budget walk (task 1202).
   const windowed = inWindow.filter(
     (t) =>
-      t.cause !== VERIFICATION_STOPPED_CAUSE && (t.actor !== 'user' || REPLAN_CAUSES.has(t.cause)),
+      t.cause !== VERIFICATION_STOPPED_CAUSE &&
+      t.cause !== PARALLEL_RECHECK_PENDING_CAUSE &&
+      (t.actor !== 'user' || REPLAN_CAUSES.has(t.cause)),
   );
   const replanTotal = windowed.filter((t) => REPLAN_CAUSES.has(t.cause)).length;
 
@@ -197,8 +214,10 @@ export function detectRepeatLoop(input: {
   let forgivenessBudget = bounceTotal > 0 || replanTotal > 0 ? 1 : 0;
   let verifyForgivenessBudget = bounceTotal > 0 ? 1 : 0;
   let reviewAdmittedForgivenessBudget = bounceTotal > 0 ? 1 : 0;
+  let deferredForgivenessBudget = 0;
   const counts = new Map<string, number>();
   for (const t of windowed) {
+    if (t.cause === FILE_SAVED_VERIFY_CAUSE) deferredForgivenessBudget += 1;
     if (REPLAN_CAUSES.has(t.cause)) {
       // Each replan re-authorizes exactly one following phase_completed:* firing. Counted as a
       // plain cause only when system-initiated, so a user request never itself reads as a loop.
@@ -223,6 +242,10 @@ export function detectRepeatLoop(input: {
     }
     if (t.cause === VERIFY_REVIEW_ADMITTED_CAUSE && reviewAdmittedForgivenessBudget > 0) {
       reviewAdmittedForgivenessBudget -= 1;
+      continue;
+    }
+    if (t.cause === VERIFIER_DEFERRED_CAUSE && deferredForgivenessBudget > 0) {
+      deferredForgivenessBudget -= 1;
       continue;
     }
     counts.set(t.cause, (counts.get(t.cause) ?? 0) + 1);

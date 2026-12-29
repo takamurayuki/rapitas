@@ -24,9 +24,21 @@ mock.module('../../config/database', () => ({
               {
                 name: '目標マーカー',
                 milestones: [
-                  { name: '節目マーカー', status: 'open', dueDate: null, acceptanceCriteria: null },
+                  {
+                    name: '節目マーカー',
+                    status: 'open',
+                    dueDate: null,
+                    acceptanceCriteria: null,
+                    tasks: [
+                      { status: 'done', updatedAt: new Date('2026-12-20T00:00:00Z') },
+                      { status: 'todo', updatedAt: new Date('2026-12-01T00:00:00Z') },
+                    ],
+                  },
                 ],
                 tasks: [{ theme: { name: 'テーママーカー' } }],
+                reflections: [
+                  { weekStart: '2026-12-14', rating: 4, createdAt: new Date('2026-12-15') },
+                ],
               },
             ]
           : [],
@@ -85,6 +97,10 @@ const MARKERS = [
   '目標マーカー',
   '節目マーカー',
   'テーママーカー',
+  '節目到達 0/1',
+  'タスク完了 1/2',
+  '最終活動 2026-12-20',
+  '週の評価 4/5',
 ];
 const HEADINGS = ['この人について（', 'この人の進め方・価値観（', 'この人の今の目標と節目'];
 

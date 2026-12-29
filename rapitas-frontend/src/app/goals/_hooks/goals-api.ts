@@ -10,9 +10,19 @@ import type {
   GoalSummary,
   Milestone,
   MilestoneStatus,
+  RescheduleDraft,
   UnassignedTask,
 } from './goals.types';
 import type { InsightPeriod, InsightsResponse } from '../insights/_hooks/insights.types';
+
+/** What deleting a goal would remove; the same count the delete uses. */
+export interface GoalDeletionPreview {
+  goalId: number;
+  name: string;
+  milestones: number;
+  tasks: number;
+  protectedCount: number;
+}
 
 const fresh = { skipCache: true } as const;
 const send = (method: string, body?: unknown) => ({
@@ -54,6 +64,13 @@ export const goalsApi = {
     ),
   updateGoal: (id: number, patch: { name?: string; description?: string }) =>
     apiFetch(`/projects/${id}`, send('PATCH', patch)),
+  reschedule: (id: number) =>
+    apiFetch<{ draft: RescheduleDraft | null }>(`/goals/${id}/reschedule`, fresh),
+  confirmReschedule: (id: number, draftId: number) =>
+    apiFetch<{ applied: number }>(`/goals/${id}/reschedule/${draftId}/confirm`, send('POST')),
+  deletionPreview: (id: number) =>
+    apiFetch<GoalDeletionPreview>(`/goals/${id}/deletion-preview`, fresh),
+  deleteGoal: (id: number) => apiFetch(`/goals/${id}`, send('DELETE')),
   unassignedTasks: async (goalId: number) => {
     const tasks = await apiFetch<
       Array<UnassignedTask & { milestoneId: number | null; parentId: number | null }>

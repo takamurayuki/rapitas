@@ -13,6 +13,8 @@ export {
   cliRouteOf,
   costPer1kOf,
   findModelEntry,
+  getEffectiveTable,
+  latestModelInFamily,
   isSuitableForRole,
   roleColumnOf,
   seatableEntries,
@@ -23,6 +25,22 @@ export {
   type AnyTier,
   type CliRoute,
 } from './tier-table';
+export { compareVersions, latestOfFamily, parseModelId, type ParsedModelId } from './model-family';
+export {
+  MODEL_OVERRIDES_FILE,
+  getModelOverridesDir,
+  getModelOverridesPath,
+  invalidateModelOverrides,
+  readModelOverrides,
+  setModelOverridesDirForTest,
+  writeModelOverrides,
+  type ModelOverrides,
+} from './model-overrides-store';
+export {
+  appendModelOverrideHistory,
+  MODEL_OVERRIDES_HISTORY_FILE,
+  type ModelOverrideHistoryEntry,
+} from './model-overrides-history';
 export {
   executorRefOf,
   planSeats,

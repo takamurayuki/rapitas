@@ -5,7 +5,7 @@
  * workflow phase, and what did the task do next". Thin layer: parses the
  * window and delegates.
  *
- * Distinct from /cost-optimization and /pareto-frontier, which score a model
+ * Distinct from /cost-optimization, which scores a model
  * on `status === 'completed'` — the CLI exiting cleanly. Measured 2026-10-21
  * over 500 executions that axis is saturated: every reliable point sits
  * between 91.7% and 100% with every interval overlapping, so it cannot say

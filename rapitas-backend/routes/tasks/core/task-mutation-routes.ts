@@ -6,7 +6,7 @@
  */
 import { Elysia, t } from 'elysia';
 import { prisma } from '../../../config/database';
-import { AppError, ValidationError } from '../../../middleware/error-handler';
+import { ValidationError } from '../../../middleware/error-handler';
 // NOTE(#1349): every id guard in the task CRUD routes (under core/) uses
 // isValidEntityId rather than parseInt + isNaN. parseInt stops at the first
 // character it cannot read, so a path segment naming one row operated on
@@ -16,80 +16,20 @@ import { AppError, ValidationError } from '../../../middleware/error-handler';
 // (KnowledgeEntry.taskId is not a foreign key) was left dangling.
 import { isValidEntityId } from '../../../utils/common/id-validation';
 import { humanSourceLabel } from '../../../utils/common/human-source';
-import { createLogger } from '../../../config/logger';
 import { deleteTaskWithTrash } from '../../../services/task/task-deletion';
-import { createTask, updateTask } from '../../../services/task/task-service';
-import { buildFilingReport } from '../../../services/task/task-filing-gaps';
+import { updateTask } from '../../../services/task/task-service';
+import { stopCancelledTaskWork } from '../../../services/task/cancelled-task-stop';
+import { resolveTaskGoalLink } from '../../../services/task/task-goal-link';
 import { recordTaskFiling } from '../../../services/task/task-filing-origin';
-import { warnIfSubtaskCreatedDuringDisabledSplit } from '../../../services/workflow/subtask-split-guard';
 import { TASK_NOT_FOUND, INVALID_ID } from '../../../utils/common/error-messages';
 import { retryTask } from '../task-retry-handler';
-import { CREATE_SPEC_FIELDS, UPDATE_SPEC_FIELDS } from '../task-spec-body';
-
-const logger = createLogger('tasks');
-
-/** Human sources of the task writes and the label PATCH /tasks/:id records for each. */
-// NOTE: Renamed from PATCH_HUMAN_SOURCES; POST reads it too, to leave a
-// person's response unchanged.
-const HUMAN_SOURCES: Record<string, string> = {
-  ui: 'ユーザー操作',
-  operator: 'オペレーター代理',
-};
+import { UPDATE_SPEC_FIELDS } from '../task-spec-body';
+import { HUMAN_SOURCES, taskCreateRoute } from '../task-create-route';
 
 /** Task create, update, retry and delete routes. */
 export const taskMutationRoutes = new Elysia()
   // Create task
-  .post(
-    '/',
-    async (context) => {
-      const { body, headers } = context;
-      try {
-        // NOTE: originTaskId is not a task column; it is recorded separately (task 2120).
-        const { originTaskId, ...input } = body;
-        const created = await createTask(prisma, input as Parameters<typeof createTask>[1]);
-        if (created) await recordTaskFiling(originTaskId, created.id);
-        // Detection net for the disabled subtask-split chain (task 545) —
-        // fire-and-forget so the guard can never delay or fail the creation.
-        if (created?.parentId) {
-          void warnIfSubtaskCreatedDuringDisabledSplit(created).catch(() => {});
-        }
-        // NOTE: Only an agent's own top-level filing is told what is missing
-        // (task 2119): every source but ui/operator counts as an agent.
-        const human = humanSourceLabel(headers?.['x-rapitas-source'], HUMAN_SOURCES);
-        if (!created || created.parentId || human) return created;
-        return { ...created, ...buildFilingReport(created) };
-      } catch (error) {
-        if (error instanceof AppError) throw error;
-        if (error instanceof Error && error.message.includes('見つかりません')) {
-          throw new AppError(400, error.message);
-        }
-        logger.error({ err: error }, '[tasks] Failed to create task');
-        throw new AppError(500, 'タスクの作成に失敗しました');
-      }
-    },
-    {
-      body: t.Object({
-        title: t.String({ minLength: 1 }),
-        description: t.Optional(t.String()),
-        status: t.Optional(t.String()),
-        priority: t.Optional(t.String()),
-        labels: t.Optional(t.Array(t.String())),
-        labelIds: t.Optional(t.Array(t.Number())),
-        estimatedHours: t.Optional(t.Number()),
-        dueDate: t.Optional(t.String()),
-        subject: t.Optional(t.String()),
-        parentId: t.Optional(t.Number()),
-        projectId: t.Optional(t.Number()),
-        milestoneId: t.Optional(t.Number()),
-        themeId: t.Optional(t.Number()),
-        isDeveloperMode: t.Optional(t.Boolean()),
-        isAiTaskAnalysis: t.Optional(t.Boolean()),
-        ...CREATE_SPEC_FIELDS,
-        searchMissId: t.Optional(t.Number()),
-        originTaskId: t.Optional(t.Number()),
-      }),
-    },
-  )
+  .use(taskCreateRoute)
 
   // Update task
   .patch(
@@ -104,9 +44,16 @@ export const taskMutationRoutes = new Elysia()
       // or an agent changed the flag.
       const humanSource = humanSourceLabel(headers?.['x-rapitas-source'], HUMAN_SOURCES);
       const { originTaskId, ...input } = body;
-      const updated = await updateTask(prisma, taskId, input as Parameters<typeof updateTask>[2], {
-        humanSource,
-      });
+      const link = await resolveTaskGoalLink(prisma, input, taskId);
+      const updated = await updateTask(
+        prisma,
+        taskId,
+        { ...input, ...link } as Parameters<typeof updateTask>[2],
+        { humanSource },
+      );
+      // NOTE: After the save, so a refused update stops nothing. A failed stop is an error to the
+      // caller: the task stays cancelled and the same PATCH retries the stop (task 2303).
+      if (input.status === 'cancelled') await stopCancelledTaskWork(prisma, taskId);
       await recordTaskFiling(originTaskId, taskId);
       return updated;
     },

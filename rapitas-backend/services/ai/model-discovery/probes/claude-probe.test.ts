@@ -62,6 +62,9 @@ afterAll(() => fetchSpy.mockRestore());
 
 const { probeClaude } = await import('./claude-probe');
 const { selectBestModel, discoverModels } = await import('..');
+const { useScratchDir } = await import('../new-model-discovery.fixtures');
+const { writeModelOverrides } = await import('../../model-tier-table/model-overrides-store');
+const { MODEL_TIER_TABLE } = await import('../../model-tier-table/tier-table');
 
 const DAY = 24 * 60 * 60 * 1000;
 const learned = (alias: string, model: string, ageMs = 0): void => {
@@ -126,5 +129,19 @@ describe('selectBestModel の standard', () => {
   ])('%s', async (_label, arrange, expected) => {
     arrange();
     expect(await pick()).toBe(expected);
+  });
+});
+
+describe('superseded learned ids', () => {
+  test('probe does not substitute a superseded learned id', async () => {
+    const scratch = useScratchDir();
+    try {
+      const old = MODEL_TIER_TABLE.find((e) => e.modelId === 'claude-sonnet-5-5')!;
+      writeModelOverrides([{ ...old, status: 'deprecated', aliases: [], cliAlias: null }]);
+      learned('sonnet', 'claude-sonnet-5-5');
+      expect(await ids()).toEqual(['opus', 'sonnet']);
+    } finally {
+      scratch.cleanup();
+    }
   });
 });

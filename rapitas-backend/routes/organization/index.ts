@@ -16,6 +16,8 @@ import { milestonesRoutes } from './milestones';
 import { templatesRoutes } from './templates';
 import goalInsightsRoute from './goal-insights.routes';
 import goalReflectionRoute from './goal-reflection.routes';
+import goalRescheduleRoute from './goal-reschedule.routes';
+import goalStudyRoute from './goal-study.routes';
 import goalsRoute from './goals.routes';
 import milestoneAchievementRoute from './milestone-achievement.routes';
 import specConsistencyRoute from './spec-consistency.routes';
@@ -40,6 +42,8 @@ export const organizationDomainRoutes = new Elysia()
   .use(templatesRoutes)
   .use(goalInsightsRoute)
   .use(goalReflectionRoute)
+  .use(goalRescheduleRoute)
+  .use(goalStudyRoute)
   .use(goalsRoute)
   .use(milestoneAchievementRoute)
   .use(specConsistencyRoute);

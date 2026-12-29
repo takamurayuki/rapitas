@@ -9,17 +9,15 @@
 
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { AgentWorkerManager } from './agent-worker-manager';
 import { AgentOrchestrator } from './agent-orchestrator';
 import { releaseTaskExecutionLock } from './task-execution-lock';
 import { recordThemeStopIntent, readPendingThemeStopTargets } from './theme-stop-intent';
 
 import { settleStoppedSessions } from './settle-stopped-sessions';
-import {
-  readStoppedWorktrees,
-  sweepStoppedWorktrees,
-  type ResidueSweeper,
-} from './process-kill/stopped-execution-sweep';
+import { stopExecutions } from './stop-executions';
+import { captureAgentPreviewStop } from './preview/preview-ownership';
+
+export { stopExecutions };
 
 const log = createLogger('stop-task-agents');
 
@@ -31,78 +29,6 @@ export interface StopTaskAgentsResult {
   stoppedCount: number;
   /** IDs of the executions that were stopped. / 停止した実行ID一覧 */
   executionIds: number[];
-}
-
-/**
- * Stop a set of agent executions and mark them cancelled.
- *
- * CRITICAL: an execution may be owned by EITHER orchestrator:
- *  - the worker-process orchestrator (manual execute-route → AgentWorkerManager
- *    → IPC → worker), or
- *  - the MAIN-process AgentOrchestrator (the workflow / auto-run path:
- *    workflow-cli-executor calls `AgentOrchestrator.getInstance(prisma)`
- *    directly, so the CLI child is owned by the main process).
- * The worker reports "no active execution" for a main-process execution and
- * vice-versa, so we MUST ask BOTH. Whichever owns it actually kills the spawned
- * CLI; the other no-ops. Asking only the worker was why a stopped auto-run kept
- * streaming agent output (the main-process CLI was never killed).
- *
- * Afterwards each stopped execution's worktree is swept for leftover
- * processes (task 1575), so a time-limit or operator stop leaves nothing
- * running there.
- *
- * @param executionIds - Execution IDs to stop. / 停止する実行ID
- * @param reason - Reason recorded on the cancelled executions. / キャンセル理由
- * @param sweep - Residue sweep, injectable for tests. / 残存の掃除
- * @returns IDs actually processed. / 実際に処理したID
- */
-export async function stopExecutions(
-  executionIds: number[],
-  reason: string,
-  sweep?: ResidueSweeper,
-): Promise<number[]> {
-  const phaseEndedAt = Date.now();
-  const worktrees = await readStoppedWorktrees(prisma, executionIds);
-  const agentWorkerManager = AgentWorkerManager.getInstance();
-  const mainOrchestrator = AgentOrchestrator.getInstance(prisma);
-  const done: number[] = [];
-  const failures: unknown[] = [];
-  for (const executionId of executionIds) {
-    try {
-      await prisma.agentExecution
-        .update({
-          where: { id: executionId },
-          data: { status: 'canceling', errorMessage: reason },
-        })
-        .catch((err) => {
-          failures.push(err);
-          log.error({ err, executionId }, 'Stop intent persistence failed; still stopping process');
-        });
-      // Ask BOTH orchestrators — only the owner can taskkill the CLI handle.
-      await agentWorkerManager.stopExecution(executionId).catch(() => false);
-      await mainOrchestrator.stopExecution(executionId).catch(() => false);
-      // Retain diagnostic output: cancellation must not erase evidence needed for recovery.
-      await prisma.agentExecution.update({
-        where: { id: executionId },
-        data: { status: 'cancelled', completedAt: new Date(), errorMessage: reason },
-      });
-      done.push(executionId);
-    } catch (err) {
-      failures.push(err);
-      log.error({ err, executionId }, '[stopTaskAgents] Failed to stop execution');
-    }
-  }
-
-  try {
-    await settleStoppedSessions(prisma, done);
-  } catch (err) {
-    failures.push(err);
-    log.error({ err }, '[stopTaskAgents] Failed to settle stopped sessions');
-  }
-  await sweepStoppedWorktrees(worktrees, reason, phaseEndedAt, sweep);
-  if (failures.length)
-    throw new Error(`One or more execution stops could not be persisted (${failures.length})`);
-  return done;
 }
 
 /**
@@ -164,12 +90,14 @@ export async function stopTaskAgents(
   opts: { errorMessage?: string } = {},
 ): Promise<StopTaskAgentsResult> {
   const reason = opts.errorMessage ?? 'Cancelled';
+  const stopPreviews = captureAgentPreviewStop([taskId]);
   // Abort the runner loop FIRST so it stops advancing phases, then kill agents.
   await abortRunnerLoops([taskId]);
   const ids = await findActiveExecutionIds([taskId]);
-  const executionIds = await stopExecutions(ids, reason).finally(() =>
-    releaseTaskExecutionLock(taskId),
-  );
+  const executionIds = await stopExecutions(ids, reason).finally(async () => {
+    releaseTaskExecutionLock(taskId);
+    await stopPreviews();
+  });
 
   // Release the mutex unconditionally — even when no execution row was found,
   // a leaked lock must not strand the task.
@@ -222,6 +150,8 @@ export async function stopThemeAgents(
     for (const id of parentIds) taskIds.add(id);
   }
 
+  const stopPreviews = captureAgentPreviewStop(taskIds);
+
   // Abort the runner loops FIRST so none of these tasks advances to a new phase
   // after we kill the agents, then kill.
   await abortRunnerLoops([...taskIds]);
@@ -265,8 +195,9 @@ export async function stopThemeAgents(
       ...(await stopExecutions(
         [...new Set([...priorTargets, ...beforeStopIds, ...memoryIds, ...ids])],
         reason,
-      ).finally(() => {
+      ).finally(async () => {
         for (const id of taskIds) releaseTaskExecutionLock(id);
+        await stopPreviews();
       })),
     ]),
   ];
@@ -299,6 +230,7 @@ export async function stopTaskTreeAgents(taskId: number): Promise<StopTaskAgents
     for (const id of frontier) taskIds.add(id);
   }
   const ids = [...taskIds];
+  const stopPreviews = captureAgentPreviewStop(ids);
   await prisma.workflowQueueItem.updateMany({
     where: { taskId: { in: ids }, status: { in: ['queued', 'running', 'waiting_approval'] } },
     data: { status: 'cancelled', completedAt: new Date(), errorMessage: 'Task timed out' },
@@ -308,8 +240,9 @@ export async function stopTaskTreeAgents(taskId: number): Promise<StopTaskAgents
   const executionIds = await stopExecutions(
     [...new Set([...memoryIds, ...(await findActiveExecutionIds(ids))])],
     'Task timed out',
-  ).finally(() => {
+  ).finally(async () => {
     for (const id of ids) releaseTaskExecutionLock(id);
+    await stopPreviews();
   });
   for (const id of ids) releaseTaskExecutionLock(id);
   const stopped = [...new Set([...memoryIds, ...executionIds])];

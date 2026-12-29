@@ -7,6 +7,7 @@
  * confidence / suggested action, and records the result. Fire-and-forget by
  * design — never blocks or throws into the fallback path that calls it.
  */
+import { AI_CALLER, recordAiCall } from '../../../utils/ai-client/ai-call-log';
 import { assessRisk } from '../../observability/pii-risk/risk-assessor';
 import { mitigateText } from '../../observability/pii-risk/mitigate';
 import { getAuxAiMode, callClaudeCli } from '../../../utils/ai-client';
@@ -74,7 +75,7 @@ export async function diagnoseErrorWithLlm(input: DiagnoseErrorInput): Promise<v
   const maskedBlob = mitigateText(input.errorBlob, risk.level);
 
   const startedMs = Date.now();
-  let res: { content: string };
+  let res: Awaited<ReturnType<typeof callClaudeCli>>;
   try {
     res = await callClaudeCli(
       DIAGNOSIS_MODEL,
@@ -83,10 +84,27 @@ export async function diagnoseErrorWithLlm(input: DiagnoseErrorInput): Promise<v
       DIAGNOSIS_MAX_TOKENS,
     );
   } catch (err) {
+    // NOTE: This path bypasses sendAIMessage, so it writes the ai-calls line itself.
+    recordAiCall({
+      caller: AI_CALLER.errorDiagnosis,
+      provider: 'claude-cli',
+      model: DIAGNOSIS_MODEL,
+      durationMs: Date.now() - startedMs,
+      ok: false,
+    });
     log.warn({ err }, 'LLM error diagnosis call failed — skipping record');
     return;
   }
   const llmLatencyMs = Date.now() - startedMs;
+  recordAiCall({
+    caller: AI_CALLER.errorDiagnosis,
+    provider: 'claude-cli',
+    model: DIAGNOSIS_MODEL,
+    inputTokens: res.inputTokens,
+    outputTokens: res.outputTokens,
+    durationMs: llmLatencyMs,
+    ok: true,
+  });
 
   let parsed: LlmDiagnosisResponse;
   try {

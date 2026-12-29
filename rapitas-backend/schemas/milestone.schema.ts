@@ -9,6 +9,9 @@ export const milestoneSchema = {
     projectId: t.Number(),
     description: t.Optional(t.String()),
     dueDate: t.Optional(t.String()),
+    // NOTE: Validated in the route handler, not here — production Elysia omits the
+    // property name from schema errors, so the caller could not tell what was wrong.
+    acceptanceCriteria: t.Optional(t.Unknown()),
   }),
 
   update: t.Object({

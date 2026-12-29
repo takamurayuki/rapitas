@@ -14,6 +14,15 @@ import { setupTestTmpdir } from './setup/test-tmpdir-core';
 // Bun 1.3.13 on Windows does not set NODE_ENV automatically for bun test.
 process.env.NODE_ENV = 'test';
 
+// NOTE: A fixed test key unless the environment already has a valid one. Without
+// it any test that encrypts falls through to the OS keyring: locally that is the
+// developer's real keychain, and on Linux keyring-guard refuses once a batched
+// run holds 1024+ descriptors, so the main-sync PR's changed-tests run failed
+// (#2395). Tests of the resolver itself delete ENCRYPTION_KEY first.
+if (!/^[0-9a-f]{64}$/i.test(process.env.ENCRYPTION_KEY ?? '')) {
+  process.env.ENCRYPTION_KEY = 'a1'.repeat(32);
+}
+
 // Windows: scratch files go to ~/.rapitas/tmp so one Defender exclusion covers them.
 setupTestTmpdir(process.env, process.platform, homedir());
 

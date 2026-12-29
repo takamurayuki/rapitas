@@ -183,3 +183,27 @@ describe('MermaidBlock sanitization', () => {
     expect(container.querySelector('.nodeLabel')?.textContent).toBe('Start');
   });
 });
+
+// Task 2255 screen review: mermaid sizes each label box with `p { margin: 0 }`,
+// but the markdown densities put `!important` margins on every descendant `p`,
+// which pushed the text below its box and cut it off. jsdom has no layout, so
+// this pins the overrides that out-rank them; the pixels were checked in a browser.
+describe('MermaidBlock labels inside markdown text styles', () => {
+  it.each(['document', 'chat', 'note'] as const)(
+    'keeps %s paragraph spacing out of the diagram labels',
+    async (density) => {
+      mocks.render.mockResolvedValue({
+        svg: '<svg data-mermaid-mock="true"><foreignObject><div><p>命令の取得</p></div></foreignObject></svg>',
+      });
+      const { container } = renderWithIntl(
+        <MarkdownView content={'```mermaid\nflowchart LR\n  A-->B\n```'} density={density} />,
+      );
+      await waitFor(() => {
+        expect(container.querySelector('foreignObject p')).not.toBeNull();
+      });
+      const holder = container.querySelector('svg')?.parentElement;
+      expect(holder?.className).toContain('[&_foreignObject_p]:!m-0');
+      expect(holder?.className).toContain('[&_foreignObject_p]:!leading-[1.5]');
+    },
+  );
+});

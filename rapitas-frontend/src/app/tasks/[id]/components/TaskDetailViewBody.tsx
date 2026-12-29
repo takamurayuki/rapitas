@@ -7,6 +7,8 @@ import TaskAISection, { type TaskAISectionProps } from './TaskAISection';
 import TaskWorkflowSection from './TaskWorkflowSection';
 import TaskPreviewSection from './TaskPreviewSection';
 import SubtaskSection from './SubtaskSection';
+import ScreenUsageCheck from './screen-usage/ScreenUsageCheck';
+import { TaskStudyResultSection } from './TaskStudyResultSection';
 import type { ParallelExecutionStatus } from '@/feature/tasks/components/status/SubtaskExecutionStatus';
 import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
@@ -146,6 +148,11 @@ export default function TaskDetailViewBody({
           onDeleteLink={commentSystem.handleDeleteCommentLink}
         />
       </div>
+
+      {/* Draws nothing unless the 14-day usage question is open (#2285). */}
+      <ScreenUsageCheck taskId={taskId} />
+
+      <TaskStudyResultSection key={`${task.id}:${task.projectId}`} task={task} />
 
       {/* The AI assistant chat used to sit here, between the detail card and
           the execution card. It is ラピ's now — she is already the thing in

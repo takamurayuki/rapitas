@@ -112,6 +112,20 @@ describe('readPullRequestCiStatus', () => {
     ).toBe('unknown');
   });
 
+  test('a PR of another repository is judged by its own required checks', async () => {
+    const foreign = {
+      ...deps,
+      readChecks: async () => [
+        { name: 'verify', bucket: 'pass' },
+        { name: 'mobile', bucket: 'pass' },
+      ],
+      readRequired: async () => ['verify'],
+    };
+    expect(await readPullRequestCiStatus(1, 7, foreign)).toBe('pass');
+    const red = { ...foreign, readChecks: async () => [{ name: 'verify', bucket: 'fail' }] };
+    expect(await readPullRequestCiStatus(1, 7, red)).toBe('fail');
+  });
+
   test('answers unknown when the checks hang or fail', async () => {
     const hang = { ...deps, readChecks: () => new Promise<never>(() => {}) };
     expect(await readPullRequestCiStatus(1, 7, hang, 20)).toBe('unknown');

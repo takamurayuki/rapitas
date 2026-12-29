@@ -49,10 +49,10 @@ describe('judgePair — conflict-prone scope', () => {
       reason: 'conflict_prone_file',
     },
     {
-      name: 'messages/ja.json vs messages/en.json (same kind)',
+      name: 'messages/ja.json vs messages/en.json (generated bundles)',
       cand: ['rapitas-frontend/messages/ja.json'],
       act: ['rapitas-frontend/messages/en.json'],
-      reason: 'conflict_prone_file',
+      reason: null,
     },
     {
       name: 'schema vs messages (different kinds)',

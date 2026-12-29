@@ -26,6 +26,8 @@
 # ===== 書き込み経路の整合性（#1330 / #1332） =====
 # 一括削除が削除 choke point を通ること、保護タスクを拒否して報告すること。
 tests/routes/tasks/batch-v2.test.ts
+# バッチの起票が POST /tasks と同じ検証・作成を通ること(#2230)。
+routes/tasks/batch-v2-create.test.ts
 tests/routes/tasks/tasks.subtask-admin.test.ts
 
 # 停止が失敗を飲まずに statusResetFailed を返すこと。
@@ -89,6 +91,8 @@ routes/workflow/handlers/workflow-handlers-dry-run.id-validation.test.ts
 routes/workflow/core/workflow.read-http-contract.test.ts
 # Task 1843: /agents/executing-tasks reads executions by session ids
 routes/agents/execution-management/agent-resume-router.executing.test.ts
+# nav84: /tasks/executing の応答行に質問の選択肢（questionDetails）を waiting_for_input の行だけ載せる
+routes/agents/execution-management/executing-tasks-response.test.ts
 # タスク1732: verify 保存と CLI の公開経路で障害待ちを適用する。
 services/workflow/github-outage/__tests__/publish-entry.test.ts
 
@@ -105,5 +109,37 @@ routes/workflow/handlers/workflow-handlers-resume-question-version.test.ts
 routes/workflow/screen-result-image.routes.test.ts
 # Task 2119: POST /tasks tells an agent which spec items its task is missing.
 routes/tasks/task-create-filing-gaps.test.ts
+# Task 2183: POST /tasks returns filingIssues, the writing mistakes of the new task.
+routes/tasks/task-create-filing-issues.test.ts
 # Task 2120: originTaskId records which task filed a task.
 routes/tasks/task-create-origin.test.ts
+routes/ai/assistant-roadmap.goal-promotion.test.ts
+routes/ai/assistant-roadmap.development.test.ts
+routes/system/notifications.goal-stall.test.ts
+# Task 2219: POST and PATCH /tasks keep the goal and milestone in agreement.
+routes/tasks/task-goal-link-routes.test.ts
+
+# Theme default goal (task 2225): theme routes and every themed task writer.
+routes/organization/theme-goal-link.routes.test.ts
+services/task/theme-goal-writers.services.test.ts
+services/task/theme-goal-writers.routes.test.ts
+
+# "〜を開いて" through POST /assistant/route (task 2294).
+routes/ai/assistant-query.open.routes.test.ts
+
+# Knowledge comparison counts bounce-free completions through GET (task 2305).
+routes/agents/supervision/acceptance-status.knowledge-bounce-free.test.ts
+# Workflow-mode stratified knowledge difference through GET (task 2310).
+routes/agents/supervision/acceptance-status.knowledge-stratified.test.ts
+routes/ai/assistant-status.notices.routes.test.ts
+routes/workflow/screen-result-diff.routes.test.ts
+routes/agents/agent-metrics/pareto-removed.routes.test.ts
+routes/agents/agent-metrics/usage-budget-trimmed.routes.test.ts
+# nav85: slots の行に自動実行の状態ラベル・処理済み件数・最終エラーを出す（answerStatus と実ソースの select）。
+# 純関数寄りだが status-answer / status-prisma-source の import 範囲が広いので、カバレッジを測らないこちらに置く。
+services/assistant/status/status-answer.slots.test.ts
+services/assistant/status/status-prisma-source.themes.test.ts
+# nav85: 会話スペースの保存が status カードの行（kind 'status'）を受け付ける。
+services/rapi-chat/snapshot-limits.status-kind.test.ts
+# Task 2363: GET /agents/supervision/app-metrics through the router.
+routes/agents/supervision/app-metrics.routes.test.ts

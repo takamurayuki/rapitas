@@ -4,11 +4,11 @@
  *
  * One goal: its milestones (節目), the tasks not filed under one yet, and the
  * milestone actions (add, edit criteria, pause/resume, confirm, reopen,
- * delete). Every action reloads the goal, so the reach rate shown is always
+ * delete) and deleting the whole goal. Every action reloads the goal, so the reach rate shown is always
  * the server's — never a client-side guess.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { apiErrorMessage, goalsApi } from './goals-api';
+import { apiErrorMessage, goalsApi, type GoalDeletionPreview } from './goals-api';
 import type { GoalDetail, UnassignedTask } from './goals.types';
 
 const messageOf = (err: unknown) =>
@@ -81,6 +81,26 @@ export function useGoalDetail(goalId: number) {
     deleteMilestone: (milestoneId: number) => run(() => goalsApi.deleteMilestone(milestoneId)),
     fileTask: (taskId: number, milestoneId: number) =>
       run(() => goalsApi.fileTask(taskId, milestoneId)),
+    /** What deleting the goal would remove, or the reason it could not be read. */
+    loadDeletionPreview: async (): Promise<
+      { preview: GoalDeletionPreview } | { error: string }
+    > => {
+      try {
+        return { preview: await goalsApi.deletionPreview(goalId) };
+      } catch (err) {
+        return { error: messageOf(err) };
+      }
+    },
+    // Deliberately not through `run`: it reloads on success, and the goal it
+    // would reload is gone (404). The caller navigates away instead.
+    deleteGoal: async (): Promise<string | null> => {
+      try {
+        await goalsApi.deleteGoal(goalId);
+        return null;
+      } catch (err) {
+        return messageOf(err);
+      }
+    },
   };
 }
 

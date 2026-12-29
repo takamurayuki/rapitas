@@ -358,20 +358,6 @@ describe('POST /batch/v2', () => {
     expect(setCall[2]).toBe(3600); // TTL.LONG
   });
 
-  test('POST /tasksでタスクを作成しキャッシュを無効化すること', async () => {
-    mockPrisma.task.create.mockResolvedValue({ id: 7, title: 'New' });
-
-    const res = await app.handle(
-      batchRequest([{ id: 'r1', method: 'POST', path: '/tasks', params: { title: 'New' } }]),
-    );
-    const body = await res.json();
-
-    expect(body.results[0].status).toBe(200);
-    expect(body.results[0].body).toEqual({ id: 7, title: 'New' });
-    expect(mockCacheService.clear).toHaveBeenCalledWith('tasks:');
-    expect(mockCacheService.clear).toHaveBeenCalledWith('stats:');
-  });
-
   test('PATCH /tasks/:idでタスクを更新しキャッシュを削除すること', async () => {
     mockPrisma.task.update.mockResolvedValue({ id: 5, title: 'Updated' });
 

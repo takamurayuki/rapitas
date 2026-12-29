@@ -246,7 +246,14 @@ function NotificationContent({
       </div>
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium text-zinc-900 dark:text-zinc-50 truncate">{title}</p>
-        <p className="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-2">{message}</p>
+        <p
+          className={`text-xs text-zinc-600 dark:text-zinc-400 ${
+            // The weekly review carries one line per study kind; cutting it would hide them.
+            notification.type === 'goal_weekly_review' ? 'whitespace-pre-line' : 'line-clamp-2'
+          }`}
+        >
+          {message}
+        </p>
         <p className="text-xs text-zinc-500 dark:text-zinc-500 mt-1">
           {formatTime(notification.createdAt)}
         </p>

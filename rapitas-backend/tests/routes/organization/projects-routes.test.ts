@@ -19,6 +19,9 @@ const mockPrisma = {
   milestone: {
     findMany: mock(() => Promise.resolve([])),
   },
+  // DELETE empties Theme.projectId in the same transaction as the delete.
+  $transaction: (run: (tx: unknown) => Promise<unknown>): Promise<unknown> => run(mockPrisma),
+  $executeRaw: mock(() => Promise.resolve(0)),
 };
 
 mock.module('../../../config/database', () => ({
@@ -251,6 +254,7 @@ describe('DELETE /projects/:id', () => {
     expect(mockPrisma.project.delete).toHaveBeenCalledWith({
       where: { id: 1 },
     });
+    expect(mockPrisma.$executeRaw).toHaveBeenCalled();
   });
 
   test('無効なIDで400を返すこと', async () => {

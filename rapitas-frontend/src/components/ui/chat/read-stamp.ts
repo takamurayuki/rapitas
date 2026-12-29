@@ -23,8 +23,8 @@ export const STAMP_OK = '👌';
 /** The intent of a sentence that was not routed anywhere: she talks. */
 export const READ_AS_CHAT = 'chat';
 
-// NOTE: ideaTidy, status, reply and operate are web-only for now (task 1604);
-// rapitas-mobile does not ask for the last three and never receives them.
+// NOTE: ideaTidy, status, reply, operate (task 1604) and note (task 2255) are
+// web-only for now; rapitas-mobile asks for none of the last four.
 const ON_IT = new Set([
   'create',
   'roadmap',
@@ -34,6 +34,7 @@ const ON_IT = new Set([
   'companion',
   'reply',
   'operate',
+  'note',
 ]);
 /** Intents read as keeping an eye on things. */
 const WATCHING = new Set(['watch', 'status']);

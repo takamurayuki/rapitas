@@ -257,9 +257,10 @@
     "contradictions": "矛盾管理",
     "memoryVisualization": "記憶の成長",
     "growthLedger": "成長台帳",
-    "paretoFrontier": "効率フロンティア",
     "failureLineage": "失敗の系譜図",
     "missSignatures": "検出漏れ学習",
+    "supervisionAcceptance": "監督の合格",
+    "testFailureCorrelation": "試験の失敗の相関",
     "memoryAdmin": "メモリ管理",
     "growthReport": "デイリーレポート",
     "settings": "設定",
@@ -2213,102 +2214,6 @@
         "chainLine": "{label}: {matched}/{expected} 件を再現"
       }
     },
-    "pareto": {
-      "pageTitle": "効率フロンティア",
-      "pageSubtitle": "過去のワークフロー実行ログから実行時間・成功率・リソースコストのパレート最適解を可視化し、ビジネス目標からパラメータセットを推奨します",
-      "cpuMemoryNotice": "CPU/メモリの実測値は実行ログに記録されていないため、リソース消費量の軸は1実行あたりのコスト（USD）で代用しています。",
-      "filters": {
-        "title": "集計条件",
-        "windowDays": "集計期間",
-        "days": "直近{days}日",
-        "complexityBand": "データ特性（複雑度）",
-        "role": "役割",
-        "band": {
-          "all": "すべて",
-          "low": "低複雑度（〜35）",
-          "medium": "中複雑度（36〜70）",
-          "high": "高複雑度（71〜）"
-        }
-      },
-      "workflowType": {
-        "lightweight": "軽量",
-        "standard": "標準",
-        "comprehensive": "詳細",
-        "unknown": "タイプ不明"
-      },
-      "roles": {
-        "all": "すべての役割",
-        "researcher": "調査",
-        "planner": "計画",
-        "implementer": "実装",
-        "verifier": "検証",
-        "auto_verifier": "自動検証"
-      },
-      "segment": {
-        "title": "{workflowType} × {role}",
-        "sampleSize": "{count}件",
-        "baseline": "現状ミックス",
-        "frontier": "パレート最適",
-        "dominated": "劣位",
-        "unreliableShort": "データ不足",
-        "axisTime": "平均実行時間（秒）"
-      },
-      "table": {
-        "model": "モデル",
-        "samples": "件数",
-        "successRate": "成功率",
-        "timeSec": "平均実行時間",
-        "costUsd": "平均コスト",
-        "status": "判定",
-        "optimal": "パレート最適",
-        "dominated": "劣位",
-        "unreliable": "データ不足（{min}件未満）",
-        "currentMix": "基準",
-        "ci": "数値は 推定値 [95%信頼区間下限 – 上限]。成功率はWilson区間、時間・コストは正規近似。"
-      },
-      "goal": {
-        "title": "ビジネス目標からパラメータセットを推奨",
-        "hint": "月初の目標を入力すると、集計条件内の各ワークフロータイプ×役割について、目標を満たす最も低コストなモデル割り当てと月間影響の試算を返します。",
-        "kind": "目標の種類",
-        "kinds": {
-          "successRate": "成功率を目標値まで引き上げる",
-          "throughput": "スループットを向上させる",
-          "cost": "コストを削減する"
-        },
-        "valueLabel": {
-          "successRate": "目標成功率（%）",
-          "throughput": "スループット向上率（%）",
-          "cost": "コスト削減率（%）"
-        },
-        "submit": "推奨を計算",
-        "loading": "計算中..."
-      },
-      "recommendation": {
-        "title": "推奨結果",
-        "correlationNote": "推奨は過去実行の相関に基づく推定であり、モデル間の無作為割り当てによる因果効果ではありません。信頼度は推奨点の件数（20件で100%）に基づきます。",
-        "noSegments": "集計条件に該当する実行がありません。",
-        "reason": {
-          "ok": "目標達成可能",
-          "already_met": "現状で目標達成済み",
-          "insufficient_data": "データ不足",
-          "target_unreachable": "目標未達"
-        },
-        "recommended": "推奨パラメータセット",
-        "alternative": "最も近い候補",
-        "current": "現状",
-        "insufficientHint": "この区分には信頼できる候補（{min}件以上）がありません。",
-        "monthlyVolume": "月間実行数（推定）",
-        "deltaCost": "コスト差分 / 月",
-        "deltaTime": "実行時間差分 / 件",
-        "deltaHours": "所要時間差分 / 月",
-        "deltaSuccess": "成功率差分",
-        "confidence": "信頼度"
-      },
-      "empty": {
-        "title": "集計対象の実行がありません",
-        "hint": "ワークフロー実行が蓄積されると、ワークフロータイプ×役割ごとのパレート曲線がここに表示されます"
-      }
-    },
     "growth": {
       "pageTitle": "自己成長台帳",
       "pageSubtitle": "ワークフロー遷移と懸念履歴から見る、時間とともに賢くなっている週次の証拠",
@@ -2465,6 +2370,8 @@
       "snapshotAgeValue": "{minutes} 分前",
       "snapshotNone": "未作成",
       "blockingTasks": "未解決の失敗・中断タスク",
+      "blockingTasksMore": "＋{count}件",
+      "blockingTasksLess": "閉じる",
       "none": "なし",
       "knowledgeTitle": "知識再利用の比較評価",
       "evalSetVersion": "評価セットバージョン",
@@ -2497,6 +2404,68 @@
         "publish_after_stop_detected": "停止後に公開された変更がある",
         "subtask_not_counted": "サブタスクは件数に含めない",
         "unresolved_high_severity_concern": "重要な未解決品質欠陥がある"
+      },
+      "skipReasons": {
+        "title": "答えなかった理由（直近7日）",
+        "caption": "理由ごとの件数",
+        "reasonColumn": "理由",
+        "countColumn": "件数",
+        "empty": "直近7日に答えなかった質問はありません",
+        "loadFailed": "読み込めませんでした",
+        "codes": {
+          "kind_disabled": "この種類の質問の委任が有効でない",
+          "kind_not_delegable": "委任できない種類の質問",
+          "cause_not_allowed": "対象外の経緯で止まった質問",
+          "unparseable": "選択肢を読み取れない",
+          "no_recommendation": "推奨の選択肢が無い",
+          "flagged_option": "自由記述、検査の変更、人の作業が要る選択肢がある",
+          "needs_human": "人の回答が必要な質問",
+          "no_question": "質問の本文か停止の記録が無い",
+          "no_shadow": "ラピの下書き回答が無い",
+          "stale_shadow": "下書きの後に質問が変わった",
+          "truncated": "本文が途中で切れた状態で下書きした",
+          "shadow_escalated": "下書きが人に回すと判断した",
+          "shadow_incomplete": "下書きが全部の質問を選べていない",
+          "excluded": "タスクが自動実行の対象外",
+          "theme_paused": "テーマが一時停止中",
+          "stopping": "タスクが停止処理中",
+          "revision_route": "回答が計画や完了条件の変更につながる",
+          "criteria_changed": "質問の後に完了条件が変わった",
+          "no_activation": "委任の有効化の記録が無い",
+          "schema": "データベースの形に触れる",
+          "protected_path": "保護パスに触れる",
+          "new_dependency": "新しい依存に触れる",
+          "review_override": "レビューの上書きに触れる",
+          "irreversible": "取り消せない操作に触れる",
+          "undecided": "方針が未定の内容に触れる"
+        },
+        "english": {
+          "kind_disabled": "Delegation is not enabled for this kind of question",
+          "kind_not_delegable": "A kind of question that cannot be delegated",
+          "cause_not_allowed": "Stopped for a cause that delegation does not cover",
+          "unparseable": "The options could not be read",
+          "no_recommendation": "There is no recommended option",
+          "flagged_option": "An option needs free text, a gate change or manual work",
+          "needs_human": "The question requires a person's answer",
+          "no_question": "The question text or the pause record is missing",
+          "no_shadow": "Rapi has no draft answer",
+          "stale_shadow": "The question changed after the draft",
+          "truncated": "The draft was made from truncated text",
+          "shadow_escalated": "The draft left it to a person",
+          "shadow_incomplete": "The draft did not answer every question",
+          "excluded": "The task is excluded from auto-run",
+          "theme_paused": "The theme is paused",
+          "stopping": "The task is being stopped",
+          "revision_route": "An answer would change the plan or acceptance criteria",
+          "criteria_changed": "The acceptance criteria changed after the question",
+          "no_activation": "There is no activation record for delegation",
+          "schema": "Touches the database schema",
+          "protected_path": "Touches a protected path",
+          "new_dependency": "Touches a new dependency",
+          "review_override": "Touches a review override",
+          "irreversible": "Touches an irreversible operation",
+          "undecided": "Touches an undecided policy"
+        }
       }
     },
     "executionDashboard": {
@@ -2682,6 +2651,8 @@
     "rejectPlan": "計画を却下",
     "planApprovalRequired": "計画の承認が必要です",
     "reviewPlanToApprove": "計画タブで内容を確認し、承認すると実装フェーズに移行します",
+    "schemaApprovalBanner": "この計画にはデータベースの形の変更が含まれます。承認の画面で対象と理由を確認してください。",
+    "openApprovalDialog": "承認の画面を開く",
     "nextPhase": "次: {phase}",
     "executing": "実行中...",
     "execute": "実行",
@@ -2745,7 +2716,19 @@
       "confirmPrompt": "この計画内容を確認して、実装を開始するか判断してください",
       "rejectExecute": "却下実行",
       "reject": "却下",
-      "approve": "承認・実装開始"
+      "approve": "承認・実装開始",
+      "schemaGuard": {
+        "title": "人の承認が要る変更が含まれます",
+        "stepCheck": "1 対象を確認",
+        "stepReason": "2 理由を書く",
+        "stepApprove": "3 承認する",
+        "filesLabel": "対象のファイル",
+        "reasonLabel": "承認の理由（必須）",
+        "reasonPlaceholder": "なぜこの変更を承認するのか、自分の言葉で書く",
+        "reasonNote": "理由が空のあいだは承認を送れません。理由は自動では入りません。",
+        "loading": "読み込み中",
+        "fetchFailed": "対象のファイルを取得できませんでした"
+      }
     },
     "viewer": {
       "advanceFailed": "フェーズの実行に失敗しました"
@@ -3268,6 +3251,14 @@
   "themes": {
     "autoRunPriorityLabel": "自動実行の優先度",
     "autoRunPriorityDescription": "自動実行の枠が空いたとき、値が大きいテーマのタスクから先に選びます（-100〜100、既定 0）。同じ値ならテーマ ID の小さい順です。",
+    "defaultGoalLabel": "既定のゴール（任意）",
+    "defaultGoalNone": "なし",
+    "defaultGoalHint": "選ぶとこのテーマの既定のゴールになる。「なし」に戻すと外れる。",
+    "defaultGoalLoading": "読み込み中…",
+    "defaultGoalEmpty": "選べるゴールがありません",
+    "defaultGoalFetchFailed": "ゴールを取得できません",
+    "defaultGoalFetchFailedReason": "ゴールの一覧の取得に失敗したため変更できません。今の設定のまま保存できます。",
+    "defaultGoalUnlisted": "一覧にないゴール（ID: {id}）",
     "title": "テーマ一覧",
     "subtitle": "テーマを管理します。開発プロジェクトの設定もここで行えます。",
     "themeName": "テーマ名",
@@ -4581,7 +4572,9 @@
       "done": "完了",
       "doneTooltip": "検証のあとの処理まで終わりました",
       "done_manual_commit": "自動の処理は完了（コミット・PR は設定でオフ）",
-      "done_manual_commitTooltip": "自動コミット・自動の PR 作成が設定でオフのため、検証のあとの自動の処理はありません"
+      "done_manual_commitTooltip": "自動コミット・自動の PR 作成が設定でオフのため、検証のあとの自動の処理はありません",
+      "auto_merge_stopped": "自動マージ保留",
+      "auto_merge_stoppedTooltip": "自動マージが止まっています"
     },
     "verifyReview": {
       "pending": "差分レビュー中",
@@ -5771,7 +5764,7 @@
         },
         "ci_watch": {
           "label": "CI 監視（本線）",
-          "desc": "各プロジェクトの本線ブランチの最新 CI 実行を確認し、失敗しているワークフローを失敗ジョブ・ステップ名つきで懸念バックログに自動起票します（PR の CI 修復ループとは別に、本線の赤を放置しないための番人です）。"
+          "desc": "各プロジェクトの本線ブランチの最新 CI 実行を約1時間ごとに確認し、失敗しているワークフローを失敗ジョブ・ステップ名つきで懸念バックログに自動起票して、直すタスクを作ります（同じワークフローの未完了のタスクがあれば作りません）。この監視には頻度・曜日・時刻の設定は使われません。"
         },
         "security_alert_tasks": {
           "label": "セキュリティ警告からのタスク起票",
@@ -6799,16 +6792,14 @@
     }
   },
   "usageBudget": {
-    "title": "AI利用の予算計画",
-    "description": "日別・テーマ別の使用量を観測し、月間の目安予算とテーマ配分を設定します。予算を超えても実行は止まりません。",
-    "openFromMetrics": "予算計画",
+    "title": "テーマ別の使用量",
+    "description": "テーマごとの日々の使用量を確認し、集計の分類の規則を整えます。",
+    "openFromMetrics": "テーマ別の使用量",
     "loadFailed": "データの取得に失敗しました",
     "unclassified": "未分類",
     "unknownTheme": "テーマ #{id}",
-    "tokensValue": "{value} トークン",
-    "executionsValue": "{value} 回",
-    "dailyTitle": "日別・テーマ別の使用量",
-    "periodLabel": "表示期間",
+    "dailyTitle": "テーマごとの日々の使用量",
+    "periodLabel": "期間",
     "periodDays": "直近 {days} 日",
     "colDate": "日付",
     "colTheme": "テーマ",
@@ -6816,70 +6807,26 @@
     "colExecutions": "実行回数",
     "colDuration": "所要時間",
     "colCost": "金額",
-    "totalRow": "合計",
     "noUsage": "この期間の実行記録はありません",
     "costUnavailable": "実コストが取得できないため、トークン数で表示しています",
     "costPartial": "金額は実コストを取得できた {known} / {total} 件のみの合計です",
     "unresolvedNote": "タスクと結び付けられなかった実行 {count} 件は未分類に含めています",
     "durationMinutes": "{value} 分",
-    "projectionTitle": "今月の進捗と予測",
-    "notConfigured": "月間予算はまだ設定されていません。下のフォームから設定できます。",
-    "used": "使用量",
-    "limit": "上限",
-    "remaining": "残り",
-    "avg7": "直近7日平均（1日あたり）",
-    "daysToExhaust": "約 {days} 日で上限に達する見込み",
-    "noForecast": "直近7日間の利用が無いため予測できません",
-    "projectedMonthEnd": "月末時点の見込み",
-    "level_none": "目安内",
-    "level_warn80": "80% に到達",
-    "level_warn90": "90% に到達",
-    "level_exceeded": "上限を超過（実行は継続中）",
-    "snoozedUntil": "{time} まで確認を後回し中",
-    "settingsTitle": "月間予算",
-    "unit": "予算の単位",
-    "unitTokens": "トークン数",
-    "unitExecutions": "実行回数",
-    "monthlyLimit": "月間上限",
-    "limitInvalid": "正の整数を入力してください",
     "save": "保存",
     "saving": "保存中…",
     "saved": "保存しました",
     "saveFailed": "保存に失敗しました",
-    "sharesTitle": "テーマ別の配分",
-    "sharesDescription": "テーマごとの配分比率（%）を手動で決めます。合計は 100% 以下にしてください。",
-    "sharePercent": "配分 (%)",
-    "allocated": "配分量",
-    "addShare": "テーマを追加",
     "selectTheme": "テーマを選択",
     "remove": "削除",
-    "unallocated": "未配分 {percent}%",
-    "shareTotalTooHigh": "配分の合計が 100% を超えています",
-    "suggestionTitle": "直近30日の実績からの提案（保存はされません）",
-    "applySuggestion": "提案を初期値として入力",
-    "noSuggestion": "直近30日の利用実績が無いため提案できません",
-    "manageThemes": "テーマの名前変更・編集",
-    "rulesTitle": "分類ルール",
-    "rulesDescription": "テーマ未設定のタスクを、タイトルに含まれるキーワードで集計上のテーマへ振り分けます（上のルールが優先。タスク自体は変更しません）。",
+    "rulesTitle": "分類の規則",
+    "rulesDescription": "規則は全件を置き換えて保存します。この規則が上の表の集計に使われます。",
     "keyword": "キーワード",
     "targetTheme": "振り分け先",
     "enabled": "有効",
-    "addRule": "ルールを追加",
+    "addRule": "規則を追加",
     "moveUp": "上へ",
-    "noRules": "ルールはありません",
-    "ruleInvalid": "キーワードと振り分け先テーマを入力してください",
-    "promptTitle_warn80": "AI利用予算の 80% に到達しました",
-    "promptTitle_warn90": "AI利用予算の 90% に到達しました",
-    "promptTitle_exceeded": "AI利用予算の上限を超えました",
-    "promptUsage": "今月の使用量 {used} / 上限 {limit}（残り {remaining}）",
-    "promptForecast": "直近7日間の平均（1日あたり {avg}）から、約 {days} 日で上限に達する見込みです。",
-    "promptNotRunning": "実行は停止していません。どうするか選んでください。",
-    "continue": "続行",
-    "defer": "後回し（24時間）",
-    "changeLimit": "上限を変更",
-    "newLimit": "新しい月間上限",
-    "applyLimit": "上限を保存",
-    "actionFailed": "操作に失敗しました。もう一度お試しください。"
+    "noRules": "規則はありません",
+    "ruleInvalid": "キーワードと振り分け先テーマを入力してください"
   },
   "deviationTimeline": {
     "title": "計画と実行の逸脱",
@@ -6969,66 +6916,6 @@
         "6": "土曜日"
       }
     }
-  },
-  "triage": {
-    "title": "判断トリアージ",
-    "empty": "判断待ちはありません",
-    "remainingLabel": "残り{count}件",
-    "kind": "種別",
-    "summary": "要点",
-    "impact": "影響範囲",
-    "amount": "金額",
-    "amountUnknown": "金額不明",
-    "impactSubtasks": "サブタスク{count}件",
-    "impactFiles": "ファイル{count}件",
-    "impactUnknown": "影響範囲は不明",
-    "kinds": {
-      "subtask_creation": "サブタスク作成",
-      "task_execution": "タスク実行",
-      "task_completion": "タスク完了",
-      "code_review": "コードレビュー"
-    },
-    "actions": {
-      "approve": "承認",
-      "defer": "保留",
-      "reject": "差し戻し",
-      "next": "次へ",
-      "undo": "取り消し",
-      "reload": "再読み込み"
-    },
-    "confirm": {
-      "title": "確認が必要です",
-      "body": "金額が1万円を超えるか不明のため、もう一度承認キー（{key}）で確定します。Escで中止します。",
-      "cancel": "中止"
-    },
-    "irreversibleNotice": "承認すると実行や外部通知が行われ、確定後は取り消せません。取り消しは確定前の約{seconds}秒間のみ可能です。",
-    "conflict": {
-      "title": "他の操作で状態が変わりました",
-      "body": "項目の内容が取得後に更新されています。再読み込みしてください。"
-    },
-    "announce": {
-      "approved": "承認しました。残り{count}件",
-      "rejected": "差し戻しました。残り{count}件",
-      "deferred": "保留しました。残り{count}件",
-      "skipped": "次へ進みました。残り{count}件",
-      "undone": "取り消しました。残り{count}件",
-      "undoUnavailable": "取り消せません。確定済みのため外部通知は戻せません",
-      "confirmRequired": "確認が必要です。承認キーをもう一度押すと確定します",
-      "confirmCancelled": "確認を中止しました",
-      "conflict": "競合を検出しました。再読み込みしてください",
-      "failed": "操作に失敗しました。項目を戻しました",
-      "reloaded": "再読み込みしました。残り{count}件",
-      "empty": "判断待ちはありません"
-    },
-    "timer": {
-      "estimate": "この種の判断は通常約{minutes}分（直近{count}件の中央値）",
-      "insufficient": "記録が{min}件たまると、この種の判断の所要時間の目安を表示します",
-      "start": "判断を開始",
-      "finish": "判断を完了",
-      "discard": "計測を破棄",
-      "elapsed": "経過 {time}"
-    },
-    "loadFailed": "判断待ちの取得に失敗しました"
   },
   "themePicker": {
     "title": "テーマを選択",
@@ -7123,11 +7010,45 @@
     "resume": "再開する",
     "delete": "節目を削除",
     "deleteConfirm": "この節目を削除しますか？ 中のタスクは削除されず、節目から外れます。",
+    "deleteGoal": {
+      "section": "ゴールの削除",
+      "description": "このゴールと、節目、結び付いたタスクをまとめて消します。",
+      "button": "ゴールを削除",
+      "dialogTitle": "ゴールを削除しますか",
+      "willGo": "消えるもの",
+      "rowGoal": "ゴール",
+      "rowMilestones": "節目",
+      "rowTasks": "結び付いたタスク",
+      "count": "{count}件",
+      "noteTasks": "タスクは、画面のタスクの削除と同じ扱いで消えます。",
+      "noteAtomic": "どれか1つでも消せないと、何も消えません。",
+      "protected": "保護されたタスクが{count}件あるため、削除できません。",
+      "cancel": "取りやめる",
+      "submit": "削除する"
+    },
     "unassigned": {
       "title": "節目に入っていないタスク（{count}件）",
       "description": "どの節目に向けたタスクかを選ぶと、節目ごとの進み具合が分かります",
       "fileLabel": "「{title}」を入れる節目",
       "pick": "節目を選ぶ"
+    },
+    "reschedule": {
+      "title": "今週の振り返り",
+      "draft": "下書き",
+      "overdue": "期限を過ぎた未完了",
+      "completed": "今週の完了",
+      "count": "{count}件",
+      "lead": "期限を過ぎた未完了があるため、残りの期限を詰め直した案です。確定するまで、タスクの期限は変わりません。",
+      "caption": "期限が変わるタスク",
+      "colTask": "タスク",
+      "colFrom": "変更前の期限",
+      "colTo": "変更後の期限",
+      "endExisting": "終点は{date}です。期限を過ぎていないタスクは後ろへ動きません。",
+      "endNew": "未来の期限が無いため、今日から1日1件で並べ、終点が{date}に変わります。期限を過ぎていないタスクは後ろへ動きません。",
+      "validity": "この案は今週のあいだだけ有効です。案の新しい期限が過去になった場合や、案の作成後にタスクが変わっていた場合は確定できず、何も変わりません。",
+      "confirm": "この案で確定する",
+      "loadFailed": "組み直しの案を読み込めませんでした",
+      "confirmFailed": "確定できませんでした。画面を開き直して確かめてください"
     },
     "openInsights": "製品の目的の指標を見る",
     "insights": {
@@ -7172,6 +7093,70 @@
         "note": "未到達は期日前の節目を含みます。件数と最終更新日は期間にかかわらず現在の状態です。"
       },
       "limits": "履歴の記録が無いため、停滞と再開は各行の最終更新時刻から推定しています。取り消しの記録が始まる前に取り消された節目は、成果の品質に含まれません。"
+    },
+    "study": {
+      "title": "結果と合格ライン",
+      "steps": {
+        "setup": "1 設定する",
+        "record": "2 タスクで残す",
+        "check": "3 ここで確かめる"
+      },
+      "loadFailed": "結果を読み込めませんでした",
+      "status": {
+        "none": "まだ結果がありません",
+        "pass": "合格ライン以上",
+        "below": "直近は合格ライン未満"
+      },
+      "studyTime": "直近7日の学習時間 {recent}分（合計 {total}分）",
+      "studyTimeNote": "ゴールのタスクで完了した作業ポモドーロの合計です",
+      "nextStep": "次: タスクを開いて最初の結果を残す",
+      "recent": "直近3回（解いた日が新しい順） / 合格ライン {score}",
+      "weakest": "間違いが最も多い分野: {name}",
+      "configure": "種類と分野を設定する",
+      "settings": {
+        "summary": "設定（種類・合格ライン・満点・分野）",
+        "kindName": "種類名",
+        "passingScore": "合格ライン",
+        "maxScore": "満点",
+        "fieldName": "分野名",
+        "removeKind": "この種類を外す",
+        "addKind": "種類を追加",
+        "removeField": "外す",
+        "addField": "分野を追加",
+        "removedNote": "外した種類・分野は集計に出ない。記録は残る。",
+        "save": "設定を保存",
+        "saveFailed": "設定を保存できませんでした",
+        "loadFailed": "設定を読み込めませんでした。保存はできません。"
+      },
+      "entry": {
+        "title": "結果を残す",
+        "steps": {
+          "kind": "種類",
+          "score": "点数",
+          "mistakes": "分野ごとの間違い",
+          "solvedOn": "解いた日"
+        },
+        "kind": "種類",
+        "pickKind": "（種類を選ぶ）",
+        "score": "点数（0〜満点）",
+        "required": "必須",
+        "solvedOn": "解いた日",
+        "defaultDay": "既定は端末の今日",
+        "mistakes": "分野ごとの間違えた数（空は0）",
+        "save": "結果を保存",
+        "saving": "保存中…",
+        "saveHint": "種類・点数が空の間は保存できない。送信中は再送できない。",
+        "saved": "保存しました。",
+        "savedHint": "点数と間違えた数は空に戻り、続けて1回分を残せる。種類と日付は残す。",
+        "checkGoal": "ゴールで確かめる",
+        "failed": "保存できませんでした（{reason}）。入力は残してある。",
+        "unknownReason": "原因不明",
+        "loadFailed": "設定を読み込めませんでした"
+      },
+      "queued": {
+        "title": "送信待ち（オフライン）",
+        "entry": "点数と間違えた数は空にして、同じ結果の再入力を防ぐ。"
+      }
     }
   },
   "workflowImplementation": {
@@ -7333,6 +7318,24 @@
       "unavailable": "候補を挙げられませんでした。条件で絞るほうを試してみてください。",
       "error": "うまくいきませんでした。もう一度試してください。"
     },
+    "note": {
+      "heading": "ノートの下書き（まだ保存されていません）",
+      "drafting": "下書きを作っています…（数分かかることがあります）",
+      "destination": "保存先：",
+      "unfiled": "未分類",
+      "goalQuestion": "どのゴールのノートにしますか？",
+      "goalGroup": "保存先のゴール",
+      "goalTheme": "ゴールのテーマ",
+      "preview": "全文プレビュー",
+      "notYet": "押すまで何も保存されません",
+      "save": "ノートに保存",
+      "saving": "保存しています…",
+      "savedStrong": "保存しました。",
+      "savedHint": "ノート画面から開けます。",
+      "draftFailed": "下書きを作れませんでした。何も保存していません。",
+      "diagramMissing": "図を作れなかったため、下書きを出せませんでした。何も保存していません。",
+      "saveFailed": "保存できませんでした。もう一度押してください。"
+    },
     "mode": {
       "chat": "対話",
       "watch": "要対応",
@@ -7345,7 +7348,21 @@
       "ideaTidy": "アイデアを整理",
       "status": "状況の確認",
       "reply": "質問への回答",
-      "operate": "タスクの操作"
+      "operate": "タスクの操作",
+      "note": "ノートにまとめる",
+      "open": "画面を開く"
+    },
+    "open": {
+      "opened": "開きました",
+      "movedToItem": "本体の画面を{name}の詳しい画面へ移しました",
+      "movedToNotes": "本体の画面をノートの画面へ移しました",
+      "movedToGoals": "本体の画面をゴールの一覧へ移しました",
+      "movedToCalendar": "本体の画面をカレンダーの画面へ移しました",
+      "movedToKnowledge": "本体の画面を知識の画面へ移しました",
+      "movedToConcerns": "本体の画面を懸念の画面へ移しました",
+      "movedToIdeas": "本体の画面をアイデアの画面へ移しました",
+      "missing": "見つかりません",
+      "missingHint": "その番号の画面は開けませんでした"
     },
     "roadmap": {
       "title": "計画を立てる",
@@ -7354,7 +7371,8 @@
       "failedDrafting": "計画を作れませんでした（{detail}）",
       "failedCreating": "タスクを作れませんでした（{detail}）",
       "retry": "もう一度試す",
-      "placement": "テーマ: {theme} ・ プロジェクト: {project}",
+      "placement": "置き場所:",
+      "newCategory": "（新しいカテゴリ）",
       "isNew": "（新規）",
       "noProject": "なし",
       "research": "候補を調べる",
@@ -7368,7 +7386,27 @@
       "created": "{count}件作りました。",
       "stoppedAfter": "{count}件までで止まりました。残りは作られていません。",
       "noteWritten": "前提と決めたことをノートに書きました。",
-      "progress": "{current} / {total}"
+      "progress": "{current} / {total}",
+      "materials": {
+        "title": "ロードマップの提案",
+        "placement": "置き場所: テーマ（{theme}）／プロジェクト（{project}）",
+        "deadline": "期日: {date}",
+        "deadlineFromExam": "期日: {date}（公式ページで確かめた実施期間から逆算）",
+        "answers": "質問への回答",
+        "heading": "使う教材（{count}件・ラピがウェブで調べました）",
+        "linkTitle": "出典のページを新しいタブで開く",
+        "book": "本",
+        "site": "サイト",
+        "scope": "範囲: {scope}",
+        "reason": "理由: {reason}",
+        "note": "出典の URL が無い教材は、計画にもタスクにも使いません。承認後、各タスクの本文にこの一覧が入ります。",
+        "steps": "計画のステップ",
+        "uses": "使う教材: {names}",
+        "done": "完了条件: {done}",
+        "due": "期日: {date}",
+        "milestones": "マイルストーン",
+        "create": "{count}件のタスクを作る"
+      }
     },
     "greeting": "ぼくは rapitas 専属のエージェント、ラピです。今日は何をしますか？やりたいことを下の欄にそのまま書いてください。",
     "prompt": {
@@ -7573,7 +7611,9 @@
         "questions": "回答待ちの質問",
         "ci": "CI の結果",
         "bounces": "最近の差し戻し",
-        "bounceRate": "段階1つあたりの差し戻し"
+        "bounceRate": "段階1つあたりの差し戻し",
+        "unreadNotices": "未読の知らせ",
+        "dailyReport": "今日の日報"
       }
     },
     "reply": {
@@ -7748,8 +7788,18 @@
     "imageTitle": "出来上がりの画像",
     "imageAlt": "出来上がりの画面（明るい表示）",
     "imageAltDark": "出来上がりの画面（暗い表示）",
+    "tabsLabel": "確認する対象",
+    "tabResult": "出来上がり",
+    "tabMock": "選んだ案",
     "light": "明るい",
     "dark": "暗い",
+    "diffTitle": "変わったコード（基点からの差分）",
+    "diffFiles": "変更したファイル",
+    "diffLabel": "差分",
+    "diffLoading": "差分を読み込んでいます",
+    "diffTruncated": "先頭の3000行までを表示しています。{count}行は省略しました。",
+    "diffError": "差分を読み込めませんでした。見ていない差分は承認できないので「このとおりでよい」は選べません。「直してほしい」は理由を書けば送れます。",
+    "okNeedsDiff": "このとおりでよい（差分を見るまで選べません）",
     "imageMissing": "画像がありません",
     "ok": "このとおりでよい",
     "fix": "直してほしい",
@@ -7764,5 +7814,40 @@
       "decode": "モックのHTMLを読み取れませんでした。",
       "round_mismatch": "質問の回と確認の回が一致しません。"
     }
+  },
+  "screenDesignRules": {
+    "title": "デザインの決まりの提案",
+    "target": "追記先:",
+    "spread": "別のタスク{count}件にまたがる根拠",
+    "task": "タスク（{title}）",
+    "pointed": "「{text}」を指した指摘",
+    "approve": "承認して文書への追記を起票",
+    "reject": "却下",
+    "note": "承認するまで文書は変わりません。却下すると、この根拠のコメントは再び提案されません。",
+    "failed": "処理できませんでした。もう一度お試しください。"
+  },
+  "screenUsage": {
+    "label": "14日後の問い",
+    "heading": "出してから14日たちました",
+    "question": "この画面は使われましたか？",
+    "once": "答えは1回だけです。あとから変えられません。",
+    "step1": "1 選ぶ",
+    "step2": "2 理由を書く",
+    "step3": "3 提案を見る",
+    "step4": "4 承認する",
+    "legend": "3つから1つ選ぶ",
+    "useful": "使って役立った",
+    "inconvenient": "使ったが不便",
+    "unused": "使っていない",
+    "reason": "理由",
+    "reasonHint": "（「使ったが不便」「使っていない」のとき）",
+    "reasonPlaceholder": "どこが不便だったか、なぜ使わなかったかを書いてください",
+    "send": "答えを送る",
+    "failed": "送れませんでした。もう一度試してください。",
+    "proposalTitle": "作り直しの提案",
+    "proposalBody": "{title}の作り直しを提案します。理由は書いた内容をそのまま写します。",
+    "proposalNote": "承認するまでタスクは作られません。承認すると1件だけ起票されます。",
+    "approve": "承認して起票する",
+    "dismiss": "見送る"
   }
 }

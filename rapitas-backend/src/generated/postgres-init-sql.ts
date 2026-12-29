@@ -408,6 +408,7 @@ CREATE TABLE "Theme" (
     "runtimeConfigJson" TEXT,
     "sortOrder" INTEGER NOT NULL DEFAULT 0,
     "autoRunPriority" INTEGER NOT NULL DEFAULT 0,
+    "projectId" INTEGER,
     "categoryId" INTEGER,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
@@ -994,6 +995,34 @@ CREATE TABLE "GitRetryMetric" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "GitRetryMetric_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "GoalStudyConfig" (
+    "id" SERIAL NOT NULL,
+    "workspaceId" INTEGER,
+    "projectId" INTEGER NOT NULL,
+    "kindsJson" TEXT NOT NULL,
+    "fieldsJson" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "GoalStudyConfig_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "GoalStudyResult" (
+    "id" SERIAL NOT NULL,
+    "workspaceId" INTEGER,
+    "projectId" INTEGER NOT NULL,
+    "taskId" INTEGER,
+    "kindId" TEXT NOT NULL,
+    "score" INTEGER NOT NULL,
+    "mistakesJson" TEXT NOT NULL,
+    "solvedOn" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "GoalStudyResult_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -2497,6 +2526,21 @@ CREATE INDEX "GitRetryMetric_createdAt_idx" ON "GitRetryMetric"("createdAt");
 CREATE INDEX "GitRetryMetric_workspaceId_idx" ON "GitRetryMetric"("workspaceId");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "GoalStudyConfig_projectId_key" ON "GoalStudyConfig"("projectId");
+
+-- CreateIndex
+CREATE INDEX "GoalStudyConfig_workspaceId_idx" ON "GoalStudyConfig"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "GoalStudyResult_workspaceId_idx" ON "GoalStudyResult"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "GoalStudyResult_projectId_solvedOn_idx" ON "GoalStudyResult"("projectId", "solvedOn");
+
+-- CreateIndex
+CREATE INDEX "GoalStudyResult_taskId_idx" ON "GoalStudyResult"("taskId");
+
+-- CreateIndex
 CREATE INDEX "KnowledgeEntry_sourceType_sourceId_idx" ON "KnowledgeEntry"("sourceType", "sourceId");
 
 -- CreateIndex
@@ -3073,6 +3117,9 @@ ALTER TABLE "TaskAnalysisConfig" ADD CONSTRAINT "TaskAnalysisConfig_taskId_fkey"
 ALTER TABLE "TaskAnalysisConfig" ADD CONSTRAINT "TaskAnalysisConfig_agentConfigId_fkey" FOREIGN KEY ("agentConfigId") REFERENCES "AIAgentConfig"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "Theme" ADD CONSTRAINT "Theme_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "Theme" ADD CONSTRAINT "Theme_categoryId_fkey" FOREIGN KEY ("categoryId") REFERENCES "Category"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -3161,6 +3208,15 @@ ALTER TABLE "GitHubIssue" ADD CONSTRAINT "GitHubIssue_integrationId_fkey" FOREIG
 
 -- AddForeignKey
 ALTER TABLE "GitCommit" ADD CONSTRAINT "GitCommit_executionId_fkey" FOREIGN KEY ("executionId") REFERENCES "AgentExecution"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "GoalStudyConfig" ADD CONSTRAINT "GoalStudyConfig_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "GoalStudyResult" ADD CONSTRAINT "GoalStudyResult_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "GoalStudyResult" ADD CONSTRAINT "GoalStudyResult_taskId_fkey" FOREIGN KEY ("taskId") REFERENCES "Task"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "KnowledgeContradiction" ADD CONSTRAINT "KnowledgeContradiction_entryAId_fkey" FOREIGN KEY ("entryAId") REFERENCES "KnowledgeEntry"("id") ON DELETE CASCADE ON UPDATE CASCADE;

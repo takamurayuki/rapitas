@@ -84,6 +84,13 @@ describe('the first round', () => {
     expect(questions).toEqual([QUESTION]);
   });
 
+  test('drops a recommendation and its reason that match no choice', async () => {
+    reply = asks({ questions: [{ ...QUESTION, recommended: '技術者' }] });
+    expect(await askProfileQuestions({})).toStrictEqual([
+      { question: QUESTION.question, options: QUESTION.options },
+    ]);
+  });
+
   test('drops a question that is not a choice', async () => {
     reply = asks({
       questions: [{ question: 'どんな仕事ですか', options: ['エンジニア'] }, QUESTION],

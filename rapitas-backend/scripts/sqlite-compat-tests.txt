@@ -211,6 +211,7 @@ services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.limit.sqlite
 services/intake/intake-gate.criteria-race.test.ts
 # Task 1905: reads generated/prisma-sqlite through a helper, so it cannot run in the Postgres gate.
 services/mcp/task-tool-status-block.sqlite.test.ts
+services/assistant/open/open-screen.test.ts
 routes/workflow/handlers/file-save/status-transition.verify-fail-round-review.sqlite.test.ts
 # Task 1934: shadow pass on the SQLite fixture (reads generated/prisma-sqlite through a helper).
 services/supervision/shadow/shadow-answer-recommendation.test.ts
@@ -240,5 +241,50 @@ services/workflow/completion-outcome.recorder.test.ts
 routes/tasks/core/task-query-routes.merge-wait.test.ts
 # Task 2034: an osv-scanner red is filed with its advisory table.
 services/self-improvement/ci-green-keeper-osv.test.ts
+# CI red whose only non-green jobs never got a runner files nothing (2343, real SQLite).
+services/self-improvement/ci-green-keeper.test.ts
+services/workflow/auto-run/auto-run-idle-ci-red.test.ts
 # Task 2131: the running implementer may ask ラピ, judged through the handler (real SQLite).
 routes/workflow/handlers/ask-rapi/ask-rapi-phase.sqlite.test.ts
+
+# task 2178: ゴール削除 (実 SQLite)
+services/goals/goal-deletion.test.ts
+tests/routes/organization/goals-delete-routes.test.ts
+services/ai/model-discovery/new-model-discovery-deps.test.ts
+tests/routes/tasks/tasks.milestone-confirm-notice.test.ts
+services/system/startup-warmup.milestone-notice.test.ts
+
+# Theme default goal (task 2225): schema copies, new DB, and a DB without the foreign key.
+prisma/theme-goal-schema.test.ts
+services/goals/goal-deletion.theme.test.ts
+# task 2223: 子と後続が親のゴールと節目を引き継ぐ (実 SQLite)
+services/workflow/task-fit/auto-split/split-goal-inherit.test.ts
+services/task/parent-goal-inherit.test.ts
+services/supervision/delegation/delegation-mixed.sqlite.test.ts
+# Task 2251: reschedule confirm through the real routes (real SQLite).
+services/goals/goal-reschedule-confirm.sqlite.test.ts
+# Task 2283: the task an approval files carries its origin record (real SQLite).
+services/workflow/screen-mock/screen-design-rule-review.sqlite.test.ts
+# Task 2292: the reason ラピ left a question is recorded by the delegation pass (real SQLite).
+services/supervision/delegation/delegation-skip-record.test.ts
+# Task 2306: sessionless creates take the parent's workspace (real SQLite).
+routes/tasks/task-create-workspace-inherit.test.ts
+routes/workflow/workflow-workspace-inherit.test.ts
+services/workflow/reconciler/interrupted-publication.test.ts
+services/agents/agent-session-workspace-inherit.test.ts
+services/tenancy/developer-mode-config-workspace.test.ts
+services/tenancy/workspace-upsert-in-transaction.test.ts
+# Task 2304: a non-development goal from creation to a reached milestone (real SQLite).
+services/goals/goal-companion-exam.sqlite.test.ts
+services/workflow/workflow-case-context.files.sqlite.test.ts
+services/assistant/status/status-prisma-source.notices.sqlite.test.ts
+# Task 2327: approved study materials reach the stored descriptions (real SQLite).
+services/assistant/roadmap-commit.materials.sqlite.test.ts
+services/tenancy/child-workspace-parents.sqlite.test.ts
+services/agents/orchestrator/log-chunk-manager-workspace.sqlite.test.ts
+services/tenancy/default-workspace-stamp.sqlite.test.ts
+routes/system/tenancy-claim-default.sqlite.test.ts
+# A mock round a restart left at "generating" is drawn again by the reconciler (2323/2325/2332, real SQLite).
+services/workflow/screen-mock/screen-mock-recovery.sqlite.test.ts
+services/assistant/roadmap-commit.category.sqlite.test.ts
+services/workflow/process-retro/retro-cause-counts.test.ts

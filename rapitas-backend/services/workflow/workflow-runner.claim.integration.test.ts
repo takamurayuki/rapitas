@@ -74,6 +74,9 @@ const { WorkflowRunner } = await import('./workflow-runner');
 const { handBackAwaitingCiItems } = await import('./auto-run/awaiting-ci-release-txn');
 const { mapToQueueItem } = await import('./queue-item-mapper');
 
+// The real dequeue must not see the running backend's restart wait.
+(await import('../../tests/helpers/isolate-restart-wait')).isolateRestartWait();
+
 afterAll(async () => {
   await db.$disconnect();
   rmSync(dir, { recursive: true, force: true });
@@ -186,6 +189,25 @@ describe('short writes live inside the claim transaction', () => {
       }),
     ).rejects.toThrow('write rejected');
     expect(await itemRow()).toMatchObject({ status: 'running', currentPhase: 'ci_wait' });
+  });
+});
+
+describe('a hand-back that arrives while the runner is inside advance', () => {
+  test('finds the item claimed: lost, and the runner closes the item itself', async () => {
+    await db.task.update({ where: { id: taskId }, data: { workflowStatus: 'implement' } });
+    let during: { result: string } | null = null;
+    duringPhase = async () => {
+      await db.task.update({
+        where: { id: taskId },
+        data: { status: 'in-progress', workflowStatus: 'verify_done' },
+      });
+      during = await handBackAwaitingCiItems(db as never, taskId, [itemId]);
+      await merged(); // lets the loop finish on its next pass
+    };
+    await runRunner();
+    expect(during).toEqual({ result: 'lost' });
+    expect(await itemRow()).toMatchObject({ status: 'completed' });
+    expect((await itemRow()).currentPhase).not.toBe('awaiting_ci');
   });
 });
 

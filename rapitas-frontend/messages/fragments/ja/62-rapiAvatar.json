@@ -65,6 +65,24 @@
       "unavailable": "候補を挙げられませんでした。条件で絞るほうを試してみてください。",
       "error": "うまくいきませんでした。もう一度試してください。"
     },
+    "note": {
+      "heading": "ノートの下書き（まだ保存されていません）",
+      "drafting": "下書きを作っています…（数分かかることがあります）",
+      "destination": "保存先：",
+      "unfiled": "未分類",
+      "goalQuestion": "どのゴールのノートにしますか？",
+      "goalGroup": "保存先のゴール",
+      "goalTheme": "ゴールのテーマ",
+      "preview": "全文プレビュー",
+      "notYet": "押すまで何も保存されません",
+      "save": "ノートに保存",
+      "saving": "保存しています…",
+      "savedStrong": "保存しました。",
+      "savedHint": "ノート画面から開けます。",
+      "draftFailed": "下書きを作れませんでした。何も保存していません。",
+      "diagramMissing": "図を作れなかったため、下書きを出せませんでした。何も保存していません。",
+      "saveFailed": "保存できませんでした。もう一度押してください。"
+    },
     "mode": {
       "chat": "対話",
       "watch": "要対応",
@@ -77,7 +95,21 @@
       "ideaTidy": "アイデアを整理",
       "status": "状況の確認",
       "reply": "質問への回答",
-      "operate": "タスクの操作"
+      "operate": "タスクの操作",
+      "note": "ノートにまとめる",
+      "open": "画面を開く"
+    },
+    "open": {
+      "opened": "開きました",
+      "movedToItem": "本体の画面を{name}の詳しい画面へ移しました",
+      "movedToNotes": "本体の画面をノートの画面へ移しました",
+      "movedToGoals": "本体の画面をゴールの一覧へ移しました",
+      "movedToCalendar": "本体の画面をカレンダーの画面へ移しました",
+      "movedToKnowledge": "本体の画面を知識の画面へ移しました",
+      "movedToConcerns": "本体の画面を懸念の画面へ移しました",
+      "movedToIdeas": "本体の画面をアイデアの画面へ移しました",
+      "missing": "見つかりません",
+      "missingHint": "その番号の画面は開けませんでした"
     },
     "roadmap": {
       "title": "計画を立てる",
@@ -86,7 +118,8 @@
       "failedDrafting": "計画を作れませんでした（{detail}）",
       "failedCreating": "タスクを作れませんでした（{detail}）",
       "retry": "もう一度試す",
-      "placement": "テーマ: {theme} ・ プロジェクト: {project}",
+      "placement": "置き場所:",
+      "newCategory": "（新しいカテゴリ）",
       "isNew": "（新規）",
       "noProject": "なし",
       "research": "候補を調べる",
@@ -100,7 +133,27 @@
       "created": "{count}件作りました。",
       "stoppedAfter": "{count}件までで止まりました。残りは作られていません。",
       "noteWritten": "前提と決めたことをノートに書きました。",
-      "progress": "{current} / {total}"
+      "progress": "{current} / {total}",
+      "materials": {
+        "title": "ロードマップの提案",
+        "placement": "置き場所: テーマ（{theme}）／プロジェクト（{project}）",
+        "deadline": "期日: {date}",
+        "deadlineFromExam": "期日: {date}（公式ページで確かめた実施期間から逆算）",
+        "answers": "質問への回答",
+        "heading": "使う教材（{count}件・ラピがウェブで調べました）",
+        "linkTitle": "出典のページを新しいタブで開く",
+        "book": "本",
+        "site": "サイト",
+        "scope": "範囲: {scope}",
+        "reason": "理由: {reason}",
+        "note": "出典の URL が無い教材は、計画にもタスクにも使いません。承認後、各タスクの本文にこの一覧が入ります。",
+        "steps": "計画のステップ",
+        "uses": "使う教材: {names}",
+        "done": "完了条件: {done}",
+        "due": "期日: {date}",
+        "milestones": "マイルストーン",
+        "create": "{count}件のタスクを作る"
+      }
     },
     "greeting": "ぼくは rapitas 専属のエージェント、ラピです。今日は何をしますか？やりたいことを下の欄にそのまま書いてください。",
     "prompt": {

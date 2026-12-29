@@ -41,6 +41,8 @@ export const VISIBILITY_EVENT = 'rapi-float://visibility-changed';
 export interface MainLocation {
   pathname: string;
   panelParam: string | null;
+  /** The open goal. Optional so an old main window reads as "none". / 開いているゴール */
+  goalId?: number;
   dark: boolean;
   /**
    * Whether she may be seen: false on the pages without the app shell and
@@ -64,6 +66,20 @@ export interface MainLocation {
    * (rapi-cutouts.ts). Absent when none is open. / くり抜く矩形
    */
   cutouts?: HitRect[];
+}
+
+/**
+ * The goal open on the goal screen (`/goals/detail?id=`).
+ *
+ * @param pathname - The window's path / パス
+ * @param id - Its `?id=` value / id の値
+ * @returns The goal id, or undefined elsewhere or for anything but a positive integer / ゴールID
+ */
+export function goalIdFromLocation(pathname: string | null, id: string | null): number | undefined {
+  if (!pathname || !/^\/goals\/detail\/?$/.test(pathname)) return undefined;
+  if (!id || !/^[1-9]\d*$/.test(id)) return undefined;
+  const goalId = Number(id);
+  return Number.isSafeInteger(goalId) ? goalId : undefined;
 }
 
 /** A rectangle she is drawn in, in CSS pixels. Mirrors `HitRect` in Rust. */

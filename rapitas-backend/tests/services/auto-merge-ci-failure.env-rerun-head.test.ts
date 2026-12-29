@@ -253,6 +253,22 @@ describe('handleCiFailure — 各 run の head 照合', () => {
   });
 });
 
+describe('handleCiFailure — gh run rerun の拒否', () => {
+  test('gh run rerun が拒否される → 記録せず ci_repair に回すこと', async () => {
+    mockReadPrChecks.mockResolvedValue([
+      { name: 'Build (ubuntu-latest)', bucket: 'fail', link: link(900, 1) },
+    ]);
+    ghLogs = { '1': APT_LOG };
+    ghRerunFails = true;
+
+    await handleCiFailure(candidate, ['Build (ubuntu-latest)'], tryHandleConflictFalse);
+
+    expect(ghCalls.filter((c) => /run rerun/.test(c))).toEqual(['gh run rerun 900 --failed']); // attempted once, then refused
+    expect(mockRecordTransition).not.toHaveBeenCalled();
+    expect(mockAttemptCiRepair).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('handleCiFailure — 再実行直前の最新失敗集合の照合', () => {
   const reruns = () => ghCalls.filter((c) => /run rerun/.test(c));
   const TEST_LOG = 'Test\tRun tests\t2026-11-24T10:00:00Z 3 fail\n';

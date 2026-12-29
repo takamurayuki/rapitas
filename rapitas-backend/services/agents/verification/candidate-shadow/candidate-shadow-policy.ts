@@ -7,14 +7,12 @@
  * responsible for the daily cap (candidate-shadow-ledger.ts) or for asking.
  */
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createLogger } from '../../../../config/logger';
 import { AGY_MODEL_RE } from '../../../../utils/ai-client/agy-cli-args';
 import { executorRefOf } from '../../../ai/model-tier-table/executor-ref';
 import { findModelEntry, type ModelVendor } from '../../../ai/model-tier-table/tier-table';
 import { NOT_REVIEW_COST_ROW } from '../../review-cost-rows';
+import { containsSecretToken, isSecretPath } from '../check-catalog/secret-patterns';
 import type { JurorSpec } from '../jury-panel';
 import { CANDIDATE_DEFAULT_DAILY_CAP, type CandidateShadowConfig } from './candidate-shadow-types';
 
@@ -171,27 +169,20 @@ export async function loadImplementerVendors(taskId: number): Promise<Set<ModelV
 }
 
 /**
- * Whether a review input may be sent to a candidate: the pre-save secret screen
- * over the changed file names and over the exact text that would be sent. The
- * input is never edited.
+ * Whether a review input may be sent to a candidate: the same secret screen as
+ * the pre-save scan, applied to the changed file names and to the exact text
+ * that would be sent. The input is never edited.
+ *
+ * NOTE: Applied to the strings directly — the text is never written to a file,
+ * which is what the file-based scan required (CodeQL js/http-to-file-access).
  *
  * @param filenames - Changed paths of the reviewed diff / 変更パス
  * @param prompt - Text that would be sent / 送る本文
  * @returns False on a hit or when the text is too large to screen / 検出・検査不能は false
- * @throws {Error} When the screen cannot be run / 検査を実行できない場合
  */
 export async function isSafeToSend(filenames: readonly string[], prompt: string): Promise<boolean> {
   if (Buffer.byteLength(prompt) > MAX_SCANNED_BYTES) return false;
-  const { scanForSecrets } = await import('../check-catalog/presave-scan');
-  const dir = await mkdtemp(join(tmpdir(), 'rapitas-candidate-input-'));
-  try {
-    // Names first, while the directory is empty: nothing is read for them.
-    const names = filenames.flatMap((f) => f.split(/ (?:=>|->) /));
-    if ((await scanForSecrets(dir, names)).length > 0) return false;
-    // The screen reads files, so the text is put in one for the length of the call.
-    await writeFile(join(dir, 'input.txt'), prompt, 'utf8');
-    return (await scanForSecrets(dir, ['input.txt'])).length === 0;
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const names = filenames.flatMap((f) => f.split(/ (?:=>|->) /));
+  if (names.some((n) => isSecretPath(n))) return false;
+  return !containsSecretToken(prompt);
 }

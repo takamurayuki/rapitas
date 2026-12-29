@@ -47,6 +47,8 @@ export type AIRequestOptions = {
    * shadow. Ignored outside `cli` mode.
    */
   cliRoute?: 'claude' | 'codex' | 'agy';
+  /** Call-site name for the ai-calls log (see AI_CALLER). Never sent to a provider. */
+  caller?: string;
 };
 
 export type AIResponse = {

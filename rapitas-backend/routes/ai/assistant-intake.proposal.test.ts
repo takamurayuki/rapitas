@@ -31,6 +31,23 @@ mock.module('../../utils/ai-client', () =>
     },
   }),
 );
+// Only the layers under the real evidence gather are replaced: hybrid recall loads the
+// embedding model (it outran the 5s test timeout on CI) and the facet index writes a DB file.
+mock.module('../../services/memory/recall/hybrid-search', () => ({
+  searchKnowledgeHybrid: async () => [],
+}));
+// facet-index re-exports facet-derive, so the replacement has to carry those exports too.
+const facetDerive = await import('../../services/memory/recall/facet-derive');
+mock.module('../../services/memory/recall/facet-index', () => ({
+  ...facetDerive,
+  openFacetDb: () => ({}),
+  openReadOnlyFacetDb: () => null,
+  getFacetDb: () => ({}),
+  writeFacets: () => {},
+  indexedIdSet: () => new Set<number>(),
+  indexPendingFacets: async () => 0,
+  resolveCandidates: () => ({ candidateIds: null, matchedTypes: new Map<number, number>() }),
+}));
 mock.module('../../services/assistant/action-log', () => ({
   recordAction: async (row: Record<string, unknown>) => {
     audited.push(row);
@@ -64,6 +81,11 @@ describe('task draft', () => {
     const stored = (audited[0].result as { proposal: Record<string, unknown> }).proposal;
     expect(stored.title).toBe(json.draft.title);
     expect(stored.acceptanceCriteria).toEqual(json.draft.acceptanceCriteria);
+  });
+
+  test('reports no evidence when the real gather finds nothing', async () => {
+    const json = await draft();
+    expect(json.draft.evidence.status).toBe('none');
   });
 
   test('no id when the audit row could not be stored', async () => {

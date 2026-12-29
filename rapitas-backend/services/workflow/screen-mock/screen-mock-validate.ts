@@ -7,6 +7,7 @@
  * responsible for the iframe's own sandbox, which the chooser screen sets.
  */
 import { MOCK_HTML_MAX_BYTES, MOCK_SUMMARY_MAX } from './screen-mock-question';
+import { MOCK_FIT_MAX, oneSentence } from './screen-mock-usage-context';
 
 /** The verdict on one html. */
 export type MockHtmlVerdict = { ok: true } | { ok: false; reason: string };
@@ -138,15 +139,20 @@ const FENCE = /```json[ \t]+screen-mock[^\n]*\n([\s\S]*?)```/gi;
  * @param text - The model's output / モデルの出力
  * @returns The mock, or null when unreadable or refused / 読めた案。読めない・拒否は null
  */
-export function parseGeneratedMock(text: string): { summary: string; html: string } | null {
+export function parseGeneratedMock(text: string): ReadMock | null {
   const read = explainGeneratedMock(text);
   return read.ok ? read.mock : null;
 }
 
+/** What a model's answer holds for one mock; an unusable `fit` is dropped, not refused. */
+export interface ReadMock {
+  summary: string;
+  html: string;
+  fit?: string;
+}
+
 /** One mock read from a model's answer, or why it was refused. */
-export type GeneratedMockRead =
-  | { ok: true; mock: { summary: string; html: string } }
-  | { ok: false; reason: string };
+export type GeneratedMockRead = { ok: true; mock: ReadMock } | { ok: false; reason: string };
 
 /**
  * Read one mock from a model's answer and keep the reason when it is refused.
@@ -157,9 +163,9 @@ export type GeneratedMockRead =
 export function explainGeneratedMock(text: string): GeneratedMockRead {
   const body = [...(text ?? '').matchAll(FENCE)].pop()?.[1];
   if (!body) return { ok: false, reason: 'no_fence' };
-  let raw: { summary?: unknown; html?: unknown } | null;
+  let raw: { summary?: unknown; html?: unknown; fit?: unknown } | null;
   try {
-    raw = JSON.parse(body) as { summary?: unknown; html?: unknown } | null;
+    raw = JSON.parse(body) as { summary?: unknown; html?: unknown; fit?: unknown } | null;
   } catch {
     return { ok: false, reason: 'bad_json' };
   }
@@ -169,5 +175,6 @@ export function explainGeneratedMock(text: string): GeneratedMockRead {
   if (!summary || summary.length > MOCK_SUMMARY_MAX) return { ok: false, reason: 'bad_summary' };
   const verdict = validateMockHtml(raw.html);
   if (!verdict.ok) return { ok: false, reason: `html: ${verdict.reason}` };
-  return { ok: true, mock: { summary, html: raw.html } };
+  const fit = oneSentence(raw.fit, MOCK_FIT_MAX);
+  return { ok: true, mock: { summary, html: raw.html, ...(fit ? { fit } : {}) } };
 }

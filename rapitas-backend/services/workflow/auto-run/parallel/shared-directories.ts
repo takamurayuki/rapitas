@@ -7,6 +7,7 @@
  */
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { isGeneratedMessageBundle } from './conflict-prone-files';
 import type { PlanFileSet } from './parallel-safety-rules';
 
 /**
@@ -32,10 +33,12 @@ function dirOf(file: string): string {
  */
 export function sharedDirectories(a: PlanFileSet, b: PlanFileSet): string[] {
   const out = new Set<string>();
-  for (const fa of a.files) {
+  // Generated bundles alone do not make their folder shared (task 2293).
+  const bSources = b.files.filter((f) => !isGeneratedMessageBundle(f));
+  for (const fa of a.files.filter((f) => !isGeneratedMessageBundle(f))) {
     const da = dirOf(fa);
     if (!da) continue;
-    for (const fb of b.files) {
+    for (const fb of bSources) {
       const db = dirOf(fb);
       if (db && (da === db || da.endsWith(`/${db}`) || db.endsWith(`/${da}`))) out.add(da);
     }

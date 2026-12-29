@@ -11,7 +11,6 @@ import { useToast } from '@/components/ui/toast/ToastContainer';
 import { ModernCheckbox } from '@/components/ui/ModernCheckbox';
 import { useTranslations } from 'next-intl';
 import { useTaskCard } from './task-card/useTaskCard';
-import TaskCardContextMenu from './task-card/TaskCardContextMenu';
 import TaskCardSubtaskPanel from './task-card/TaskCardSubtaskPanel';
 import TaskCardAutoRunToggle from './task-card/TaskCardAutoRunToggle';
 import { TaskCardMetaRow, TaskCardStatusIcon } from './task-card/card-parts';
@@ -57,7 +56,11 @@ const TaskCard = memo(function TaskCard({
       if (res.ok) {
         await onTaskUpdated?.();
       } else {
-        showToast(t('taskCard.retryFailed'), 'error');
+        // Only 409 carries a text the user can act on (why it is halted, how to release it).
+        const body: { error?: unknown } | null =
+          res.status === 409 ? await res.json().catch(() => null) : null;
+        const message = typeof body?.error === 'string' && body.error ? body.error : null;
+        showToast(message ?? t('taskCard.retryFailed'), 'error');
       }
     } catch {
       showToast(t('taskCard.retryFailed'), 'error');
@@ -95,13 +98,6 @@ const TaskCard = memo(function TaskCard({
             onToggleSelect(task.id);
           } else {
             onTaskClick(task.id);
-          }
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          if (!isSelectionMode) {
-            tc.setContextMenuPosition({ x: e.clientX, y: e.clientY });
-            tc.setShowContextMenu(true);
           }
         }}
       >
@@ -229,19 +225,8 @@ const TaskCard = memo(function TaskCard({
         )}
       </div>
 
-      {/* Context menu */}
-      {tc.showContextMenu && (
-        <TaskCardContextMenu
-          menuRef={tc.contextMenuRef}
-          position={tc.contextMenuPosition}
-          onEdit={() => {
-            onTaskClick(task.id);
-            tc.setShowContextMenu(false);
-          }}
-          onDuplicate={tc.duplicateTask}
-          onDelete={tc.deleteTask}
-        />
-      )}
+      {/* NOTE: The right-click menu (edit / duplicate / delete) was removed at the user's request
+          (2026-12-21); delete remains in selection mode and on the detail page. */}
 
       {/* Expanded subtask panel */}
       {tc.expandedSubtasks && tc.localSubtasks.length > 0 && (

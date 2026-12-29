@@ -1,6 +1,5 @@
 # CI ゲートスイートのテスト一覧（1 行 1 ファイル、rapitas-backend/ からの相対パス）。
-# '#' 始まりと空行は無視される。`bun run test:ci` と test-backend ジョブがここを読む。
-# 追加・削除のルールと各登録の経緯は ci-gate-tests-notes.md に書く（この一覧には足さない）。
+# '#' 始まりと空行は無視。`bun run test:ci` と test-backend が読む。追加・削除のルールと経緯は ci-gate-tests-notes.md に書く（この一覧には足さない）。
 tests/debug-log-analyzer.test.ts
 tests/debug-log-parsers.test.ts
 tests/event-emitter.test.ts
@@ -21,6 +20,7 @@ services/workflow/verification-job-runner.restart.test.ts
 services/workflow/verification-environment.test.ts
 services/workflow/verification-environment-mismatch.test.ts
 services/workflow/verifier-ground-truth.job.test.ts
+services/workflow/verifier-reuse-table-section.test.ts
 services/agents/verification/automated-verifier.test.ts
 services/agents/verification/automated-verifier.report.test.ts
 services/agents/verification/automated-verifier.task-gates.test.ts
@@ -49,6 +49,7 @@ services/ai/smart-model-router.decision-trace.test.ts
 services/scheduling/decision-trace-consistency-scheduler.test.ts
 config/cache-ttl.test.ts
 config/db-provider.test.ts
+config/desktop-sqlite-planner-stats.test.ts
 services/agents/abstraction/agent-retry.test.ts
 services/agents/abstraction/retry-policy.test.ts
 services/agents/orchestrator/git-operations/worktree/dependency-installer.test.ts
@@ -93,14 +94,23 @@ services/agents/verification/related-tests.test.ts
 services/agents/verification/existing-test-suite.test.ts
 services/agents/verification/project-docs-check.test.ts
 services/agents/verification/node-script-tests.test.ts
+services/agents/verification/node-suite-summary.test.ts
+services/workflow/incident-signature-detectors.repeat-loop-t2149.test.ts
+services/workflow/incident-signature-detectors.repeat-loop-recheck-pending.test.ts
+services/workflow/self-incident-inspect-task.recheck-marks.test.ts
+services/workflow/task-iteration-budget.recheck-marks.test.ts
 services/agents/verification/format-baseline.test.ts
 tests/services/related-tests-map.test.ts
 services/agents/verification/test-triage-attribution.test.ts
 services/agents/verification/test-triage.test.ts
+services/agents/verification/test-triage.setup.test.ts
+services/agents/verification/test-triage-names.test.ts
 services/local-llm/response-cache.test.ts
 utils/ai-client/index.test.ts
 services/local-llm/rag-enhanced-caller.test.ts
 services/local-llm/mcp-delegation-tool.test.ts
+services/supervision/delegation/delegation-mixed.test.ts
+services/supervision/delegation/delegation-criteria-rewrite.test.ts
 services/local-llm/teacher-student.test.ts
 services/local-llm/local-llm-manager.test.ts
 services/local-llm/model-downloader.test.ts
@@ -141,12 +151,12 @@ services/tenancy/workspace-backfill.test.ts
 services/tenancy/workspace-provisioning.test.ts
 routes/system/tenancy.routes.test.ts
 routes/system/post-merge-defects.routes.test.ts
+routes/system/page-views.routes.test.ts
 services/supervision/post-merge-defect-rate.test.ts
 services/supervision/post-merge-defect-deadline.test.ts
 tests/schema/workspace-tenancy.test.ts
 tests/schema/prisma-unique-writes.test.ts
 services/usage-budget/usage-budget-schema-drift.test.ts
-services/usage-budget/usage-sample-cache.test.ts
 services/self-improvement/pr-risk/pr-risk-schema-drift.test.ts
 routes/system/auth/google-oauth.test.ts
 tests/routes/system/auth-routes.test.ts
@@ -199,7 +209,9 @@ services/workflow/verify-post-save-wait.save-boundary.test.ts
 services/goals/milestone-achievement.test.ts
 tests/routes/organization/goals-routes.test.ts
 tests/routes/organization/milestone-achievement-routes.test.ts
+tests/routes/organization/milestone-create-criteria-routes.test.ts
 services/goals/roadmap-milestones.test.ts
+services/assistant/roadmap-goal-rule.test.ts
 tests/services/roadmap-draft-milestones.test.ts
 tests/services/roadmap-commit-milestones.test.ts
 routes/ai/assistant-roadmap.milestones.test.ts
@@ -238,6 +250,7 @@ services/workflow/workflow-verifier-context.entry-point.test.ts
 services/workflow/workflow-verifier-context.filed-tasks.test.ts
 services/agents/verification/adversarial-diff-review-prompt.entry-point.test.ts
 services/agents/verification/adversarial-diff-review-prompt.report-body.test.ts
+services/agents/verification/adversarial-diff-review-prompt.fix-reason.test.ts
 services/agents/verification/adversarial-diff-review.report-wiring.test.ts
 services/agents/verification/adversarial-review-record.test.ts
 services/agents/verification/report-body-review-section.test.ts
@@ -267,6 +280,7 @@ services/workflow/conflict-resolution/resolve-verify.test.ts
 services/workflow/conflict-resolution/conflict-reentry.test.ts
 services/workflow/conflict-resolution/conflict-reentry.git.test.ts
 routes/tasks/task-retry-handler.conflict-reentry.test.ts
+routes/tasks/task-retry-handler.non-convergence.test.ts
 services/workflow/pre-pr-base-sync.strategy.test.ts
 services/workflow/pre-pr-base-sync.entry.git.test.ts
 services/workflow/ci-repair-round/ci-repair-push-step.strategy.test.ts
@@ -279,6 +293,7 @@ services/agents/verification/runtime-smoke/runtime-scope.test.ts
 services/agents/verification/runtime-verification-stage.scope.test.ts
 services/workflow/auto-run/parallel/__tests__/no-repo-change.test.ts
 services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.no-repo-change.test.ts
+services/workflow/auto-run/parallel/__tests__/parallel-safety-i18n.test.ts
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.no-repo-change.test.ts
 services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-change.test.ts
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts
@@ -406,6 +421,9 @@ services/workflow/verify-claim.unreadable-detail.test.ts
 routes/workflow/handlers/file-save/content-prep.claim-malformed.test.ts
 routes/workflow/theme-auto-run.scheduler-wiring.test.ts
 services/scheduling/auto-restart-merged-code/deploy-now.fetch-limit.test.ts
+services/scheduling/auto-restart-merged-code/restart-only.test.ts
+services/scheduling/auto-restart-merged-code/skip-pull-marker.test.ts
+services/system/shutdown-reservation.test.ts
 services/scheduling/auto-restart-merged-code/shared-fetch.entries.test.ts
 services/scheduling/auto-restart-merged-code/shared-fetch.wait-timer.test.ts
 services/scheduling/origin-fetch/origin-fetch-owner.test.ts
@@ -417,6 +435,7 @@ services/workflow/auto-merge/__tests__/periodic-work-replay.test.ts
 services/workflow/auto-merge/__tests__/pr-snapshot.test.ts
 services/workflow/auto-merge/__tests__/settle-closed-pr.test.ts
 services/workflow/auto-merge/__tests__/watcher-memo.test.ts
+services/workflow/auto-merge/__tests__/process-candidate-workflows-pending.test.ts
 services/workflow/auto-merge/__tests__/watcher-tick.test.ts
 services/workflow/auto-merge/__tests__/project-checks.test.ts
 services/workflow/auto-merge/__tests__/project-required-checks.test.ts
@@ -461,8 +480,12 @@ services/goals/goal-insights.test.ts
 services/goals/goal-reflection.test.ts
 services/goals/reflection-prompt-settings.test.ts
 services/goals/reflection-prompt.test.ts
+services/goals/goal-stall-notice.test.ts
+src/services/behavior-scheduler.goal-stall.test.ts
+src/services/behavior-scheduler.goal-stall-body.test.ts
 services/intake/criteria-autofix.reachable.test.ts
 services/intake/criteria-autofix.test.ts
+services/intake/criteria-autofix.prior-artifact.test.ts
 services/intake/intake-criteria-check.test.ts
 services/intake/intake-gate.enrich-cap.test.ts
 services/intake/intake-gate.test.ts
@@ -480,6 +503,8 @@ services/mcp/knowledge-tools.test.ts
 services/mcp/mcp-server.test.ts
 scripts/find-unlisted-tests.promotions.test.ts
 services/workflow/auto-run/backlog-promoter-execute.stale-location.test.ts
+services/workflow/auto-run/backlog-promoter-execute.guard-incident-age.test.ts
+services/workflow/auto-run/guard-incident-staleness.test.ts
 services/workflow/auto-run/concern-location-staleness.test.ts
 services/workflow/task-fit/open-decision-recommendation-rules.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-fast-lane.test.ts
@@ -495,6 +520,7 @@ services/workflow/screen-mock/screen-mock-result-question.test.ts
 services/workflow/screen-mock/screen-mock-result-timeout.test.ts
 services/workflow/screen-mock/screen-mock-reread.test.ts
 services/workflow/screen-mock/screen-mock-settle.test.ts
+services/workflow/screen-mock/screen-mock-settle.broadcast.test.ts
 services/workflow/screen-mock/screen-mock-single-flow.test.ts
 services/workflow/screen-mock/screen-mock-single-answer.test.ts
 services/workflow/screen-mock/screen-mock-timeout.test.ts
@@ -515,12 +541,17 @@ services/github-issues/issue-task-sync.test.ts
 services/scheduling/issue-task-scheduler.test.ts
 services/self-improvement/security-alert-tasks.test.ts
 services/self-improvement/security-alert-task-job.test.ts
+services/self-improvement/security-alert-task-payload.test.ts
 services/self-improvement/security-alert-parse.test.ts
 services/self-improvement/security-alert-develop-fix.test.ts
 services/workflow/blocked-retry-dispatch.resume-condition.test.ts
 services/workflow/resume-condition/release-causes.test.ts
 services/agents/verification/verify-command-runner.kill-regression.test.ts
 services/workflow/screen-mock/screen-mock-validate.plain-html.test.ts
+services/workflow/screen-mock/screen-mock-past-notes.test.ts
+services/workflow/screen-mock/screen-design-rule-proposal.test.ts
+routes/workflow/screen-design-rule.routes.test.ts
+src/services/behavior-scheduler.screen-design-rule.test.ts
 services/workflow/protected-plan-paths.long-line.test.ts
 services/agents/orchestrator/git-operations/pr/merge-failure-classify.test.ts
 services/agents/orchestrator/git-operations/pr/pr-merge-ops-failure.test.ts
@@ -559,6 +590,7 @@ services/assistant/evidence/recommendation-guard.test.ts
 services/assistant/operational-facts-source.test.ts
 services/task/cancelled-question-listings.test.ts
 services/workflow/auto-merge-env-rerun.signatures.test.ts
+services/workflow/auto-merge-transient-setup.test.ts
 services/agents/verification/viewpoint-shadow/viewpoint-shadow-prompt.test.ts
 services/agents/verification/viewpoint-shadow/viewpoint-shadow-run.test.ts
 services/agents/verification/viewpoint-shadow/viewpoint-shadow-wiring.test.ts
@@ -585,6 +617,7 @@ services/workflow/auto-merge-steps/conflict-resolved.test.ts
 services/workflow/auto-merge/__tests__/watcher-tick-conflict-resolved.test.ts
 services/workflow/auto-merge-steps/index.barrel.test.ts
 services/workflow/workflow-role-prompts.spec-block.test.ts
+services/workflow/workflow-role-prompts.test.ts
 services/workflow/screen-mock/screen-mock-result-image.test.ts
 services/workflow/review-hold-resolve.screen-result.test.ts
 services/workflow/implement-entry-status.test.ts
@@ -614,10 +647,15 @@ services/workflow/protected-bold-markers.test.ts
 services/workflow/screen-mock/screen-mock-design-rules.test.ts
 services/workflow/task-fit/task-fit.screen-instruction.test.ts
 services/workflow/screen-mock/screen-file-kinds.test.ts
+services/workflow/screen-mock/flutter-screen-capture.test.ts
+services/workflow/screen-mock/screen-mock-context.flutter.test.ts
+services/workflow/screen-mock/screen-mock-result-question.flutter.test.ts
 services/workflow/screen-mock/screen-mock-backstop.test.ts
 services/workflow/plan-auto-approve.screen-mock.test.ts
 services/workflow/screen-mock/screen-diff-check.test.ts
 services/workflow/screen-mock/screen-mock-result-nomock.test.ts
+services/workflow/screen-mock/screen-mock-result-deletion.test.ts
+services/workflow/screen-mock/screen-deletion-rules.test.ts
 services/workflow/visual-direction/visual-direction-answer.test.ts
 services/workflow/visual-direction/visual-direction-context.test.ts
 services/workflow/visual-direction/visual-direction-document.test.ts
@@ -649,6 +687,8 @@ tests/services/task-service.update.test.ts
 services/github-issues/issue-task-sync.fetch.test.ts
 # Task 2033: semver / glob / terser stay at or above their fixed releases.
 scripts/lockfile-security-floors.test.ts
+# Task 2270: a hand-edited pnpm lockfile cannot lose or orphan an entry.
+scripts/lockfile-integrity.test.ts
 # Task 2095: the once-per-task rule of the completion outcome entrance.
 services/workflow/completion-outcome.test.ts
 # Task 2098: the last global slot is left to a headless theme, judged without writes.
@@ -657,3 +697,105 @@ services/workflow/auto-run/auto-run-selection.read-only.test.ts
 services/workflow/awaiting-ci-display.test.ts
 routes/workflow/theme-auto-run.merge-wait.test.ts
 services/task/merge-wait-reason-status.test.ts
+utils/ai-client/ai-call-log.test.ts
+utils/ai-client/index.ai-call-log.test.ts
+utils/ai-client/caller-names.test.ts
+services/ai/error-diagnosis/diagnose-error.ai-call-log.test.ts
+routes/agents/execution/post-handlers/post-execution-review-helpers.caller.test.ts
+routes/workflow/handlers/verification-status-wait.test.ts
+services/workflow/workflow-worktree-setup.test.ts
+services/workflow/workflow-cli-executor.worktree-setup.test.ts
+services/assistant/criteria-proposal.development.test.ts
+services/assistant/roadmap-draft.development.test.ts
+scripts/diagnostics/isolated-result.test.ts
+scripts/analysis/rework/rework-classify.test.ts
+scripts/analysis/rework/rework-report.test.ts
+scripts/analysis/rework/rework-line.test.ts
+scripts/analysis/rework/rework-line-edge.test.ts
+services/workflow/phase-critic/phase-critic-gate.context.test.ts
+services/workflow/workflow-researcher-context.exhausted.test.ts
+services/workflow/workflow-planner-context.exhausted.test.ts
+services/ai/model-tier-table/model-family.test.ts
+services/ai/model-tier-table/model-overrides-store.test.ts
+services/ai/model-tier-table/model-overrides-store.strict.test.ts
+services/ai/model-tier-table/model-overrides-write-guard.test.ts
+services/ai/model-discovery/new-model-discovery.test.ts
+services/ai/model-discovery/new-model-discovery.recovery.test.ts
+services/ai/model-discovery/new-model-discovery.generations.test.ts
+src/services/behavior-scheduler.model-discovery.test.ts
+services/ai/model-discovery/claude-alias-switch.test.ts
+services/ai/model-tier-table/pinned-roles.test.ts
+services/memory/concern-review-snapshot.test.ts
+services/memory/concern-backlog-submit.review-snapshot.test.ts
+services/memory/concern-backlog-submit.cooloff.test.ts
+services/workflow/auto-run/origin-resolved-staleness.test.ts
+services/workflow/auto-run/backlog-promoter-execute.origin-resolved.test.ts
+services/workflow/auto-run/ci-red-staleness.test.ts
+services/workflow/auto-run/backlog-promoter-execute.ci-red.test.ts
+
+# task 2220: マイルストーンの達成確認の依頼通知
+services/goals/milestone-confirm-notice.test.ts
+src/services/behavior-scheduler.milestone-notice.test.ts
+
+# task 2249: certification roadmaps follow the official schedule
+services/assistant/research-official.test.ts
+services/assistant/roadmap-draft.exam.test.ts
+services/assistant/roadmap-draft.exam-cap.test.ts
+services/assistant/roadmap-draft.obtain.test.ts
+services/assistant/roadmap-draft.category.test.ts
+services/assistant/roadmap-artifacts.test.ts
+services/assistant/roadmap-recommendation.test.ts
+# task 2250: 人が進めるゴールのタスクの期限と次の一手の知らせ
+services/goals/goal-task-notice.test.ts
+services/goals/goal-task-notice.completion.test.ts
+src/services/behavior-scheduler.goal-task-notice.test.ts
+services/agents/preview/preview-ownership.test.ts
+services/assistant/note/note-proposal.test.ts
+services/assistant/open/open-screen-kinds.test.ts
+routes/ai/assistant-note.routes.test.ts
+routes/ai/assistant-note.placement.routes.test.ts
+
+# Task 2257: the delegation mark survives the screen-mock path
+routes/workflow/handlers/resume/criteria-review-route.delegation.test.ts
+# Task 2251: weekly goal review and reschedule draft
+services/goals/goal-reschedule-plan.test.ts
+services/goals/goal-weekly-review.test.ts
+src/services/behavior-scheduler.goal-weekly-review.test.ts
+services/goals/goal-study-summary.test.ts
+routes/organization/goal-study-router.test.ts
+prisma/goal-study-schema.test.ts
+routes/workflow/handlers/workflow-handlers-plan-requirements.test.ts
+# Task 2284: the shared UX checklist reaches screen mocks and the verifier
+services/workflow/screen-mock/screen-mock-ux-checklist.test.ts
+# Task 2285: usage context of screen mocks and the 14-day follow-up
+services/workflow/screen-mock/screen-mock-usage-context.test.ts
+services/goals/screen-usage-notice.test.ts
+routes/workflow/screen-usage.routes.test.ts
+src/services/goal-notice-ticks.test.ts
+# Supervisor 2026-12-24: a concern already titled with its type tag keeps a single tag
+services/memory/concern-task-title.test.ts
+# ログの見張りは作業用フォルダのコードのエラーを起票しない（監督、2300/2301）
+services/system/log-health-check.worktree-origin.test.ts
+# ログの見張りは1バイトずつ読まれた UTF-8 を元に戻して起票する（監督、2300/2301 の文字化け）
+services/system/log-health-check.mojibake.test.ts
+routes/tasks/core/task-mutation-routes.cancel-stops-agents.test.ts
+services/workflow/workflow-runner-plan-approval.cancelled.test.ts
+routes/agents/crud/agent-session-router.cancelled.test.ts
+services/workflow/criteria-critic-deferral.test.ts
+routes/workflow/handlers/resume/criteria-review-route.critic.test.ts
+services/workflow/workflow-implementer-context.exhausted.test.ts
+routes/organization/goal-study-time.routes.test.ts
+services/goals/goal-stall-notice.pomodoro.test.ts
+# Workflow-mode stratified knowledge difference (task 2310).
+services/supervision/knowledge-reuse-stratified.test.ts
+services/workflow/workflow-case-context.ranking.test.ts
+services/workflow/screen-mock/screen-mock-result-question.no-screen-diff.test.ts
+# Task 2315: local base merge for conflicts only GitHub sees (real git).
+services/workflow/auto-merge-steps/conflict.local-merge.test.ts
+# Task 2327: certification plans name their study materials.
+services/assistant/roadmap-draft.materials.test.ts
+services/assistant/status/status-intent.auto-run.test.ts
+# Task 2363: weekly app metrics, scenario rows and edges (in-memory db).
+services/supervision/app-metrics.test.ts
+services/supervision/app-metrics-boundaries.test.ts
+services/supervision/app-metrics-deleted.test.ts

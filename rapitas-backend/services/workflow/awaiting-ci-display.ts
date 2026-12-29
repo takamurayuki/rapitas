@@ -2,13 +2,19 @@
  * awaiting-ci-display
  *
  * Display-only judgement of "does this task wait for CI or the merge?" for the progress strip and
- * the task list (task 2074). Not responsible for slot, merge or completion decisions — those stay
+ * the task list (task 2074), and the post-verify word that follows from it (task 2350). Not responsible for slot, merge or completion decisions — those stay
  * with awaiting-ci-lookup.ts.
  */
 import { prisma } from '../../config';
 import { AWAITING_REQUIRED_MERGE_CAUSE, isCiWaitTask } from './awaiting-ci';
 import { readTaskAwaitingCi, type AwaitingCiEntry } from './awaiting-ci-lookup';
-import { AUTO_MERGE_HELD_CAUSE, CI_WAIT_SKIPPED_CAUSES } from './record-only-causes';
+import {
+  AUTO_MERGE_HELD_CAUSE,
+  CI_WAIT_SKIPPED_CAUSES,
+  MERGE_STOPPED_CAUSES,
+  NOT_CI_WAIT_SKIPPED,
+} from './record-only-causes';
+import type { PostVerify } from './verify-stage/post-verify-state';
 
 /** Recorded by the HTTP save path, which never adds the required-merge hold. */
 const PASSED_AWAITING_CI_CAUSE = 'verify_passed_awaiting_ci';
@@ -92,6 +98,44 @@ export async function readDisplayMergeWait(
   return (await readTaskAwaitingCi(taskId, db))
     ? { cause: AWAITING_REQUIRED_MERGE_CAUSE, autoRunOff: false }
     : null;
+}
+
+/**
+ * Correct the post-verify state derived from the publication records with what happened to the
+ * merge afterwards, so the card says CI 待ち exactly when the progress strip does. Only for a
+ * task with no live publication; a failed read keeps the derived state.
+ *
+ * @param taskId - Task. / 対象タスクID
+ * @param task - Its state. / タスクの状態
+ * @param derived - State from the publication records. / 公開の記録から導いた状態
+ * @param db - Client to read with. / 読み取りに使うクライアント
+ * @returns The state to show, or null for none. / 表示する状態（無ければnull）
+ */
+export async function applyDisplayMergeWait(
+  taskId: number,
+  task: { status: string; workflowStatus?: string | null; haltReason?: string | null },
+  derived: PostVerify | null,
+  db: DisplayDb = prisma,
+): Promise<PostVerify | null> {
+  if (!isCiWaitTask(task) || task.haltReason) return derived;
+  try {
+    const wait = await readDisplayMergeWait(taskId, db);
+    // The auto-run-off hold has its own word (マージ待ち) on the card.
+    if (wait?.cause === AUTO_MERGE_HELD_CAUSE) return derived;
+    if (wait) return derived ?? { state: 'ci_waiting', running: true };
+    // Same record readTaskAwaitingCi judges, so a later unrelated hold does not hide a stop.
+    const last = await db.workflowTransition.findFirst({
+      where: { taskId, ...NOT_CI_WAIT_SKIPPED },
+      orderBy: { createdAt: 'desc' },
+      select: { cause: true },
+    });
+    if (last?.cause && MERGE_STOPPED_CAUSES.includes(last.cause)) {
+      return { state: 'auto_merge_stopped', running: false };
+    }
+    return last?.cause === 'ci_repair' ? null : derived;
+  } catch {
+    return derived;
+  }
 }
 
 /**

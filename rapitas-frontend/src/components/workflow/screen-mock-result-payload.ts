@@ -19,6 +19,8 @@ const RESULT_OPEN_RE = /```json:screen-result/;
 /** Image URLs are paths of the backend's own window; anything else is not loaded. */
 const IMAGE_PATH_RE = /^\/workflow\/tasks\/\d+\/screen-result\/result(-dark)?(\?[\w=&]*)?$/;
 
+const DIFF_PATH_RE = /^\/workflow\/tasks\/\d+\/screen-result-diff(\?[\w=&]*)?$/;
+
 /** What the screen needs to check the finished screen, against the chosen mock if there is one. */
 export interface ScreenResultView {
   round: number;
@@ -26,10 +28,12 @@ export interface ScreenResultView {
   questionId: string;
   /** The chosen mock's HTML, decoded; null when no mock was chosen. */
   html: string | null;
-  /** Backend-relative path of the light image; null only without a mock and without an image. */
+  /** Backend-relative path of the light image; null with `diffUrl`, or without mock and image. */
   imageUrl: string | null;
   /** Backend-relative path of the dark image; null when none was taken. */
   darkImageUrl: string | null;
+  /** Backend-relative path of the code diff shown instead of the image (#2311). */
+  diffUrl?: string;
 }
 
 /** Why a result block cannot be shown. */
@@ -91,10 +95,14 @@ export function parseScreenResult(md: string): ScreenResultParse | null {
   if (!o || typeof o !== 'object' || !Number.isInteger(o.round) || (o.round as number) < 1) {
     return fail('invalid_json');
   }
-  const { imageUrl, darkImageUrl } = o;
-  // Only an explicit null means "no mock"; only then may there be no image either.
+  const { imageUrl, darkImageUrl, diffUrl } = o;
+  if (diffUrl !== undefined && !(typeof diffUrl === 'string' && DIFF_PATH_RE.test(diffUrl))) {
+    return fail('invalid_json');
+  }
+  // Only an explicit null means "no mock"; there may be no image only then, or with a code diff.
   const noMock = o.htmlBase64 === null;
-  if (!isImagePath(imageUrl) && !(noMock && imageUrl === null)) return fail('invalid_json');
+  const mayLackImage = noMock || diffUrl !== undefined;
+  if (!isImagePath(imageUrl) && !(mayLackImage && imageUrl === null)) return fail('invalid_json');
   if (darkImageUrl !== null && darkImageUrl !== undefined && !isImagePath(darkImageUrl)) {
     return fail('invalid_json');
   }
@@ -112,6 +120,7 @@ export function parseScreenResult(md: string): ScreenResultParse | null {
       html,
       imageUrl: imageUrl as string | null,
       darkImageUrl: (darkImageUrl as string) ?? null,
+      ...(typeof diffUrl === 'string' ? { diffUrl } : {}),
     },
     rest,
   };

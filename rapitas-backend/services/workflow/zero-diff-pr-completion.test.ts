@@ -84,6 +84,7 @@ function fixture() {
     writeEvidence,
     complete,
     block,
+    sleep: mock(async (_ms: number) => {}),
   } satisfies ZeroDiffDependencies;
 
   async function run() {
@@ -281,4 +282,88 @@ test('未完了サブタスクがあれば書き込み前に止まる', async ()
   deps.assertCurrent.mockRejectedValueOnce(new Error('open_subtasks'));
   await expect(run()).rejects.toThrow('open_subtasks');
   expect(writes).toEqual([]);
+});
+
+const unknownPr = JSON.stringify({ ...openPr, mergeable: 'UNKNOWN' });
+const blockReason = (deps: ReturnType<typeof fixture>['deps']) => deps.block.mock.calls[0]?.[1];
+
+test('UNKNOWN の後に MERGEABLE なら完了する', async () => {
+  const { deps, writes, run } = fixture();
+  deps.gh.mockResolvedValueOnce(JSON.stringify({ ...openPr, mergeStateStatus: 'UNKNOWN' }));
+  expect(await run()).toBe('completed');
+  expect(writes).toEqual(['根拠', '完了']);
+  expect(deps.gh).toHaveBeenCalledTimes(2);
+  expect(deps.sleep.mock.calls).toEqual([[5_000]]);
+});
+
+test('null の応答は読み直さない', async () => {
+  const { deps, run } = fixture();
+  deps.gh.mockResolvedValue('null');
+  expect(await run()).toBe('blocked');
+  expect(deps.gh).toHaveBeenCalledTimes(1);
+  expect(deps.sleep).not.toHaveBeenCalled();
+});
+
+test('確定した応答は待たない', async () => {
+  const { deps, run } = fixture();
+  expect(await run()).toBe('completed');
+  expect(deps.sleep).not.toHaveBeenCalled();
+});
+
+test('最後の読み直しで確定すれば完了する', async () => {
+  const { deps, run } = fixture();
+  deps.gh.mockResolvedValueOnce(unknownPr).mockResolvedValueOnce(unknownPr);
+  expect(await run()).toBe('completed');
+  expect(deps.gh).toHaveBeenCalledTimes(3);
+  expect(deps.sleep).toHaveBeenCalledTimes(2);
+});
+
+test('UNKNOWN が続けばブロックする', async () => {
+  const { deps, writes, run } = fixture();
+  deps.gh.mockResolvedValue(unknownPr);
+  expect(await run()).toBe('blocked');
+  expect(writes).toEqual(['ブロック']);
+  expect(deps.gh).toHaveBeenCalledTimes(3);
+  expect(deps.sleep).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  { mergeable: 'CONFLICTING', mergeStateStatus: 'UNKNOWN' },
+  { mergeable: 'UNKNOWN', mergeStateStatus: 'DIRTY' },
+  { state: 'CLOSED', mergeable: 'UNKNOWN' },
+])('競合が確定した応答は読み直さない %o', async (response) => {
+  const { deps, run } = fixture();
+  deps.gh.mockResolvedValue(JSON.stringify({ ...openPr, ...response }));
+  expect(await run()).toBe('blocked');
+  expect(deps.gh).toHaveBeenCalledTimes(1);
+  expect(deps.sleep).not.toHaveBeenCalled();
+});
+
+test('読み直し中の HEAD の変化でブロックする', async () => {
+  const { deps, writes, run } = fixture();
+  deps.gh.mockResolvedValueOnce(unknownPr);
+  deps.sleep.mockImplementationOnce(async () => {
+    deps.readDiff.mockResolvedValueOnce({ ...emptyDiff, head: prHead });
+  });
+  expect(await run()).toBe('blocked');
+  expect(writes).toEqual(['ブロック']);
+  expect(blockReason(deps)).toBe('zero_diff_pr_unconfirmed: worktree_recheck');
+});
+
+test('読み直しで競合が分かればブロックする', async () => {
+  const { deps, writes, run } = fixture();
+  deps.gh
+    .mockResolvedValueOnce(unknownPr)
+    .mockResolvedValue(JSON.stringify({ ...openPr, mergeable: 'CONFLICTING' }));
+  expect(await run()).toBe('blocked');
+  expect(writes).toEqual(['ブロック']);
+  expect(deps.gh).toHaveBeenCalledTimes(2);
+});
+
+test('読み直し中の取得失敗はブロックする', async () => {
+  const { deps, writes, run } = fixture();
+  deps.gh.mockResolvedValueOnce(unknownPr).mockRejectedValueOnce(new Error('取得失敗'));
+  expect(await run()).toBe('blocked');
+  expect(writes).toEqual(['ブロック']);
+  expect(blockReason(deps)).toBe('zero_diff_pr_unconfirmed: github: 取得失敗');
 });

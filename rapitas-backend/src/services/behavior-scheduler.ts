@@ -10,7 +10,9 @@ import { processAllPendingRecurrences } from '../../services/scheduling/recurrin
 import { runScheduledTechDebtScan } from '../../services/misc/tech-debt-liquidator';
 import { runProjectHealthScan } from '../../services/analytics/project-health-monitor';
 import { generateWeeklyReview } from '../../services/ai/weekly-review-service';
+import { notifyStalledGoals } from '../../services/goals/goal-stall-notice';
 import { prisma } from '../../config/database';
+import { runGoalMinuteTicks } from './goal-notice-ticks';
 
 const log = createLogger('behavior-scheduler');
 
@@ -168,6 +170,15 @@ export class BehaviorScheduler {
           });
       }
 
+      // Monday 7:05: group repeated screen notes into design-rule proposals.
+      if (h === 7 && m === 5 && dow === 1) {
+        await import('../../services/workflow/screen-mock/screen-design-rule-proposal')
+          .then(({ runScreenDesignRuleProposals }) => runScreenDesignRuleProposals())
+          .catch((err: Error) => {
+            log.error({ err }, '[BehaviorScheduler] Design rule proposal failed');
+          });
+      }
+
       // 7:05 daily: close the prompt-evolution loop unattended. Auto-approval
       // runs FIRST so an addendum approved today starts accruing its
       // post-approval window immediately. Daily (not weekly) because
@@ -185,12 +196,28 @@ export class BehaviorScheduler {
           });
       }
 
+      // 8 AM: find newer model versions and switch to them. Its own slot (not the
+      // 9:00 one) so model switches land before the morning goal-stall notices.
+      if (h === 8 && m === 0) {
+        log.info('[BehaviorScheduler] Running daily new-model discovery');
+        await import('../../services/ai/model-discovery/new-model-discovery')
+          .then(({ runDailyModelDiscovery }) => runDailyModelDiscovery())
+          .catch((err: Error) => {
+            log.error({ err }, '[BehaviorScheduler] New-model discovery failed');
+          });
+      }
+
       // 9 AM: knowledge reminders + Monday weekly review
       if (h === 9 && m === 0) {
         log.info('[BehaviorScheduler] Triggering knowledge reminder scan');
         await scanAndRemind().catch((err: Error) => {
           log.error({ err }, '[BehaviorScheduler] Failed to scan knowledge reminders');
         });
+        // Goals idle for GOAL_STALL_DAYS: one notice per stall (never throws).
+        await notifyStalledGoals(now).catch((err: Error) => {
+          log.error({ err }, '[BehaviorScheduler] Goal stall check failed');
+        });
+        await this.checkMilestones();
         if (dow === 1) {
           log.info('[BehaviorScheduler] Triggering AI weekly review generation');
           await generateWeeklyReview(prisma).catch((err: Error) => {
@@ -198,6 +225,9 @@ export class BehaviorScheduler {
           });
         }
       }
+
+      // Due-date notices and the weekly goal review (see goal-notice-ticks).
+      await runGoalMinuteTicks(now);
 
       // Weekly 前進の振り返り nudge: checked every tick (not on one exact minute) so a
       // restart or a busy minute cannot skip it; at most one per week is guaranteed by
@@ -224,6 +254,21 @@ export class BehaviorScheduler {
 
     // Initial execution (at server startup)
     this.runInitialUpdate();
+    // Also at startup: the desktop app is often not running at 9:00. Not chained to
+    // the update above, so its failure cannot skip the check.
+    void this.checkMilestones();
+  }
+
+  /**
+   * Ask for confirmation of milestones whose tasks are all finished, catching
+   * completions that wrote `done` without the shared completion entry point.
+   */
+  private static async checkMilestones() {
+    await import('../../services/goals/milestone-confirm-notice')
+      .then(({ notifyReadyMilestones }) => notifyReadyMilestones())
+      .catch((err: Error) => {
+        log.error({ err }, '[BehaviorScheduler] Milestone confirm check failed');
+      });
   }
 
   /**

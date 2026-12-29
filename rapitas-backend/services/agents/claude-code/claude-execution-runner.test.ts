@@ -19,6 +19,8 @@ import { createActivityStore } from '../../workflow/self-verification-activity';
 import { orderSelfVerificationResults } from '../../../../rapitas-frontend/src/feature/developer-mode/utils/log-self-verification-order';
 import { ClaudeCodeAgent } from './agent-core';
 import { buildClaudeArgs, buildSpawnEnv, runClaudeExecution } from './claude-execution-runner';
+import * as providerCli from '../providers/cli-utils';
+import { runClaudeCode } from '../providers/claude-code-stream';
 
 test('Workerの完了通知前に自己検証を同期し、次の監視周期まで完了表示を漏らさない', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'claude-result-order-'));
@@ -280,4 +282,105 @@ describe('background waiting tools are forbidden (task 1582)', () => {
       else process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = prev;
     }
   });
+});
+
+// Task 2264: a Bash `cd` carried over to the next call, so the agent of task 2260
+// misjudged its location and wrote a second `cd ..` out of its worktree.
+describe('Bash cwd carry-over is switched off (task 2264)', () => {
+  const KEY = 'CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR';
+
+  /** Runs `body` with the inherited variable set to `value` (undefined = unset). */
+  const withInherited = async (value: string | undefined, body: () => unknown) => {
+    const previous = process.env[KEY];
+    try {
+      if (value === undefined) delete process.env[KEY];
+      else process.env[KEY] = value;
+      await body();
+    } finally {
+      if (previous === undefined) delete process.env[KEY];
+      else process.env[KEY] = previous;
+    }
+  };
+
+  const fakeChild = () => {
+    const stream = () => Object.assign(new EventEmitter(), { setEncoding() {} });
+    return Object.assign(new EventEmitter(), { stdout: stream(), stderr: stream() });
+  };
+
+  test('buildSpawnEnv keeps the Bash cwd across calls', () =>
+    withInherited(undefined, () => expect(buildSpawnEnv()[KEY]).toBe('1')));
+
+  test('an inherited value cannot switch cwd carry-over back on', () =>
+    withInherited('0', () => expect(buildSpawnEnv()[KEY]).toBe('1')));
+
+  test('runClaudeExecution passes cwd carry-over off to the spawned CLI', () =>
+    withInherited(undefined, async () => {
+      const child = fakeChild();
+      const spawn = spyOn(priority, 'spawnLowPriority').mockReturnValue(
+        child as unknown as ChildProcess,
+      );
+      const path = spyOn(cli, 'getClaudePath').mockResolvedValue('claude');
+      const idle = spyOn(monitor, 'startIdleMonitor').mockReturnValue({
+        cleanup() {},
+        recordOutput() {},
+        markReceivedOutput() {},
+      } as ReturnType<typeof monitor.startIdleMonitor>);
+      const OriginalWorker = globalThis.Worker;
+      globalThis.Worker = class {
+        postMessage() {}
+        terminate() {}
+      } as unknown as typeof Worker;
+      const agent = new ClaudeCodeAgent('cwd', 'test', {});
+      try {
+        await runClaudeExecution(
+          agent,
+          { id: 2264, title: 'test' },
+          'C:/work',
+          Date.now(),
+          900000,
+          () => {},
+          () => () => {},
+        );
+        expect(spawn.mock.calls[0]?.[2]?.env?.[KEY]).toBe('1');
+      } finally {
+        agent.setStatusInternal('cancelled');
+        child.emit('close', 0);
+        spawn.mockRestore();
+        path.mockRestore();
+        idle.mockRestore();
+        globalThis.Worker = OriginalWorker;
+      }
+    }));
+
+  test('runClaudeCode spawns the CLI with cwd carry-over off', () =>
+    withInherited('0', async () => {
+      const previousKey = process.env.ENCRYPTION_KEY;
+      process.env.ENCRYPTION_KEY = 'super-secret-key';
+      const spawn = spyOn(priority, 'spawnLowPriority').mockImplementation(() => {
+        const child = fakeChild();
+        // Deferred so runClaudeCode has attached its listeners before the exit arrives.
+        setTimeout(() => child.emit('close', 0), 0);
+        return child as unknown as ChildProcess;
+      });
+      const path = spyOn(providerCli, 'resolveCliPath').mockResolvedValue('claude');
+      try {
+        await runClaudeCode(
+          'prompt',
+          'C:/work',
+          {} as Parameters<typeof runClaudeCode>[2],
+          {},
+          { outputBuffer: '', errorBuffer: '', lineBuffer: '', claudeSessionId: null },
+          async () => {},
+        );
+        const env = spawn.mock.calls[0]?.[2]?.env;
+        expect(env?.[KEY]).toBe('1');
+        expect(env?.ENCRYPTION_KEY).toBeUndefined();
+        expect(env?.TERM).toBe('dumb');
+      } finally {
+        spawn.mockRestore();
+        path.mockRestore();
+        if (previousKey === undefined) delete process.env.ENCRYPTION_KEY;
+        else process.env.ENCRYPTION_KEY = previousKey;
+      }
+    }));
 });

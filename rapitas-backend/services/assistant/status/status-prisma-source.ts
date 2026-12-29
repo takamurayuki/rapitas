@@ -23,6 +23,7 @@ import type {
   TransitionQuery,
 } from './status-source';
 import { MAX_TRANSITIONS, MAX_WAITING_TASKS } from './status-source';
+import { DAY_MS } from './status-sections';
 
 const TASK_SELECT = {
   id: true,
@@ -70,7 +71,14 @@ export function createPrismaStatusSource(): StatusSource {
       const rows = await prisma.themeAutoRun.findMany({
         // An idle theme holds no slot; a currentTaskId it kept is a leftover.
         where: { status: { not: 'idle' } },
-        select: { themeId: true, currentTaskId: true, companionTasksJson: true },
+        select: {
+          themeId: true,
+          status: true,
+          processedCount: true,
+          lastError: true,
+          currentTaskId: true,
+          companionTasksJson: true,
+        },
         orderBy: { themeId: 'asc' },
       });
       if (rows.length === 0) return [];
@@ -81,6 +89,9 @@ export function createPrismaStatusSource(): StatusSource {
       return rows.map((r) => ({
         themeId: r.themeId,
         themeName: themes.find((t) => t.id === r.themeId)?.name ?? `#${r.themeId}`,
+        status: r.status,
+        processedCount: r.processedCount,
+        lastError: r.lastError,
         currentTaskId: r.currentTaskId,
         companionTaskIds: parseCompanions(r.companionTasksJson).map((c) => c.taskId),
       }));
@@ -185,6 +196,33 @@ export function createPrismaStatusSource(): StatusSource {
         orderBy: { updatedAt: 'desc' },
         take: MAX_SIMILAR_CANDIDATES,
       });
+    },
+
+    async readUnreadNotices(limit: number) {
+      const where = { isRead: false, type: { not: 'daily_report' } };
+      const [total, rows] = await Promise.all([
+        prisma.notification.count({ where }),
+        prisma.notification.findMany({
+          where,
+          select: { title: true },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: limit,
+        }),
+      ]);
+      return { total, titles: rows.map((r) => r.title) };
+    },
+
+    async readDailyReport(dayStart: Date): Promise<string | null> {
+      // Read or not: opening the report must not remove it from today's answer.
+      const row = await prisma.notification.findFirst({
+        where: {
+          type: 'daily_report',
+          createdAt: { gte: dayStart, lt: new Date(dayStart.getTime() + DAY_MS) },
+        },
+        select: { message: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      });
+      return row?.message ?? null;
     },
 
     readRunningAgent: (taskId: number) => loadRunningAgent(prisma, taskId),

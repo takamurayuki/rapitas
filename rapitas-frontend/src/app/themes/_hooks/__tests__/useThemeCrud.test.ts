@@ -47,6 +47,7 @@ const baseFormData: FormData = {
   runtimeConfigJson: '',
   categoryId: 1,
   autoRunPriority: 0,
+  projectId: null,
 };
 
 type FetchCall = [RequestInfo | URL, RequestInit | undefined];

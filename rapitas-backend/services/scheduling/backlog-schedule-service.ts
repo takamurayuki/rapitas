@@ -74,8 +74,8 @@ export const DEFAULTS: Record<
   // Weekly Monday morning: compares the two most recent 7-day windows, so a
   // weekly cadence matches the metric granularity exactly.
   loop_review: { enabled: true, frequency: 'weekly', hour: 6, weekday: 1 },
-  // Daily: red mainline CI must be noticed within a day, not a week. The
-  // scheduler fires at most once per local day — "run now" covers ad hoc.
+  // Red mainline CI must be noticed within an hour, so isJobDue times ci_watch by
+  // elapsed time and ignores the frequency / hour / weekday stored here.
   ci_watch: { enabled: true, frequency: 'daily', hour: 7, weekday: 1 },
   // Every morning at 7:00 (task #564 requirement): summarize the previous 24h
   // of autonomous activity into one notification + /agents/daily-report archive.

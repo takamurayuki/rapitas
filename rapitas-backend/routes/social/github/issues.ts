@@ -16,6 +16,7 @@ import { resolveIssueOrThrow } from '../../../services/github/resource-guard';
 import { makeOwnerRepoString } from '../../../services/github/owner-repo';
 import { githubSchemas } from '../../../schemas/github.schema';
 import { parseId } from '../../../middleware/error-handler';
+import { withThemeGoal } from '../../../services/task/task-theme-goal';
 
 const githubService = new GitHubService(prisma);
 
@@ -97,14 +98,14 @@ export const issueRoutes = new Elysia()
       const issue = await resolveIssueOrThrow(id);
 
       const task = await prisma.task.create({
-        data: {
+        data: await withThemeGoal(prisma, {
           title: `[GitHub] ${issue.title}`,
           description: issue.body || '',
           priority: priority || 'medium',
           githubIssueId: issue.id,
           ...(projectId && { projectId }),
           ...(themeId && { themeId }),
-        },
+        }),
       });
 
       // Link Issue and Task

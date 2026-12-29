@@ -16,7 +16,7 @@ import {
 } from './workflow-reconciler-question-pause';
 import { resolveHumanOverrideHold } from './question-auto-answer-override-gate';
 import { questionWaitMs } from './question-timeout/question-fast-lane';
-import { checkCriteriaRevision } from './question-timeout/criteria-revision-check';
+import { checkStaleAdoption } from './question-timeout/adoption-checks';
 import {
   classifyStaleQuestion,
   isPlanDecisionTimeoutQuestion,
@@ -211,8 +211,7 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
   }
   const overrideHold = (await resolveHumanOverrideHold(task.id)).hold;
 
-  const decision = await checkCriteriaRevision(
-    prisma,
+  const decision = await checkStaleAdoption(
     task.id,
     pause,
     classifyStaleQuestion({

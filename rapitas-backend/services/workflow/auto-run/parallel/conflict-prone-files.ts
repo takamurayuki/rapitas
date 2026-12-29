@@ -10,7 +10,7 @@
 /**
  * How far a conflict-prone kind reaches.
  * - `pair`: the collision is textual or regenerated output, so it only happens
- *   when BOTH tasks touch the same kind (two schema edits, two message appends).
+ *   when BOTH tasks touch the same kind (two schema edits).
  * - `any`: the change alters what every other task builds or checks against
  *   (dependencies, shared config), so one side alone is enough to refuse.
  */
@@ -39,18 +39,8 @@ export interface ConflictProneRule {
  * behind 1553 although they shared no file).
  */
 export const CONFLICT_PRONE_FILE_RULES: ReadonlyArray<ConflictProneRule> = [
-  {
-    pattern: 'rapitas-frontend/messages/en.json',
-    reason: 'every task appends keys at the end, so two edits always conflict as text',
-    kind: 'i18n-messages',
-    scope: 'pair',
-  },
-  {
-    pattern: 'rapitas-frontend/messages/ja.json',
-    reason: 'every task appends keys at the end, so two edits always conflict as text',
-    kind: 'i18n-messages',
-    scope: 'pair',
-  },
+  // NOTE: Removed the messages/{ja,en}.json rules (task 2293): they are generated from
+  // messages/fragments/ and rebuilt when a branch takes in the base (task 1654).
   {
     pattern: 'rapitas-backend/routes/*/index.ts',
     reason: 'generated route barrel',
@@ -161,6 +151,21 @@ const APPEND_ONLY_MANIFEST_RE =
  */
 export function isAppendOnlyManifest(file: string): boolean {
   return APPEND_ONLY_MANIFEST_RE.test(file.replace(/\\/g, '/'));
+}
+
+const GENERATED_MESSAGE_BUNDLE_RE = /^(?:rapitas-frontend\/)?messages\/(?:ja|en)\.json$/;
+
+/**
+ * Whether `file` is a message bundle generated from messages/fragments/.
+ *
+ * NOTE: syncBaseIntoBranch rebuilds a conflicted bundle from its sources, so two tasks sharing
+ * only bundles do not need to wait; the fragments are still compared as ordinary files.
+ *
+ * @param file - Repo- or package-relative path, `/` or `\` separated / パス
+ * @returns True for the two generated bundles / 生成された文言ファイルならtrue
+ */
+export function isGeneratedMessageBundle(file: string): boolean {
+  return GENERATED_MESSAGE_BUNDLE_RE.test(normPath(file));
 }
 
 /**

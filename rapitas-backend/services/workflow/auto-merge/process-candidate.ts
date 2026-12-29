@@ -24,7 +24,7 @@ import { handlePendingTimeout } from '../auto-merge-pending-timeout';
 import { handleGreenPr, handleMergeConflict, mark } from '../auto-merge-steps';
 import { recordAutoMergeHold } from '../auto-merge-steps/hold-record';
 import { collectCodeqlRepair, CODEQL_CHECK_NAME } from '../code-scanning';
-import { judgeProjectChecks } from './project-checks';
+import { isGreenButBehind, judgeProjectChecks } from './project-checks';
 
 const log = createLogger('workflow:auto-merge-watcher');
 
@@ -95,6 +95,14 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
       if (project.kind === 'failed') {
         state = 'fail';
         gating = project.blocking;
+      } else if (c.mode === 'merge') {
+        const behind = await isGreenButBehind(c, checks, ghState);
+        if (behind === null) return 'error';
+        if (behind && (await canContinueAutoMerge(c.taskId))) {
+          // Lazy: suites that replace the CI-failure step do not provide this module's imports.
+          const { updateBranchIfBehind } = await import('./base-update');
+          if (await updateBranchIfBehind(c)) return 'hold';
+        }
       }
     }
   }
@@ -169,7 +177,9 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
       }
       state = 'pending'; // waits, and still reaches the CI-timeout path below
       held = { reason: gate.reason, detail: gate.detail };
-      readFailed = gate.reason === 'gate_error';
+      // NOTE: workflows_pending is retried on the clock too — a required workflow this watcher
+      // dispatched itself may not change the PR fingerprint, so a held memo would sit up to 30 min.
+      readFailed = gate.reason === 'gate_error' || gate.reason === 'workflows_pending';
       await recordAutoMergeHold(c, held.reason, held.detail);
     }
   }
@@ -215,6 +225,7 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
     : `CI checks not finished: state=${state}`;
   const outcome = await handlePendingTimeout(c, { mark }, waitDetail);
   if (outcome !== 'waiting') return 'clear';
-  // A failed gate or draft read is retried on its own clock, not trusted as a stable wait.
+  // Gate/draft read failures and pending required workflows are waits the fingerprint cannot
+  // track, so they retry on their own clock rather than being trusted as a stable wait.
   return readFailed || mergeStateUnreadable ? 'error' : 'hold';
 }

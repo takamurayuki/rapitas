@@ -10,6 +10,7 @@ import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { blockTaskOrRecordReason } from '../blocked-write-support';
 import { SCREEN_MOCK_CAUSES } from '../screen-mock/screen-mock-question';
+import { ANOMALY_CAUSES } from '../process-retro/retro-evidence';
 
 const log = createLogger('workflow-reconciler');
 
@@ -27,7 +28,13 @@ export async function holdInterruptedPublication(task: {
   // The pipeline writes a row however it ends, so a confirmation that is still the
   // newest row means it did not end.
   const latest = await prisma.workflowTransition
-    .findFirst({ where: { taskId: task.id }, orderBy: { id: 'desc' }, select: { cause: true } })
+    .findFirst({
+      // NOTE: A refused save changes nothing, yet as the newest row it hid the confirmation
+      // and sent task 2316 to an orphan requeue (a full redo) instead of the PR-only retry.
+      where: { taskId: task.id, cause: { notIn: [...ANOMALY_CAUSES] } },
+      orderBy: { id: 'desc' },
+      select: { cause: true },
+    })
     .catch(() => null);
   if (latest?.cause !== SCREEN_MOCK_CAUSES.resultConfirmed) return false;
   return blockTaskOrRecordReason(

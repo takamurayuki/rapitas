@@ -39,6 +39,14 @@ mock.module('./implementer-handoff/handoff-defaults', () => ({
   selfCheckFailClosedDefault: async () => {},
 }));
 
+// Task 2236: observe when the phase end stops the agent's live preview.
+const beginPreviewGeneration = mock((_taskId: number) => 3);
+const stopAgentPreview = mock(async (_taskId: number, _upTo: number) => {});
+mock.module('../agents/preview/preview-ownership', () => ({
+  beginPreviewGeneration,
+  stopAgentPreview,
+}));
+
 const { executeCLIAgent } = await import('./workflow-cli-executor');
 
 const getOrCreateDevConfig = (): Promise<{ id: number }> => Promise.resolve({ id: 42 });
@@ -393,5 +401,39 @@ describe('executeCLIAgent — AgentSession の終端化', () => {
     const result = await run(implementerTransition(), noopAdvance);
 
     expect(result.success).toBe(true);
+  });
+});
+
+describe('executeCLIAgent — live preview stop at phase end (task 2236)', () => {
+  beforeEach(() => {
+    resetWfMockState();
+    beginPreviewGeneration.mockClear();
+    stopAgentPreview.mockClear();
+  });
+
+  test('フェーズ成功で停止する', async () => {
+    let stopsWhileRunning = -1;
+    wf.executeTaskImpl = async () => {
+      stopsWhileRunning = stopAgentPreview.mock.calls.length;
+      return { success: true, output: 'done' };
+    };
+
+    await run(implementerTransition(), noopAdvance);
+
+    expect(stopsWhileRunning).toBe(0);
+    expect(beginPreviewGeneration.mock.calls).toEqual([[1]]);
+    expect(stopAgentPreview.mock.calls).toEqual([[1, 3]]);
+  });
+
+  test.each([
+    ['失敗', async () => ({ success: false, output: '', errorMessage: 'crashed' })],
+    ['時間切れ', () => Promise.reject(new Error('timed out'))],
+    ['中断', () => Promise.reject(new ExecutionCancelledError('stopped'))],
+  ])('失敗・時間切れ・中断でも停止する: %s', async (_name, impl) => {
+    wf.executeTaskImpl = impl as typeof wf.executeTaskImpl;
+
+    await run(implementerTransition(), noopAdvance).catch(() => {});
+
+    expect(stopAgentPreview.mock.calls).toEqual([[1, 3]]);
   });
 });

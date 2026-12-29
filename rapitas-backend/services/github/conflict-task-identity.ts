@@ -9,6 +9,9 @@
 /** Reason code recorded when such a task is left out of the size check. */
 export const CONFLICT_TASK_EXEMPT_REASON = 'conflict_resolution_task';
 
+/** Task statuses that mean a conflict task is still doing its job (don't re-file or race it). */
+export const CONFLICT_TASK_ACTIVE_STATUSES = ['todo', 'in-progress', 'blocked'];
+
 /**
  * Title of the task that resolves a PR's conflicts.
  *

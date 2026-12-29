@@ -26,6 +26,7 @@ import { EXECUTION_OWNER_ID } from '../execution-owner';
 import { buildTaskRAGContext } from '../../memory/rag/context-builder';
 import { settleUnfinishedExecution } from './unfinished-execution-settlement';
 import { NOT_REVIEW_COST_ROW } from '../review-cost-rows';
+import { readSessionWorkspace } from '../../tenancy/child-workspace-extension';
 
 const logger = createLogger('task-executor');
 
@@ -90,6 +91,7 @@ export async function createExecutionResources(
   const execution = await ctx.prisma.agentExecution.create({
     data: {
       sessionId: options.sessionId,
+      ...(await readSessionWorkspace(ctx.prisma, options.sessionId)),
       agentConfigId: resolvedAgentConfigId,
       command: task.description || task.title,
       status: 'pending',

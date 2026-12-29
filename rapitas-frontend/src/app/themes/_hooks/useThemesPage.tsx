@@ -33,6 +33,8 @@ export type FormData = {
   categoryId: number | null;
   /** Auto-run priority across themes (task 1543); higher takes a free slot first. */
   autoRunPriority: number;
+  /** Default goal of the theme (task 2226); null means none. */
+  projectId: number | null;
 };
 
 export const defaultFormData: FormData = {
@@ -47,6 +49,7 @@ export const defaultFormData: FormData = {
   runtimeConfigJson: '',
   categoryId: null,
   autoRunPriority: 0,
+  projectId: null,
 };
 
 /**
@@ -161,6 +164,7 @@ export function useThemesPage() {
       runtimeConfigJson: item.runtimeConfigJson || '',
       categoryId: item.categoryId ?? null,
       autoRunPriority: item.autoRunPriority ?? 0,
+      projectId: item.projectId ?? null,
     });
     setIconSearchQuery('');
 

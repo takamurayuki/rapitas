@@ -84,11 +84,14 @@ export const agentSessionRouter = new Elysia({ prefix: '/agents' })
         include: { config: { select: { taskId: true } } },
       });
       if (sessionWithConfig?.config?.taskId) {
-        await prisma.task.update({
-          where: { id: sessionWithConfig.config.taskId },
+        // NOTE: One conditional write, so a cancellation is never put back to 'todo' (task 2303).
+        const reset = await prisma.task.updateMany({
+          where: { id: sessionWithConfig.config.taskId, status: { not: 'cancelled' } },
           data: { status: 'todo' },
         });
-        log.info(`[session-stop] Reset task ${sessionWithConfig.config.taskId} status to 'todo'`);
+        if (reset.count === 1) {
+          log.info(`[session-stop] Reset task ${sessionWithConfig.config.taskId} status to 'todo'`);
+        }
       }
     } catch (taskErr) {
       log.warn({ err: taskErr }, '[session-stop] Failed to reset task status');

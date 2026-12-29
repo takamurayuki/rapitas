@@ -7,10 +7,19 @@
  * the card that answers it, all in one thread.
  */
 import type { PromptDestination } from '../RapiPrompt';
+import type { OpenTarget } from '../../intake/open/open-screen-path';
 import type { NoteReference } from '@/components/note-references';
 
 /** Who a line is from. `system` is the routing note between the two. */
 export type RapiRole = 'user' | 'assistant' | 'system';
+
+/** What a note is written from, as it stood when it was asked for. */
+export interface NoteRequest {
+  /** The turns before the sentence, within the draft API's limits. / 直前の会話 */
+  conversation: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** The goal that was open, if any. / 依頼時に開いていたゴール */
+  goalId?: number;
+}
 
 export interface RapiMessage {
   id: number;
@@ -35,6 +44,10 @@ export interface RapiMessage {
    * whose sentence names none ("推奨で答えて"). / 直前に出たタスク
    */
   recentTaskId?: number;
+  /** For a `note` card: what it is drafted from. Never saved. / ノートの材料 */
+  noteRequest?: NoteRequest;
+  /** For an `open` card: the screen to show, null when not found. Never saved. / 開く画面 */
+  open?: OpenTarget | null;
   /**
    * Whether the line is part of the history sent to `/copilot/chat`.
    * The greeting and failure notes are not; neither are the routed

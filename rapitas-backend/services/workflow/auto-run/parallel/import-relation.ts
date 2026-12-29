@@ -9,6 +9,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createLogger } from '../../../../config/logger';
+import { isGeneratedMessageBundle } from './conflict-prone-files';
 
 const log = createLogger('parallel-import-relation');
 
@@ -113,7 +114,8 @@ export async function findImportRelation(
     [a, b],
     [b, a],
   ] as const) {
-    const targets = dst.map(norm);
+    // Importing a generated bundle is not a relation between the two tasks (task 2293).
+    const targets = dst.map(norm).filter((t) => !isGeneratedMessageBundle(t));
     for (const entry of await importsOf(cwd, src.map(norm), read)) {
       const hit = targets.find((t) => entry.to.some((resolved) => sameFile(resolved, t)));
       if (hit) return { from: entry.from, to: hit };

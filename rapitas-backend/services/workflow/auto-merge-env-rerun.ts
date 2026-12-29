@@ -2,8 +2,9 @@
  * auto-merge-env-rerun
  *
  * When EVERY failing check of an auto-merge candidate matches a known
- * environmental failure signature (e.g. apt-get timing out on the runner),
- * re-run just the failed jobs once per head SHA instead of bouncing ci_repair.
+ * environmental failure signature (e.g. apt-get timing out on the runner) or is
+ * a transient preparation-step failure, re-run just the failed jobs instead of
+ * bouncing ci_repair: signatures once per head SHA, transient ones once per run.
  * NOT responsible for deciding the signatures (auto-merge-env-failure-signatures)
  * nor for the cancelled-check rerun (auto-merge-cancelled-checks).
  *
@@ -20,6 +21,7 @@ import { recordTransition } from './transition-recorder';
 import { ghPath, readHeadSha, readPrChecks } from './auto-merge-checks';
 import type { PrCheck } from './auto-merge-checks';
 import { matchEnvFailureSignature } from './auto-merge-env-failure-signatures';
+import { judgeTransientSetup, RUN_UNFINISHED_STDERR } from './auto-merge-transient-setup';
 import type { Candidate } from './auto-merge-candidates';
 import { readHoldStatus } from './auto-merge-steps/hold-status';
 import { RERUN_SPENDING_CAUSES } from './ci-repair-round/no-diff-recovery/records';
@@ -30,8 +32,11 @@ const log = createLogger('workflow:auto-merge-env-rerun');
 /** WorkflowTransition.cause recording one rerun of an environmental failure. */
 export const ENV_FAILURE_RERUN_CAUSE = 'auto_merge_env_failure_rerun';
 
-/** Reruns allowed per head SHA; a repeat is no longer a one-off. */
+/** Signature reruns allowed per head SHA; a repeat is no longer a one-off. */
 const MAX_ENV_RERUNS_PER_HEAD = 1;
+
+/** Recorded in `signatures` for a transient preparation-step failure. */
+const TRANSIENT_SETUP_ID = 'transient-setup';
 
 /**
  * 指定した head SHA の環境要因による再実行を数える。
@@ -115,16 +120,18 @@ async function readRunHeadSha(cwd: string, runId: string): Promise<string | null
 }
 
 /**
- * Re-run the failed jobs once when all failing checks are known environmental failures.
+ * Re-run the failed jobs once when all failing checks are known environmental
+ * or transient preparation-step failures.
  *
  * Returns false — "not handled, continue to ci_repair" — when there are no
- * failures, a failing check has no readable Actions job log or matches no
- * signature, the head SHA already had its rerun, or gh refuses every rerun.
+ * failures, a failing job is neither, a signature matches on a head SHA that
+ * already had its rerun, or gh refuses every rerun.
  * 履歴を取得できない場合も false を返し、呼び出し元の修復判定に進む。
  *
  * @param c - The auto-merge candidate whose CI failed. / 対象候補
  * @param failedChecks - Names of the failing blocking checks. / 失敗チェック名
- * @returns true when a rerun was dispatched and the next tick re-evaluates. / 再実行を投げたか
+ * @returns true when a rerun was dispatched, or a transient failure's run is
+ *   still unfinished; the next tick re-evaluates. / 再実行を投げたか、run の終了待ち
  */
 export async function handleEnvFailureRerun(
   c: Candidate,
@@ -140,13 +147,6 @@ export async function handleEnvFailureRerun(
   if (!headSha) return false;
   const spent = await envRerunsSpentFor(c.taskId, headSha);
   if (spent === null) return false;
-  if (spent >= MAX_ENV_RERUNS_PER_HEAD) {
-    log.info(
-      { taskId: c.taskId, prNumber: c.prNumber, headSha },
-      '[auto-merge] Environmental failure repeated on the same head — falling through to ci_repair',
-    );
-    return false;
-  }
 
   // judged: EVERY failing entry the list reports (name + run + job), not only
   // the names the caller passed — a check that went red after the caller read
@@ -160,22 +160,43 @@ export async function handleEnvFailureRerun(
 
   const signatureIds: string[] = [];
   const seenJobs = new Set<string>();
+  let waiting = false;
   for (const e of judged) {
     if (seenJobs.has(e.jobId)) continue;
     seenJobs.add(e.jobId);
-    let stdout: string;
+    let jobLog: string | null = null;
     try {
-      ({ stdout } = await execAsync(`${ghPath()} run view --job ${e.jobId} --log-failed`, {
+      ({ stdout: jobLog } = await execAsync(`${ghPath()} run view --job ${e.jobId} --log-failed`, {
         cwd: c.cwd,
         encoding: 'utf8',
       }));
     } catch {
-      return false; // unreadable log → cannot prove it is environmental
+      // An unreadable log proves nothing by itself; only the step results can.
     }
-    const sig = matchEnvFailureSignature(stdout);
-    if (!sig) return false;
-    if (!signatureIds.includes(sig.id)) signatureIds.push(sig.id);
+    const sig = jobLog === null ? null : matchEnvFailureSignature(jobLog);
+    let id = sig?.id;
+    if (sig) {
+      if (spent >= MAX_ENV_RERUNS_PER_HEAD) {
+        log.info(
+          { taskId: c.taskId, prNumber: c.prNumber, headSha },
+          '[auto-merge] Environmental failure repeated on the same head — falling through to ci_repair',
+        );
+        return false;
+      }
+    } else {
+      // Bounded by the run's attempt, not the head budget: another run of the
+      // same head still gets its one re-run.
+      const verdict = await judgeTransientSetup({ ...e, cwd: c.cwd, log: jobLog });
+      if (verdict === 'no') return false;
+      if (verdict === 'wait') {
+        waiting = true;
+        continue;
+      }
+      id = TRANSIENT_SETUP_ID;
+    }
+    if (id && !signatureIds.includes(id)) signatureIds.push(id);
   }
+  if (waiting) return true;
 
   // The runs to re-run come from the judged set only — never from a later read.
   const runIds = [...new Set(judged.map((e) => e.runId))];
@@ -199,16 +220,22 @@ export async function handleEnvFailureRerun(
   if (!latest || !sameEntries(latest, judged) || !sameNames(latest, failedChecks)) return false;
 
   const rerun: string[] = [];
+  let stillRunning = false;
   for (const runId of runIds) {
     try {
       // --failed re-runs only the failed jobs, so passing legs are not paid for twice.
       await execAsync(`${ghPath()} run rerun ${runId} --failed`, { cwd: c.cwd, encoding: 'utf8' });
       rerun.push(runId);
     } catch (err) {
+      if (RUN_UNFINISHED_STDERR.test((err as { stderr?: string }).stderr ?? ''))
+        stillRunning = true;
       log.warn({ err, taskId: c.taskId, runId }, '[auto-merge] Failed to rerun an env-failed run');
     }
   }
-  if (rerun.length === 0) return false;
+  // Someone else re-ran it after our state read: wait for that attempt.
+  if (rerun.length === 0) {
+    return stillRunning && signatureIds.every((id) => id === TRANSIENT_SETUP_ID);
+  }
 
   const status = await readHoldStatus(c.taskId);
   await recordTransition({
@@ -229,7 +256,7 @@ export async function handleEnvFailureRerun(
   });
   log.info(
     { taskId: c.taskId, prNumber: c.prNumber, headSha, runIds: rerun, signatures: signatureIds },
-    '[auto-merge] Known environmental CI failure — re-ran failed jobs once instead of bouncing ci_repair',
+    '[auto-merge] Environmental or transient CI failure — re-ran failed jobs instead of bouncing ci_repair',
   );
   return true;
 }

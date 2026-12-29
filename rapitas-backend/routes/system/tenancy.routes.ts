@@ -9,10 +9,12 @@
  * workspace to fix that: the fix has to come from outside the scope.
  *
  * GET reports; POST acts, and POST only ever touches rows with no owner, so it
- * cannot move data between workspaces however it is called.
+ * cannot move data between workspaces however it is called. A claim also marks
+ * the claiming workspace as the default when no workspace carries the mark.
  */
 import { Elysia, t } from 'elysia';
 import { prisma } from '../../config/database';
+import { createLogger } from '../../config/logger';
 import {
   adoptOrphanedSubtasks,
   claimUnownedRows,
@@ -20,8 +22,13 @@ import {
   type BackfillResult,
 } from '../../services/tenancy/workspace-backfill';
 import { runAcrossAllWorkspaces } from '../../services/tenancy/workspace-context';
-import { ensureWorkspaceForUser } from '../../services/tenancy/workspace-provisioning';
+import {
+  ensureWorkspaceForUser,
+  markDefaultWorkspaceIfNone,
+} from '../../services/tenancy/workspace-provisioning';
 import { clearSessionWorkspaceCache } from '../../services/tenancy/session-workspace';
+
+const log = createLogger('routes:tenancy');
 
 /** A workspace as this router reports it. */
 export interface WorkspaceSummary {
@@ -47,6 +54,7 @@ export interface TenancyRouteDeps {
   claim?: (workspaceId: number) => Promise<BackfillResult>;
   onClaimed?: () => void;
   adoptSubtasks?: typeof adoptOrphanedSubtasks;
+  markDefault?: typeof markDefaultWorkspaceIfNone;
 }
 
 /**
@@ -82,6 +90,7 @@ export function createTenancyRoutes(deps: TenancyRouteDeps = {}) {
   const claim = deps.claim ?? claimUnownedRows;
   const onClaimed = deps.onClaimed ?? clearSessionWorkspaceCache;
   const adoptSubtasks = deps.adoptSubtasks ?? adoptOrphanedSubtasks;
+  const markDefault = deps.markDefault ?? markDefaultWorkspaceIfNone;
 
   return new Elysia({ prefix: '/tenancy' })
     .get('/status', async () => {
@@ -105,10 +114,19 @@ export function createTenancyRoutes(deps: TenancyRouteDeps = {}) {
         // from before would keep their requests unscoped.
         onClaimed();
 
+        let defaultWorkspace: 'marked' | 'kept' | 'failed';
+        try {
+          defaultWorkspace = (await markDefault(workspace.id)) ? 'marked' : 'kept';
+        } catch (err) {
+          // The rows are already claimed, and running the claim again retries the mark.
+          log.warn({ err, workspaceId: workspace.id }, '[tenancy] default mark failed');
+          defaultWorkspace = 'failed';
+        }
+
         // Partial success is still a changed database, so report 207 rather
         // than a 200 that reads as "all of it worked".
-        if (result.failed.length > 0) set.status = 207;
-        return { claimed: true, user: user.username, workspace, ...result };
+        if (result.failed.length > 0 || defaultWorkspace === 'failed') set.status = 207;
+        return { claimed: true, user: user.username, workspace, defaultWorkspace, ...result };
       },
       {
         body: t.Object({

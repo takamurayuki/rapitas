@@ -23,6 +23,7 @@ import {
 } from './auto-merge-watcher.hold-records.test-support';
 
 const { AutoMergeWatcher } = await import('./auto-merge-watcher');
+const { resetCandidateMemo } = await import('./auto-merge/candidate-memo');
 const tick = () => AutoMergeWatcher.getInstance().tick();
 
 afterAll(dispose);
@@ -209,6 +210,10 @@ describe('保留した周回の記録', () => {
     const { taskId } = await seedCandidate();
     const hold = async (reason: string, detail: string) => {
       world.gate = { ok: false, reason, detail };
+      // NOTE: Since task 2162 a workflows_pending round leaves an 'error' memo that skips the
+      // candidate for RECHECK_MS. This test pins hold-record dedup, not the memo, and does not
+      // advance the clock, so each round starts from an empty memo.
+      resetCandidateMemo();
       await tick();
       return (await rowsOf(taskId)).length;
     };

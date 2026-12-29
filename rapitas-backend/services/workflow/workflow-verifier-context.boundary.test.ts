@@ -79,13 +79,11 @@ mock.module('./plan-growth/plan-carve-out', () => ({
 }));
 
 const { buildVerifierContext } = await import('./workflow-verifier-context');
-const { PromptSections, splitIntoSections } = await import('./resume-prompt/prompt-sections');
-const { buildResumeBody, hashSections } = await import('./resume-prompt/resume-prompt-body');
 
 const texts = { planHeader: '', diffHeader: '', instruction: '' } as unknown as Parameters<
   typeof buildVerifierContext
 >[6];
-const build = (sections?: InstanceType<typeof PromptSections>) =>
+const build = () =>
   buildVerifierContext(
     1589,
     'verifier',
@@ -95,7 +93,6 @@ const build = (sections?: InstanceType<typeof PromptSections>) =>
     '',
     texts,
     '',
-    sections,
   );
 
 const TABLE = `## 境界条件

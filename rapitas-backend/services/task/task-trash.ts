@@ -62,6 +62,9 @@ const RESTORABLE_FIELDS = [
 /** A task row as the snapshot stores it. */
 type TaskRow = Record<string, unknown>;
 
+/** The client surface a snapshot needs; the shared client and a transaction client both satisfy it. */
+type TrashWriter = Pick<typeof prisma, 'task' | 'deletedTask'>;
+
 /** What a snapshot holds. */
 interface Snapshot {
   task: TaskRow;
@@ -104,19 +107,21 @@ function restorable(row: TaskRow): Prisma.TaskUncheckedCreateInput | null {
  *
  * @param taskId - The task about to be deleted / これから削除するタスク
  * @param source - Who asked for it / 削除を要求した主体
+ * @param db - Client to read and write with; pass a transaction client to make the copy roll back with the delete / 読み書きに使うクライアント（トランザクション内で呼ぶと削除と一緒に巻き戻る）
  * @returns The trash row's id, or null when the task was not found / 退避ID（対象なしなら null）
  */
 export async function snapshotTaskForTrash(
   taskId: number,
   source: TrashSource,
+  db: TrashWriter = prisma,
 ): Promise<number | null> {
-  const task = (await prisma.task.findUnique({ where: { id: taskId } })) as TaskRow | null;
+  const task = (await db.task.findUnique({ where: { id: taskId } })) as TaskRow | null;
   if (!task) return null;
 
-  const subtasks = (await prisma.task.findMany({ where: { parentId: taskId } })) as TaskRow[];
+  const subtasks = (await db.task.findMany({ where: { parentId: taskId } })) as TaskRow[];
 
   const snapshot: Snapshot = { task, subtasks };
-  const row = await prisma.deletedTask.create({
+  const row = await db.deletedTask.create({
     data: {
       originalTaskId: taskId,
       title: String(task.title ?? ''),
@@ -169,6 +174,56 @@ export async function listTrash(limit = 50): Promise<TrashEntry[]> {
   });
 }
 
+/** Which project and milestone ids a snapshot names still exist. */
+interface LiveReferences {
+  projects: Set<number>;
+  milestones: Set<number>;
+}
+
+/**
+ * Look up which of the snapshot's project and milestone ids are still there.
+ *
+ * @param snapshot - The stored copy / 退避された複製
+ * @returns The ids that exist / 実在する ID
+ */
+async function existingReferences(snapshot: Snapshot): Promise<LiveReferences> {
+  const rows = [snapshot.task, ...(snapshot.subtasks ?? [])];
+  const ids = (field: string) => [
+    ...new Set(rows.map((r) => r[field]).filter((v): v is number => typeof v === 'number')),
+  ];
+  const projectIds = ids('projectId');
+  const milestoneIds = ids('milestoneId');
+  const [projects, milestones] = await Promise.all([
+    projectIds.length
+      ? prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true } })
+      : [],
+    milestoneIds.length
+      ? prisma.milestone.findMany({ where: { id: { in: milestoneIds } }, select: { id: true } })
+      : [],
+  ]);
+  return {
+    projects: new Set(projects.map((p) => p.id)),
+    milestones: new Set(milestones.map((m) => m.id)),
+  };
+}
+
+/**
+ * Drop a project or milestone id that no longer exists from a create payload.
+ *
+ * @param data - Payload for `create` / 作成用データ
+ * @param refs - Ids that still exist / 実在する ID
+ * @returns The payload without dangling references / 参照切れを除いたデータ
+ */
+function withoutDanglingRefs(
+  data: Prisma.TaskUncheckedCreateInput,
+  refs: LiveReferences,
+): Prisma.TaskUncheckedCreateInput {
+  const out = { ...data };
+  if (out.projectId != null && !refs.projects.has(out.projectId)) delete out.projectId;
+  if (out.milestoneId != null && !refs.milestones.has(out.milestoneId)) delete out.milestoneId;
+  return out;
+}
+
 /**
  * Put a deleted task back, with its subtasks.
  *
@@ -203,14 +258,19 @@ export async function restoreFromTrash(
     return null;
   }
 
-  const task = await prisma.task.create({ data });
+  // NOTE: A goal delete (task 2178) removes the project and milestone these
+  // ids point at while the snapshot keeps them, so a restore would hit a
+  // foreign-key error. References that no longer exist are dropped here; the
+  // stored snapshot is untouched and the task comes back outside the goal.
+  const refs = await existingReferences(snapshot);
+  const task = await prisma.task.create({ data: withoutDanglingRefs(data, refs) });
 
   for (const subtask of snapshot.subtasks ?? []) {
     const child = restorable(subtask);
     // A nameless subtask is dropped rather than failing the whole restore:
     // the parent coming back is worth more than the one child that cannot.
     if (!child) continue;
-    await prisma.task.create({ data: { ...child, parentId: task.id } });
+    await prisma.task.create({ data: { ...withoutDanglingRefs(child, refs), parentId: task.id } });
   }
 
   await prisma.deletedTask.update({

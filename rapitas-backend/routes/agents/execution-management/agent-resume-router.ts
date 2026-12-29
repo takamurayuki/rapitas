@@ -224,6 +224,7 @@ export const agentResumeRouter = new Elysia()
         startedAt: Date | null;
         heartbeatAt: Date | null;
         question: string | null;
+        questionDetails: string | null;
         session: {
           id: number;
           status: string;
@@ -242,6 +243,8 @@ export const agentResumeRouter = new Elysia()
           heartbeatAt: true,
           // Read so question-waits can be answered from the list (mobile approvals page).
           question: true,
+          // Answer options (JSON string) so the mobile card can offer choice buttons.
+          questionDetails: true,
           session: {
             select: {
               id: true,

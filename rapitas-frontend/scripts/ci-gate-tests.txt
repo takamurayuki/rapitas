@@ -78,6 +78,7 @@ src/components/ui/dropdown/__tests__/DropdownMenu.test.tsx
 src/components/common/__tests__/AppContent.test.tsx
 src/components/common/__tests__/shortcut-editable-guard.test.ts
 src/app/tasks/[id]/components/TaskNoteSplitView.test.tsx
+src/components/header/__tests__/header.side-nav-auth.test.tsx
 src/components/header/__tests__/task-detail-link.test.ts
 src/components/rapi-avatar/state/__tests__/rapi-avatar-state.test.ts
 src/components/rapi-avatar/avatar/__tests__/RapiAvatar.test.tsx
@@ -99,6 +100,7 @@ src/__tests__/spec-generator-redirect-config.test.ts
 src/app/goals/_components/detail/__tests__/ConfirmAchievementDialog.test.tsx
 src/app/goals/_hooks/__tests__/goals-api.test.ts
 src/components/rapi-avatar/intake/roadmap/__tests__/TaskRoadmap.milestones.test.tsx
+src/components/rapi-avatar/intake/roadmap/__tests__/TaskRoadmap.category.test.tsx
 src/app/spec-generator/_components/__tests__/phase-contents.test.tsx
 src/app/spec-generator/_components/__tests__/spec-generator-style.test.tsx
 src/app/spec-generator/_hooks/__tests__/useProposalGeneration.test.ts
@@ -114,3 +116,13 @@ src/components/workflow/screen-mock-result-payload.test.ts
 src/components/workflow/ScreenMockResultCheck.test.tsx
 src/components/workflow/StructuredQuestionFlow.single.test.tsx
 src/components/workflow/viewer/WorkflowQuestionContent.screen-result.test.tsx
+src/app/goals/_components/detail/__tests__/GoalStudyPanel.test.tsx
+src/app/tasks/[id]/components/__tests__/TaskStudyResultSection.test.tsx
+src/components/notifications/__tests__/NotificationBell.test.tsx
+src/components/workflow/ScreenMockResultCheck.diff.test.tsx
+src/components/workflow/ScreenMockResultDiff.contrast.test.ts
+src/components/rapi-avatar/intake/roadmap/__tests__/TaskRoadmap.materials.test.tsx
+src/feature/tasks/components/spec/__tests__/TaskSpecEditSection.non-development.test.tsx
+src/app/tasks/new/__tests__/task-spec-non-development.test.tsx
+src/app/agents/usage-budget/_components/UsageBudgetClient.trimmed.test.tsx
+src/components/header/__tests__/nav-removed-screens.test.ts

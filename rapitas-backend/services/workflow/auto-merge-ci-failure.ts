@@ -12,11 +12,11 @@
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { recordTransition } from './transition-recorder';
 import { notify } from './auto-merge-notify';
 import { markExhausted } from './auto-merge-exhaustion';
 import { attemptCiRepair, CI_REPAIR_CAUSE } from './ci-self-repair';
-import { readMergeState, readHeadSha, updatePrBranch } from './auto-merge-checks';
+import { readHeadSha } from './auto-merge-checks';
+import { parseHeadShaFromMetadata, updateBranchIfBehind } from './auto-merge/base-update';
 import type { Candidate } from './auto-merge-candidates';
 import { readBaseFailingJobs, splitInheritedFailures } from './auto-merge-ci-attribution';
 import { handleEnvFailureRerun } from './auto-merge-env-rerun';
@@ -26,76 +26,11 @@ import {
   handleHeldInheritedFailure,
   holdForInheritedFailures,
 } from './auto-merge-inherited-hold';
-import { readHoldStatus } from './auto-merge-steps/hold-status';
-import {
-  UPDATE_SPENDING_CAUSES,
-  isRecoveryResultPending,
-} from './ci-repair-round/no-diff-recovery/records';
+import { isRecoveryResultPending } from './ci-repair-round/no-diff-recovery/records';
 
 const log = createLogger('workflow:auto-merge-ci-failure');
 
 export { UPDATE_BRANCH_ATTEMPTED_CAUSE, CI_INHERITED_HOLD_CAUSE };
-
-/** Read the headSha recorded in a transition's metadata JSON. */
-function parseHeadShaFromMetadata(metadata: string | null): string | null {
-  if (!metadata) return null;
-  try {
-    const parsed = JSON.parse(metadata) as { headSha?: unknown };
-    return typeof parsed.headSha === 'string' && parsed.headSha ? parsed.headSha : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Whether an update-branch attempt was already recorded for this head SHA.
- * FAIL OPEN on a DB error (reads as "not attempted"): update-branch is
- * near-idempotent on GitHub's side, so a rare duplicate send during a DB
- * hiccup is harmless — unlike the repair budget, this is not a spend cap.
- */
-async function hasAttemptedUpdateBranchFor(taskId: number, headSha: string): Promise<boolean> {
-  const rows = await prisma.workflowTransition
-    .findMany({
-      // Task 1659: a no-diff recovery's update spends the same per-head attempt.
-      where: { taskId, cause: { in: UPDATE_SPENDING_CAUSES } },
-      select: { metadata: true },
-    })
-    .catch(() => []);
-  return rows.some((r) => parseHeadShaFromMetadata(r.metadata) === headSha);
-}
-
-/**
- * When the PR is BEHIND its base, run `gh pr update-branch` and report handled.
- * The branch update triggers a fresh CI run, so the next tick re-evaluates with
- * base drift ruled out — the failure that burned both repair attempts on
- * task 537 / PR #339 without ever being an implementation defect. Attempted at
- * most once per head SHA (headSha `'unknown'` when unreadable, so a gh outage
- * cannot re-send every tick); a repeat falls through to CI repair.
- */
-async function attemptUpdateBranchIfBehind(c: Candidate): Promise<boolean> {
-  const ghState = await readMergeState(c.cwd, c.prNumber);
-  if (ghState !== 'BEHIND') return false;
-
-  const headSha = (await readHeadSha(c.cwd, c.prNumber)) ?? 'unknown';
-  if (await hasAttemptedUpdateBranchFor(c.taskId, headSha)) return false;
-
-  const ok = await updatePrBranch(c.cwd, c.prNumber);
-  const status = await readHoldStatus(c.taskId);
-  await recordTransition({
-    taskId: c.taskId,
-    fromStatus: status,
-    toStatus: status,
-    actor: 'system',
-    cause: UPDATE_BRANCH_ATTEMPTED_CAUSE,
-    phase: 'verify',
-    metadata: { headSha, ok, prNumber: c.prNumber },
-  });
-  log.info(
-    { taskId: c.taskId, prNumber: c.prNumber, headSha, ok },
-    '[auto-merge] CI failed on a BEHIND branch — updated branch with base, re-evaluating next tick',
-  );
-  return true;
-}
 
 /** The head SHA recorded by the most recent ci_repair bounce, if any. */
 async function lastCiRepairHeadSha(taskId: number): Promise<string | null> {
@@ -165,7 +100,7 @@ export async function handleCiFailure(
 
   // Cheapest first: a BEHIND branch often fails CI purely from base drift —
   // pull base in and let the fresh CI run decide before spending anything.
-  if (await attemptUpdateBranchIfBehind(c)) return;
+  if (await updateBranchIfBehind(c)) return;
 
   // A branch can be BOTH conflicting (DIRTY) AND CI-red at the same time —
   // typically because it forked from a base tip that has since moved on,

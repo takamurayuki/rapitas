@@ -76,10 +76,11 @@ const cardLook = (status: string) => {
 };
 
 describe('TaskCard — cancelled', () => {
-  it('cancelled のカードに「取り消し」が見える文字で出る', () => {
+  // NOTE: The visible 「取り消し」 tag was removed (user decision, 2026-12-21): the icon and the
+  // left line already say it, so the tag only repeated them.
+  it('cancelled のカードに「取り消し」の札は出ない', () => {
     renderCard('cancelled');
-    const tag = screen.getByText('取り消し');
-    expect(tag.closest('.sr-only, .hidden, [hidden], [aria-hidden="true"]')).toBeNull();
+    expect(screen.queryByText('取り消し')).not.toBeInTheDocument();
   });
 
   it('cancelled のアイコンと左の線は todo と違う', () => {
@@ -92,15 +93,15 @@ describe('TaskCard — cancelled', () => {
     expect(cancelled.classes).not.toMatch(/border-(dashed|dotted)/);
   });
 
-  it('英語の表示では Cancelled になる', () => {
+  it('英語の表示でも Cancelled の札は出ない', () => {
     renderCard('cancelled', { locale: 'en' });
-    expect(screen.getByText('Cancelled')).toBeInTheDocument();
+    expect(screen.queryByText('Cancelled')).not.toBeInTheDocument();
   });
 
-  it('選択モードでも札が残る', () => {
-    renderCard('cancelled', { isSelectionMode: true });
+  it('選択モードでも左の線で取り消しと分かる', () => {
+    const { container } = renderCard('cancelled', { isSelectionMode: true });
     expect(screen.getByRole('checkbox')).toBeInTheDocument();
-    expect(screen.getByText('取り消し')).toBeInTheDocument();
+    expect(container.querySelector('[data-task-card]')!.className).toContain('border-l-zinc-600');
   });
 
   it.each(['todo', 'in-progress', 'done', 'blocked'])(

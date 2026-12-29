@@ -17,6 +17,7 @@ import { getAgentTimeoutMs } from '../agents/execution-timeouts';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
 import { resolveExecutionWorkdir } from './workflow-cli-executor-worktree';
 import { selectExecutionPrompt } from './resume-prompt/resume-prompt-select';
+import { prepareWorktreeForAgent } from './workflow-worktree-setup';
 import { readAgentsMdConstraints } from './workflow-agents-md-context';
 import { harvestInvestigationOutput, runPhaseEpilogue } from './workflow-cli-executor-epilogue';
 import { runPostProcessing } from './workflow-cli-executor-postprocess';
@@ -24,6 +25,7 @@ import { resolvePhaseResumeDecision } from './phase-session-resume';
 import { finalizeAgentSession } from './workflow-cli-executor-session';
 import { holdVerifyEpilogue } from './verify-stage/stage-recorder';
 import { sessionExecution, withStageOwner } from './verify-stage/stage-owner';
+import { beginPreviewGeneration, stopAgentPreview } from '../agents/preview/preview-ownership';
 
 const log = createLogger('workflow:cli-executor');
 
@@ -86,9 +88,15 @@ export async function executeCLIAgent(
   // #4: fixing rapitas-specific rules onto other themes previously caused a
   // false-investigation incident, task580 in workflow-cli-executor-worktree.ts).
   const agentsMd = readAgentsMdConstraints(effectiveWorkDir, agentConfig.agentType);
-
   const devConfig = await getOrCreateDevConfig(taskId);
   assertOwnership?.();
+  // NOTE: After the ownership check so a run that lost its claim never touches the worktree.
+  // Runs once before launch for implementer / verifier; never throws, so a failed
+  // setup leaves the prompt as before and the agent runs the script itself.
+  const { ready: worktreeReady } = await prepareWorktreeForAgent({
+    workdir: resolvedWorktreePath ?? null,
+    role: transition.role,
+  });
   const session = await prisma.agentSession.create({
     data: {
       configId: devConfig.id,
@@ -133,6 +141,7 @@ export async function executeCLIAgent(
     workflowStatus: taskWithTheme?.workflowStatus,
     resumeDecision,
     forceFullPrompt,
+    worktreeReady,
   });
 
   // For the harvest guard below: a critic rejection recorded AFTER this point
@@ -147,8 +156,10 @@ export async function executeCLIAgent(
   let sessionCancelled = false;
   // The execution row turns `completed` before the epilogue registers any stage.
   const releaseEpilogue = transition.role === 'verifier' ? holdVerifyEpilogue(taskId) : undefined;
+  let previewGeneration: number | undefined;
   try {
     assertOwnership?.();
+    previewGeneration = beginPreviewGeneration(taskId);
     const result = await orchestrator.executeTask(
       {
         id: taskId,
@@ -269,6 +280,8 @@ export async function executeCLIAgent(
     throw error;
   } finally {
     releaseEpilogue?.();
+    // However the phase ended, the live preview its agent started must not outlive it.
+    if (previewGeneration !== undefined) await stopAgentPreview(taskId, previewGeneration);
     await finalizeAgentSession(session.id, sessionSucceeded, sessionCancelled);
   }
 }

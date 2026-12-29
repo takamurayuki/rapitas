@@ -65,6 +65,24 @@
       "unavailable": "I could not come up with candidates. Try narrowing by condition instead.",
       "error": "That did not work. Try again."
     },
+    "note": {
+      "heading": "Note draft (not saved yet)",
+      "drafting": "Drafting… (this can take a few minutes)",
+      "destination": "Save to: ",
+      "unfiled": "Unfiled",
+      "goalQuestion": "Which goal is this note for?",
+      "goalGroup": "Destination goal",
+      "goalTheme": "The goal's theme",
+      "preview": "Full preview",
+      "notYet": "Nothing is saved until you press",
+      "save": "Save as note",
+      "saving": "Saving…",
+      "savedStrong": "Saved.",
+      "savedHint": "You can open it from the notes page.",
+      "draftFailed": "I could not draft the note. Nothing was saved.",
+      "diagramMissing": "I could not draw the diagram, so there is no draft. Nothing was saved.",
+      "saveFailed": "It was not saved. Press again."
+    },
     "mode": {
       "chat": "Talk",
       "watch": "Needs you",
@@ -77,7 +95,21 @@
       "ideaTidy": "Tidy ideas",
       "status": "Status",
       "reply": "Reply to a question",
-      "operate": "Operate on a task"
+      "operate": "Operate on a task",
+      "note": "Write a note",
+      "open": "Open a screen"
+    },
+    "open": {
+      "opened": "Opened",
+      "movedToItem": "Moved the main window to the details of {name}",
+      "movedToNotes": "Moved the main window to your notes",
+      "movedToGoals": "Moved the main window to the goal list",
+      "movedToCalendar": "Moved the main window to the calendar",
+      "movedToKnowledge": "Moved the main window to the knowledge screen",
+      "movedToConcerns": "Moved the main window to your concerns",
+      "movedToIdeas": "Moved the main window to your ideas",
+      "missing": "Not found",
+      "missingHint": "I could not open a screen for that number"
     },
     "roadmap": {
       "title": "Plan it out",
@@ -86,7 +118,8 @@
       "failedDrafting": "I could not put the plan together ({detail})",
       "failedCreating": "I could not create the tasks ({detail})",
       "retry": "Try again",
-      "placement": "Theme: {theme} · Project: {project}",
+      "placement": "Location:",
+      "newCategory": " (new category)",
       "isNew": " (new)",
       "noProject": "none",
       "research": "Look the candidates up",
@@ -100,7 +133,27 @@
       "created": "Created {count}.",
       "stoppedAfter": "Stopped after {count}. The rest were not created.",
       "noteWritten": "The assumptions and decisions are in a note.",
-      "progress": "{current} / {total}"
+      "progress": "{current} / {total}",
+      "materials": {
+        "title": "Proposed roadmap",
+        "placement": "Filed under: theme ({theme}) / project ({project})",
+        "deadline": "Target date: {date}",
+        "deadlineFromExam": "Target date: {date} (worked back from the sitting period on the official page)",
+        "answers": "Your answers",
+        "heading": "Study materials ({count}, found on the web by Rapi)",
+        "linkTitle": "Open the source page in a new tab",
+        "book": "Book",
+        "site": "Site",
+        "scope": "Coverage: {scope}",
+        "reason": "Why: {reason}",
+        "note": "Materials without a source URL are not used in the plan or the tasks. After you approve, this list is added to each task's description.",
+        "steps": "Plan steps",
+        "uses": "Materials: {names}",
+        "done": "Done when: {done}",
+        "due": "Due: {date}",
+        "milestones": "Milestones",
+        "create": "Create {count} tasks"
+      }
     },
     "greeting": "I am ラピ, the agent that works on rapitas with you. What are we doing today? Just write it in the box below.",
     "prompt": {

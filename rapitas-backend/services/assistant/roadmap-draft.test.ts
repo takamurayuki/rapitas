@@ -190,6 +190,14 @@ describe('what it needs answered', () => {
     expect(out?.questions[0].recommendedReason).toContain('測れる');
   });
 
+  test('drops a recommendation and its reason that match no choice', async () => {
+    reply = says({ questions: [{ ...GOOD.questions[0], recommended: '読み取りのみ' }] });
+    const out = await draft();
+    expect(out?.questions).toStrictEqual([
+      { question: GOOD.questions[0].question, options: GOOD.questions[0].options },
+    ]);
+  });
+
   test('drops a question that offers nothing to choose between', async () => {
     reply = says({ questions: [{ question: 'どう？', options: [] }, GOOD.questions[0]] });
     const out = await draft();

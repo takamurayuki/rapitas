@@ -17,16 +17,22 @@ import {
   SCREEN_MOCK_KEYS,
   buildGeneratingQuestion,
   buildMockPrompt,
+  mockLines,
   operatorOption,
   render,
   screenMockQuestionId,
+  usageSection,
+  type ScreenMock,
   type ScreenMockMeta,
 } from './screen-mock-question';
 import { readMockOrAskAgain } from './screen-mock-reread';
 import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
 import { readMockDesignRules } from './screen-mock-design-rules';
+import { readPastNotesSection } from './screen-mock-past-notes';
 import { MockTimeoutError, generateOne, type MockTask } from './screen-mock-settle';
 import { isCurrentRound, recordRound, withRoundLock } from './screen-mock-store';
+import { clearMockGenerating, markMockGenerating } from './screen-mock-inflight';
+import type { UsageContext } from './screen-mock-usage-context';
 
 const log = createLogger('screen-mock-single');
 
@@ -47,6 +53,8 @@ export interface AskSingleInput {
   /** Every comment so far including these, for display and for the final context. */
   history: MockComment[];
   researchMd: string;
+  /** Carried over from the round being re-drawn (#2285). */
+  usageContext?: UsageContext;
 }
 
 /**
@@ -83,10 +91,13 @@ export function buildSingleQuestion(meta: ScreenMockMeta, title: string): string
     freeTextRequired: false,
   };
   const history = { comments: meta.comments ?? [] };
+  const context = meta.usageContext
+    ? `${usageSection(meta.usageContext)}${mockLines(meta)}\n\n`
+    : '';
   return render(
     title,
     `作り直した1枚の確認（${meta.round} 回目）`,
-    `選んだ案を、コメントに沿って1枚だけ作り直しました。コメントは、今回を含めて全部で${history.comments.length}件あります。`,
+    `${context}選んだ案を、コメントに沿って1枚だけ作り直しました。コメントは、今回を含めて全部で${history.comments.length}件あります。`,
     question,
     `\n\`\`\`json:screen-mocks\n${JSON.stringify(payload)}\n\`\`\`\n\n\`\`\`json:screen-mock-comments\n${JSON.stringify(history).replace(/`/g, '\\u0060')}\n\`\`\`\n`,
   );
@@ -126,6 +137,8 @@ async function buildPrompt(task: MockTask, input: AskSingleInput): Promise<strin
     currentScreenSection: formatCurrentScreenSection(await readCurrentScreen(planned)),
     researchExcerpt: input.researchMd.slice(0, RESEARCH_CHARS),
     designDoc: rules.designDoc,
+    uxChecklist: rules.uxChecklist,
+    usageContext: input.usageContext,
     variant: 1,
     previous: [],
     rejections: [],
@@ -139,13 +152,13 @@ ${fenced(input.baseHtml, 'html')}
 ## コメント
 ${formatCommentsForPrompt(input.comments)}
 
-${common}`;
+${common}${await readPastNotesSection(task.id)}`;
 }
 
 async function generateSingle(
   task: MockTask,
   input: AskSingleInput,
-): Promise<{ mock: { summary: string; html: string } } | { failure: string }> {
+): Promise<{ mock: Omit<ScreenMock, 'id'> } | { failure: string }> {
   try {
     const prompt = await buildPrompt(task, input);
     if (!prompt) return { failure: 'design_doc_unreadable' };
@@ -170,6 +183,16 @@ async function generateSingle(
  * @throws {ValidationError} A newer row replaced the question being answered / 古い質問への回答
  */
 export async function askSingleMock(task: MockTask, input: AskSingleInput): Promise<void> {
+  // NOTE: Marked before the generating row exists (see screen-mock-recovery.ts).
+  markMockGenerating(task.id);
+  try {
+    await drawSingle(task, input);
+  } finally {
+    clearMockGenerating(task.id);
+  }
+}
+
+async function drawSingle(task: MockTask, input: AskSingleInput): Promise<void> {
   const round = input.fromRound + 1;
   const base: ScreenMockMeta = {
     round,
@@ -182,6 +205,7 @@ export async function askSingleMock(task: MockTask, input: AskSingleInput): Prom
     sourceKey: input.sourceKey,
     comments: input.history,
     retry: { baseHtml: input.baseHtml, comments: input.comments },
+    ...(input.usageContext ? { usageContext: input.usageContext } : {}),
   };
   // NOTE: The check and the save are one locked step, so two answers to the same question
   // cannot both reach the model: the second finds a newer row and is refused.

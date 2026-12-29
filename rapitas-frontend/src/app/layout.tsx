@@ -8,10 +8,10 @@ import { GeistMono } from 'geist/font/mono';
 import './globals.css';
 import KeyboardShortcuts from '@/components/common/KeyboardShortcuts';
 import ScheduleReminderProvider from '@/components/providers/ScheduleReminderProvider';
-import UsageBudgetPromptProvider from '@/components/providers/UsageBudgetPromptProvider';
 import { NotificationToaster } from '@/components/notifications/notification-toaster';
 import { MainWindowOnly } from '@/components/common/main-window-only';
 import { TaskNavigateListener } from '@/components/common/TaskNavigateListener';
+import { PageViewRecorder } from '@/components/common/PageViewRecorder';
 import { Suspense } from 'react';
 import { ToastProvider } from '@/components/ui/toast/ToastContainer';
 import { ConfirmDialogProvider } from '@/components/ui/dialog/ConfirmDialogProvider';
@@ -184,11 +184,11 @@ export default function RootLayout({
                           </Suspense>
                           <GlobalErrorReporter />
                           <TaskNavigateListener />
+                          <PageViewRecorder />
                           <Suspense fallback={null}>
                             <SetupGate />
                           </Suspense>
                           <ScheduleReminderProvider />
-                          <UsageBudgetPromptProvider />
                           <NotificationToaster />
                           <AppVisibilityBridge />
                           <CacheWarmupInitializer />

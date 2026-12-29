@@ -162,7 +162,8 @@ export async function runMigration(deps: RunDeps): Promise<RunResult> {
       deps.onProgress?.(record, total);
     }
 
-    record = deps.records.write({ ...record, phase: 'linking' });
+    // NOTE: result unused — `record` is re-read below, after sendLinks.
+    deps.records.write({ ...record, phase: 'linking' });
     // A blocked note is not on the server; its links would only come back 404.
     await sendLinks(
       deps,

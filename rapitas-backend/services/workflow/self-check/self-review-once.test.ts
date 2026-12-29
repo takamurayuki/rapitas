@@ -10,7 +10,7 @@ import { execFileSync } from 'child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { AGGREGATOR_MODEL } from './self-review-panel';
+import { getAggregatorModel } from './self-review-panel';
 import { runSelfReviewForJob, type PanelOnceDeps } from './self-review-once';
 
 type Event = { eventType: string; correlationId: string; payload: Record<string, unknown> };
@@ -40,7 +40,7 @@ function harness(over: Partial<PanelOnceDeps> = {}, events: Event[] = []) {
     loadPastViewpoints: async () => [],
     callModel: async (model) => {
       calls.push(model);
-      if (model === AGGREGATOR_MODEL)
+      if (model === getAggregatorModel())
         return '{"findings":[{"sources":["c1"],"file":"a.ts","line":2}]}';
       return '{"findings":[{"summary":"x","perspective":"ordering","file":"a.ts","line":2}]}';
     },
@@ -157,7 +157,7 @@ describe('once per task (acceptance 3)', () => {
     let calls = 0;
     h.deps.callModel = async (...args) => {
       calls++;
-      return args[0] === AGGREGATOR_MODEL ? 'no json' : call(...args);
+      return args[0] === getAggregatorModel() ? 'no json' : call(...args);
     };
     expect((await h.run()).status).toBe('aggregation_failed');
     expect((await h.run()).status).toBe('aggregation_failed');

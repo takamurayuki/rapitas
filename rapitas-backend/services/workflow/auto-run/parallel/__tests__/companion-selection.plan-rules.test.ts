@@ -274,14 +274,6 @@ describe('pairs that must not run together (same theme)', () => {
     // NOTE: since 2026-11-27 a pair-scoped kind refuses only when both the
     // running task and the candidate touch it, so both sides are arranged here.
     {
-      name: 'both touch messages (pair-scoped kind)',
-      arrange: () => {
-        plans[10] = plan('rapitas-frontend/messages/en.json');
-        plans[20] = plan('rapitas-frontend/messages/ja.json');
-      },
-      reason: 'conflict_prone_file',
-    },
-    {
       name: 'both touch the prisma schema (pair-scoped kind)',
       arrange: () => {
         plans[10] = plan('rapitas-backend/prisma/schema/core.prisma');
@@ -309,6 +301,29 @@ describe('pairs that must not run together (same theme)', () => {
       expect(enqueued).toEqual([]);
     });
   }
+
+  // Task 2293: the bundles are rebuilt from the fragments, so they never make a pair wait.
+  test('only generated messages overlap → selected', async () => {
+    const bundles = ['rapitas-frontend/messages/en.json', 'rapitas-frontend/messages/ja.json'];
+    plans[10] = plan(...bundles);
+    plans[20] = plan(...bundles);
+    expect(await select()).toEqual({ selected: 20 });
+    expect(rejectedReasons()).toEqual([]);
+  });
+
+  // Excluding the bundles must not switch off the rules for the files beside them.
+  test.each([
+    ['the same fragment', 'fragments/zz-test/a.json', 'fragments/zz-test/a.json', 'file_overlap'],
+    ['one folder', 'fragments/zz-test/a.json', 'fragments/zz-test/b.json', 'same_directory'],
+    ['hand-written messages', 'fr.json', 'de.json', 'same_directory'],
+  ])('generated messages plus %s → not selected', async (_name, running, candidate, reason) => {
+    const dir = 'rapitas-frontend/messages';
+    plans[10] = plan(`${dir}/en.json`, `${dir}/ja.json`, `${dir}/${running}`);
+    plans[20] = plan(`${dir}/en.json`, `${dir}/ja.json`, `${dir}/${candidate}`);
+    expect(await select()).toMatchObject({ selected: null, reason: 'parallel_conflict' });
+    expect(rejectedReasons()).toEqual([reason]);
+    expect(enqueued).toEqual([]);
+  });
 
   // 2026-11-27 user request: a schema task next to one that does not touch the schema.
   test('a schema task next to a task that does not touch the schema is selected', async () => {

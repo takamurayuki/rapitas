@@ -81,7 +81,7 @@ describe('POST /tasks/:id/preview/start', () => {
     expect(res.status).toBe(200);
     expect(body.success).toBe(true);
     expect(body.url).toBe('http://localhost:5173');
-    expect(mockStartPreview).toHaveBeenCalledWith(42, { headless: undefined });
+    expect(mockStartPreview).toHaveBeenCalledWith(42, { headless: undefined, startedBy: 'agent' });
   });
 
   it('body で headless:false を渡すと startPreview に転送されること', async () => {
@@ -96,7 +96,7 @@ describe('POST /tasks/:id/preview/start', () => {
     );
 
     expect(res.status).toBe(200);
-    expect(mockStartPreview).toHaveBeenCalledWith(42, { headless: false });
+    expect(mockStartPreview).toHaveBeenCalledWith(42, { headless: false, startedBy: 'agent' });
   });
 
   it('rapitas.runtime.json 未設定時は 422 + reason を返すこと', async () => {
@@ -122,6 +122,43 @@ describe('POST /tasks/:id/preview/start', () => {
     );
     expect(res.status).toBe(400);
     expect(mockStartPreview).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /tasks/:id/preview/start — who started it', () => {
+  beforeEach(resetMocks);
+
+  async function startedBy(headers: Record<string, string>): Promise<unknown> {
+    await previewRoutes.handle(
+      new Request(`${BASE}/42/preview/start`, { method: 'POST', headers }),
+    );
+    const call = mockStartPreview.mock.calls[0] as unknown as [number, { startedBy: string }];
+    return call[1].startedBy;
+  }
+
+  it('Origin なしはエージェントとして起動する', async () => {
+    expect(await startedBy({})).toBe('agent');
+  });
+
+  it('Origin ありは人の起動', async () => {
+    expect(await startedBy({ Origin: 'http://localhost:3000' })).toBe('human');
+  });
+
+  it('operator と ui は人の起動', async () => {
+    expect(await startedBy({ 'X-Rapitas-Source': 'operator' })).toBe('human');
+    mockStartPreview.mockClear();
+    expect(await startedBy({ 'X-Rapitas-Source': 'ui' })).toBe('human');
+  });
+
+  it('大文字の operator も人扱い', async () => {
+    expect(await startedBy({ 'X-Rapitas-Source': 'Operator' })).toBe('human');
+  });
+
+  it('未知の発行元はエージェント扱い', async () => {
+    for (const value of ['', 'agent', 'constructor']) {
+      mockStartPreview.mockClear();
+      expect(await startedBy({ 'X-Rapitas-Source': value })).toBe('agent');
+    }
   });
 });
 

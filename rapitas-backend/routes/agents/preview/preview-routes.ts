@@ -21,6 +21,19 @@ import {
 } from '../../../services/agents/verification/runtime-smoke/runtime-config';
 import { HTTP_STATUS } from '../../../utils/common/http-status';
 import { isValidEntityId } from '../../../utils/common/id-validation';
+import { humanSourceLabel } from '../../../utils/common/human-source';
+
+const HUMAN_SOURCES = { ui: 'ui', operator: 'operator' } as const;
+
+/**
+ * Who sent a start request: the screen's cross-origin fetch carries `Origin`,
+ * a hand-run call names itself; an agent's plain API call does neither. Only
+ * decides whether the phase end stops the preview — this is not authorization.
+ */
+function previewStarter(headers: Headers): 'human' | 'agent' {
+  const named = humanSourceLabel(headers.get('x-rapitas-source'), HUMAN_SOURCES);
+  return headers.has('origin') || named ? 'human' : 'agent';
+}
 
 export const previewRoutes = new Elysia()
   /**
@@ -32,13 +45,16 @@ export const previewRoutes = new Elysia()
   .post(
     '/tasks/:id/preview/start',
     async (context) => {
-      const { params, body, set } = context;
+      const { params, body, set, request } = context;
       if (!isValidEntityId(params.id)) {
         set.status = HTTP_STATUS.BAD_REQUEST;
         return { error: 'Invalid task id' };
       }
       const taskId = Number(params.id);
-      const result = await startPreview(taskId, { headless: body?.headless });
+      const result = await startPreview(taskId, {
+        headless: body?.headless,
+        startedBy: previewStarter(request.headers),
+      });
       if (!result.ok) {
         set.status = HTTP_STATUS.UNPROCESSABLE_ENTITY;
         return { success: false, reason: result.reason, error: result.message };

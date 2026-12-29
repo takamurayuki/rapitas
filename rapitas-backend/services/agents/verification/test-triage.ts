@@ -10,7 +10,6 @@
  *
  * Does not modify database state; concern filing is the caller's responsibility.
  */
-import { existsSync } from 'fs';
 import { join, relative } from 'path';
 import { randomBytes } from 'crypto';
 import { removeWorktree } from '../orchestrator/git-operations/worktree/worktree-ops';
@@ -27,6 +26,7 @@ import {
   takeSetupFailure,
   type MeasuredFileResult,
 } from './test-triage-measured';
+import { compareWithBaseline } from './test-triage-baseline';
 import { attributeWithoutBaseline, type findAddedTestFiles } from './test-triage-attribution';
 
 // NOTE: Re-exported so existing importers of these names keep working after the split (task 1864).
@@ -64,8 +64,10 @@ export interface TriageResult {
   passedCount?: number;
   /** Why `passedCount` is missing (first unreadable file). */
   unreadableReason?: string;
-  /** Set only without a baseline: failing files that could not be attributed. */
+  /** Failing files that could not be attributed. */
   unattributed?: string[];
+  /** Set when `unattributed` comes from disagreeing baseline runs or incomparable names. */
+  unattributedReason?: 'baseline-disagreed';
 }
 
 /**
@@ -75,7 +77,7 @@ export interface TriageResult {
 export interface TriageRunnerOpts {
   resolveBaseCommitFn?: (workdir: string) => Promise<string | null>;
   getMainRepoRootFn?: (workdir: string) => Promise<string | null>;
-  /** Failure-only runner (no count); used when `measureFileFn` is absent. */
+  /** Failure-only runner (no count, no comparison mark: never pre-existing); used when `measureFileFn` is absent. */
   isTestFileFailingFn?: (file: string, projectRoot: string) => Promise<boolean>;
   /** Measured single-file runner: failure plus passed count. */
   measureFileFn?: (file: string, projectRoot: string) => Promise<MeasuredFileResult>;
@@ -120,7 +122,10 @@ function sumCounts(
 
 /**
  * Classifies failing tests as pre-existing or agent-introduced by running them
- * against the merge-base worktree. When that comparison is unavailable
+ * against the merge-base worktree. A failure is pre-existing only when the same
+ * test items fail in two baseline runs (task 2361); a first run that differs means
+ * new, a second run that differs means undecided, and so do item names that cannot
+ * be compared (failed-item-names.ts). When that comparison is unavailable
  * (infrastructure failure after retries), failing files this change added are still
  * new failures (task 2144); with none the result is null, which the caller must
  * treat as "could not attribute", NOT as "all failures are new" (task 659).
@@ -129,7 +134,7 @@ function sumCounts(
  * 1. Run each scoped test individually to determine currentFailing.
  * 2. Create a detached worktree at merge-base and link node_modules (each step
  *    retried once; creation retries under a fresh directory name).
- * 3. Run only the currently-failing files against the baseline.
+ * 3. Run only the currently-failing files against the baseline, at most twice each.
  * 4. Classify via classifyFailures.
  *
  * @param projectRoot - Nearest package.json dir for running tests / テスト実行ルート
@@ -154,20 +159,20 @@ export async function triageTestFailures(
     (injectedFailing
       ? async (f, root) => ({ failed: await injectedFailing(f, root) })
       : measureTestFile);
-  const isFailing = async (f: string, root: string) => (await measure(f, root)).failed;
   const removeWt = opts?.removeWorktreeFn ?? removeWorktree;
   const createWt = opts?.createWorktreeFn ?? defaultCreateWorktree;
   const setupWt = opts?.setupWorktreeFn ?? defaultSetupWorktree;
   const retryDelayMs = opts?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
 
   // Step 1: determine which scoped files are currently failing (1 file = 1 command)
-  const currentFailing: string[] = [];
+  const failing = new Map<string, MeasuredFileResult>();
   const passing: MeasuredFileResult[] = [];
   for (const file of scopedTestFiles) {
     const m = await measure(file, projectRoot);
-    if (m.failed) currentFailing.push(file);
+    if (m.failed) failing.set(file, m);
     else passing.push(m);
   }
+  const currentFailing = [...failing.keys()];
   if (currentFailing.length === 0) {
     return { preExisting: [], newFailures: [], ...sumCounts(passing) };
   }
@@ -250,23 +255,28 @@ export async function triageTestFailures(
     const relProjectRoot = relative(workdir, projectRoot);
     const baselineProjectRoot = join(baselineDir, relProjectRoot);
 
-    // Step 5: run each currently-failing file in the baseline to build baselineFailing
-    const baselineFailing = new Set<string>();
-    for (const file of currentFailing) {
-      // NOTE: If the file doesn't exist in baseline the agent added it → new failure.
-      const baselineFilePath = join(baselineProjectRoot, file);
-      if (!existsSync(baselineFilePath)) continue;
-      if (await isFailing(file, baselineProjectRoot)) {
-        baselineFailing.add(file);
-      }
-    }
+    // Step 5: compare each currently-failing file with the baseline
+    const { baselineFailing, unattributed } = await compareWithBaseline(
+      failing,
+      baselineProjectRoot,
+      measure,
+    );
+    // NOTE: Nothing attributable = same as "no baseline"; empty lists would read as "all passed alone".
+    if (unattributed.length === currentFailing.length) return null;
 
-    const result = classifyFailures(currentFailing, baselineFailing);
+    const decided = currentFailing.filter((f) => !unattributed.includes(f));
+    const result = classifyFailures(decided, baselineFailing);
     log.info(
-      { preExisting: result.preExisting, newFailures: result.newFailures },
+      { preExisting: result.preExisting, newFailures: result.newFailures, unattributed },
       'test-triage: classification complete',
     );
-    return { ...result, ...sumCounts(passing) };
+    return {
+      ...result,
+      ...sumCounts(passing),
+      ...(unattributed.length
+        ? { unattributed, unattributedReason: 'baseline-disagreed' as const }
+        : {}),
+    };
   } catch (err) {
     log.warn({ err }, 'test-triage: unexpected error during triage, triage indeterminate');
     return await withoutBaseline();

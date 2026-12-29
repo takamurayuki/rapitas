@@ -12,6 +12,7 @@ import { validateRuntimeConfigJsonOrThrow } from './theme-runtime-config-validat
 import { isValidEntityId } from '../../utils/common/id-validation';
 import { deleteThemeWithNotes } from '../../services/notes/placement/theme-delete';
 import { persistThemeAutoRunPriority } from './theme-auto-run-priority';
+import { writeWithGoal } from '../../services/task/task-theme-goal';
 
 export const themesRoutes = new Elysia({ prefix: '/themes' })
   // Get all themes
@@ -77,6 +78,7 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
         defaultBranch,
         runtimeConfigJson,
         categoryId,
+        projectId,
       } = body as {
         name: string;
         description?: string;
@@ -88,14 +90,16 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
         defaultBranch?: string;
         runtimeConfigJson?: string;
         categoryId: number;
+        projectId?: number | null;
       };
 
       validateRuntimeConfigJsonOrThrow(runtimeConfigJson);
 
-      const created = await prisma.theme.create({
+      const createArgs = {
         data: {
           name,
           categoryId,
+          ...(projectId != null && { projectId }),
           ...(description && { description }),
           ...(color && { color }),
           ...(icon && { icon }),
@@ -106,7 +110,8 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
           ...(runtimeConfigJson && { runtimeConfigJson }),
         },
         include: { category: true },
-      });
+      } as const;
+      const created = await writeWithGoal(prisma, projectId, (db) => db.theme.create(createArgs));
       return persistThemeAutoRunPriority(created.id, body.autoRunPriority, created);
     },
     {
@@ -141,6 +146,7 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
         defaultBranch,
         runtimeConfigJson,
         categoryId,
+        projectId,
       } = body as {
         name?: string;
         description?: string;
@@ -153,6 +159,7 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
         runtimeConfigJson?: string | null;
         categoryId?: number | null;
         sortOrder?: number;
+        projectId?: number | null;
       };
 
       validateRuntimeConfigJsonOrThrow(runtimeConfigJson);
@@ -168,6 +175,7 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
       if (defaultBranch !== undefined) updateData.defaultBranch = defaultBranch;
       if (runtimeConfigJson !== undefined) updateData.runtimeConfigJson = runtimeConfigJson;
       if (categoryId !== undefined) updateData.categoryId = categoryId;
+      if (projectId !== undefined) updateData.projectId = projectId;
 
       // Auto-link to Development category when isDevelopment is being set to true and no categoryId specified
       if (isDevelopment === true && categoryId === undefined && !existingTheme.categoryId) {
@@ -179,11 +187,9 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
         }
       }
 
-      const updated = await prisma.theme.update({
-        where: { id },
-        data: updateData,
-        include: { category: true },
-      });
+      const updated = await writeWithGoal(prisma, projectId, (db) =>
+        db.theme.update({ where: { id }, data: updateData, include: { category: true } }),
+      );
       return persistThemeAutoRunPriority(id, body.autoRunPriority, updated);
     },
     {

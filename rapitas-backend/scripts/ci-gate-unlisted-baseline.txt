@@ -14,13 +14,13 @@ middleware/local-auth.security.test.ts
 prisma/goal-reflection-schema.test.ts
 routes/agents/agent-metrics/agent-insights-router.test.ts
 routes/agents/agent-metrics/execution-usage-router.test.ts
-routes/agents/agent-metrics/pareto-frontier-router.test.ts
+-routes/agents/agent-metrics/pareto-frontier-router.test.ts
 routes/agents/agent-metrics/queries/overview/first-pass-completion.test.ts
 routes/agents/agent-metrics/queries/overview/queries.test.ts
-routes/agents/agent-metrics/queries/pareto-frontier/pareto-dominance.test.ts
-routes/agents/agent-metrics/queries/pareto-frontier/pareto-frontier-query.test.ts
-routes/agents/agent-metrics/queries/pareto-frontier/pareto-recommendation.test.ts
-routes/agents/agent-metrics/queries/pareto-frontier/pareto-statistics.test.ts
+-routes/agents/agent-metrics/queries/pareto-frontier/pareto-dominance.test.ts
+-routes/agents/agent-metrics/queries/pareto-frontier/pareto-frontier-query.test.ts
+-routes/agents/agent-metrics/queries/pareto-frontier/pareto-recommendation.test.ts
+-routes/agents/agent-metrics/queries/pareto-frontier/pareto-statistics.test.ts
 routes/agents/agent-metrics/queries/role-model-outcomes/role-model-outcomes-query.test.ts
 routes/agents/agent-metrics/queries/role-model-outcomes/role-model-outcomes-scoring.test.ts
 routes/agents/agent-metrics/queries/theme-usage/theme-usage-query.test.ts
@@ -1006,7 +1006,7 @@ services/security/canary-service.test.ts
 services/self-improvement/bounce-reason-classifier.machine-negation.test.ts
 services/self-improvement/bounce-reason-classifier.test.ts
 services/self-improvement/ci-green-keeper-jobs.test.ts
-services/self-improvement/ci-green-keeper.test.ts
+-services/self-improvement/ci-green-keeper.test.ts
 services/self-improvement/completion-rows/completion-count.test.ts
 services/self-improvement/detection-miss-ledger.test.ts
 services/self-improvement/diff-review-reason-classifier.test.ts
@@ -1195,7 +1195,7 @@ services/tenancy/parent-workspace.test.ts
 services/tenancy/workspace-backfill.subtasks.test.ts
 services/tenancy/workspace-request-wrapper.test.ts
 services/usage-budget/usage-budget-math.test.ts
-services/usage-budget/usage-budget-notify.test.ts
+-services/usage-budget/usage-budget-notify.test.ts
 services/usage-budget/usage-budget-service.test.ts
 services/usage-budget/usage-budget-store.test.ts
 services/workflow/__tests__/ci-wait-predicate-substitution.test.ts
@@ -1905,7 +1905,7 @@ services/workflow/workflow-repair-risk-injection.test.ts
 services/workflow/workflow-role-prompts.plan-declaration.test.ts
 services/workflow/workflow-role-prompts.plan-size.test.ts
 services/workflow/workflow-role-prompts.test-scope.test.ts
-services/workflow/workflow-role-prompts.test.ts
+-services/workflow/workflow-role-prompts.test.ts
 services/workflow/workflow-role-prompts.verify-claim.test.ts
 services/workflow/workflow-runner-events.test.ts
 services/workflow/workflow-runner-hold-park.sqlite.test.ts

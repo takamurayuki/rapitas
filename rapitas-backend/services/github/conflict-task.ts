@@ -10,7 +10,7 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { runGitCommand } from './git-exec';
-import { conflictTaskTitle } from './conflict-task-identity';
+import { CONFLICT_TASK_ACTIVE_STATUSES, conflictTaskTitle } from './conflict-task-identity';
 import { buildConflictInstruction } from './conflict-instruction';
 
 const log = createLogger('github:conflict-task');
@@ -43,9 +43,6 @@ export interface ConflictPrInfo {
   baseBranch: string;
   headBranch: string;
 }
-
-/** Task statuses that mean a conflict task is still doing its job (don't re-file). */
-const ACTIVE_STATUSES = ['todo', 'in-progress', 'blocked'];
 
 // After a finished attempt, wait before re-queueing so GitHub can recompute the
 // PR's mergeability from the resolution push. Without this, a just-completed task
@@ -135,7 +132,7 @@ export async function fileConflictResolutionTask(
     })
     .catch(() => null);
 
-  if (prior && ACTIVE_STATUSES.includes(prior.status)) {
+  if (prior && CONFLICT_TASK_ACTIVE_STATUSES.includes(prior.status)) {
     // An attempt is already in flight — let it finish.
     log.debug({ prNumber: pr.prNumber, taskId: prior.id }, 'Conflict task already active');
     return { taskId: prior.id, created: false };

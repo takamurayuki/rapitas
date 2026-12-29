@@ -122,6 +122,14 @@ export async function applyTaskUpdateEffects(
             // this completed task.
             logger.warn({ err, taskId }, 'Failed to load knowledge extractor module');
           });
+        // Goal tasks the person runs: tell them what comes next (never throws).
+        if (updatedTask.projectId) {
+          import('../goals/goal-task-notice')
+            .then(({ notifyNextGoalTask }) => notifyNextGoalTask(taskId, { db: prisma }))
+            .catch((err) => {
+              logger.warn({ err, taskId }, 'Failed to load goal task notice module');
+            });
+        }
       }
     }
 

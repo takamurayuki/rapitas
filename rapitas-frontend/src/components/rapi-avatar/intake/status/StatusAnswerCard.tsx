@@ -40,7 +40,12 @@ const SECTION_KEYS = [
   'ci',
   'bounces',
   'bounceRate',
+  'unreadNotices',
+  'dailyReport',
 ] as const;
+
+// Sections whose failed line also names the section, so it reads on its own.
+const NAMED_FAILURE_KEYS: readonly string[] = ['unreadNotices', 'dailyReport'];
 
 interface Props {
   /** The sentence routed here. / 振り分けられた文 */
@@ -89,6 +94,9 @@ export function StatusAnswerCard({ handedOver }: Props) {
   const title = (key: string) =>
     (SECTION_KEYS as readonly string[]).includes(key) ? t(`section.${key}` as never) : key;
 
+  const failedLine = (key: string) =>
+    NAMED_FAILURE_KEYS.includes(key) ? `${title(key)}: ${t('failed')}` : t('failed');
+
   return (
     <div className="space-y-2 p-2 text-sm" data-testid="rapi-status-answer">
       <div className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-200">
@@ -98,7 +106,14 @@ export function StatusAnswerCard({ handedOver }: Props) {
       {loading && <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('loading')}</p>}
       {error && <p className="text-xs text-red-600 dark:text-red-400">{t('error')}</p>}
       {answer?.sections.map((s) => (
-        <section key={s.key} data-status-section={s.key} className="space-y-0.5">
+        <section
+          key={s.key}
+          data-status-section={s.key}
+          // The rule separates the work above from the notices below.
+          className={`space-y-0.5 ${
+            s.key === 'unreadNotices' ? 'border-t border-zinc-200 pt-2 dark:border-zinc-700' : ''
+          }`}
+        >
           <h4 className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
             {title(s.key)}
           </h4>
@@ -112,7 +127,7 @@ export function StatusAnswerCard({ handedOver }: Props) {
                     : 'text-zinc-700 dark:text-zinc-200'
                 }`}
               >
-                {s.failed ? t('failed') : line}
+                {s.failed ? failedLine(s.key) : line}
               </li>
             ))}
           </ul>

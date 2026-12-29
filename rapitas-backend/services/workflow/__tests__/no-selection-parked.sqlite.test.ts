@@ -121,6 +121,22 @@ describe('候補が全部待機中', () => {
   });
 });
 
+// A task an operator excluded from auto-run is that person's decision, not a wait on them: tsunagu's
+// conflict task parked behind its sibling PR was reported as a stall because 17 tasks of the theme
+// were excluded (2026-12-21 01:37).
+describe('自動実行の対象外のタスクは、人を待つ理由に数えない', () => {
+  test('全候補待機で、ほかは対象外のタスクだけ', async () => {
+    await seedParked();
+    for (let i = 0; i < 3; i++) {
+      const excluded = await seedTask(themeId, 'todo', 'draft');
+      await db.task.update({ where: { id: excluded }, data: { autoRunExcluded: true } });
+    }
+    expect(await observe()).toEqual(['awaiting-parked', 'awaiting-parked']);
+    expect(await db.notification.count()).toBe(0);
+    expect(waitingEvents()).toHaveLength(1);
+  });
+});
+
 describe('待機以外の理由があれば従来どおり通知する', () => {
   async function expectReported(): Promise<void> {
     expect(await observe()).toEqual(['armed', 'reported']);
@@ -149,10 +165,11 @@ describe('待機以外の理由があれば従来どおり通知する', () => {
     await expectReported();
   });
 
-  test('全候補待機でも自動実行の対象外タスクがある', async () => {
+  test('全候補待機で、対象外のタスクに加えて回答待ちのタスクがある', async () => {
     await seedParked();
     const excluded = await seedTask(themeId, 'todo', 'draft');
     await db.task.update({ where: { id: excluded }, data: { autoRunExcluded: true } });
+    await seedTask(themeId, 'todo', 'awaiting_question');
     await expectReported();
   });
 

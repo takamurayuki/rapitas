@@ -13,6 +13,7 @@ import { createHash } from 'crypto';
 import { mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { fileURLToPath } from 'url';
 import {
   emptyDb,
   fakePrisma,
@@ -26,7 +27,8 @@ export interface SentRequest {
   messages: Array<{ role: string; content: string }>;
 }
 
-const at = (rel: string) => new URL(rel, import.meta.url).pathname;
+// NOTE: URL.pathname yields `/C:/...` on Windows, which mock.module never matches.
+const at = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
 
 /**
  * Register the mocks.

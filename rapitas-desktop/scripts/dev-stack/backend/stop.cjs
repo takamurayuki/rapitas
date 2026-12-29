@@ -6,6 +6,7 @@
  * release. Whether it may be force-stopped is dev.js's decision, passed in.
  */
 const { backendHandleAfterStop } = require('../../ghost-socket-recovery.cjs');
+const { sanitizeForLog } = require('../sanitize-log.cjs');
 
 /**
  * バックエンドプロセスが終了するまで待機する
@@ -74,7 +75,7 @@ function createStop(deps) {
                 data += chunk;
               });
               res.on('end', () => {
-                console.log(`  Shutdown API response: ${res.statusCode}`);
+                console.log(`  Shutdown API response: ${sanitizeForLog(res.statusCode)}`);
                 resolve(data);
               });
               res.on('error', () => resolve(data)); // レスポンスエラーは無視
@@ -88,7 +89,7 @@ function createStop(deps) {
               resolve('ECONNRESET');
             } else {
               console.log(
-                `  Shutdown API unavailable (${err.code || err.message}), will force stop`,
+                `  Shutdown API unavailable (${sanitizeForLog(err.code || err.message)}), will force stop`,
               );
               reject(err);
             }
@@ -127,14 +128,20 @@ function createStop(deps) {
     // ポートが完全に解放されるまで待機
     try {
       await waitForPortRelease(state.actualBackendPort, 20000);
-      console.log(`  Port ${state.actualBackendPort} released successfully.`);
+      console.log(`  Port ${sanitizeForLog(state.actualBackendPort)} released successfully.`);
     } catch {
-      console.log(`  Port ${state.actualBackendPort} not yet released, forcing cleanup...`);
+      console.log(
+        `  Port ${sanitizeForLog(state.actualBackendPort)} not yet released, forcing cleanup...`,
+      );
       const released = forceKillAllOnPort(state.actualBackendPort);
       if (released) {
-        console.log(`  Port ${state.actualBackendPort} released after force cleanup.`);
+        console.log(
+          `  Port ${sanitizeForLog(state.actualBackendPort)} released after force cleanup.`,
+        );
       } else {
-        console.log(`  Port ${state.actualBackendPort} still not released (will auto-clear).`);
+        console.log(
+          `  Port ${sanitizeForLog(state.actualBackendPort)} still not released (will auto-clear).`,
+        );
       }
     }
 

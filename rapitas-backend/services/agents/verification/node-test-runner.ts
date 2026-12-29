@@ -8,6 +8,12 @@
  */
 import { readFileSync } from 'fs';
 import { join, resolve } from 'path';
+import {
+  comparableNames,
+  UNCOMPARABLE,
+  type FailedNames,
+  type ReportItem,
+} from './failed-item-names';
 import { findScriptImports } from './node-script-tests';
 import { quoteTestPaths } from './shell-safe-path';
 import { resolveVerifyTestWorkers } from './test-parallelism';
@@ -146,6 +152,94 @@ export function withNodeReporter(command: string, outFile: string): string {
 
 export type NodeTapReport = { passed: number; failed: number } | { reason: string };
 
+/** True for the TAP entry that stands for the test file itself. */
+function isSelfEntry(name: string, cwd: string, file: string): boolean {
+  return resolve(cwd, unescapeTap(name)) === resolve(cwd, file);
+}
+
+/** Undoes TAP's escaping of `\` and `#`. */
+function unescapeTap(name: string): string {
+  return name.replace(/\\([\\#])/g, '$1');
+}
+
+/**
+ * Names the failed tests of ONE test file's TAP report. Which entries are not
+ * test failures of their own is read from node's diagnostics, never guessed from
+ * the names: a parent that failed only through its subtests (`subtestsFailed`),
+ * and the file's own entry for a process-level failure (top level, `exitCode`).
+ *
+ * @param raw - TAP report content / レポート本文
+ * @param cwd - Directory the test ran in / 実行ディレクトリ
+ * @param file - The test file that was run / 実行したテストファイル
+ * @returns Failed keys (parents included) and whether they can be compared / 失敗項目と比較不能の印
+ */
+export function parseNodeTapFailures(raw: string, cwd: string, file: string): FailedNames {
+  const parents: string[] = [];
+  const items: Array<
+    ReportItem & { isFile: boolean; dropped: boolean; notOk: boolean; suite: boolean }
+  > = [];
+  /** The entry whose diagnostic block may come next. */
+  let last: (typeof items)[number] | undefined;
+  /** Indent of the diagnostic block being read; null outside one. */
+  let block: string | null = null;
+  const tap = raw.replace(/\r\n/g, '\n');
+  for (const line of tap.split('\n')) {
+    if (block !== null) {
+      // NOTE: Exact indent only — message text inside a block is indented deeper.
+      if (line === `${block}...`) block = null;
+      else if (!last) continue;
+      else if (line === `${block}failureType: 'subtestsFailed'`) last.failed = false;
+      else if (line === `${block}type: 'suite'`) last.suite = true;
+      else if (last.isFile && line.startsWith(`${block}exitCode: `)) last.dropped = true;
+      continue;
+    }
+    const opening = line.match(/^( *)---$/);
+    if (opening) {
+      block = opening[1]!;
+      continue;
+    }
+    last = undefined;
+    const entry = line.match(/^( *)(# Subtest: |(?:not )?ok \d+ - )(.*)$/);
+    if (!entry) continue;
+    const depth = entry[1]!.length / 4;
+    if (entry[2]!.startsWith('#')) {
+      parents[depth] = entry[3]!;
+      continue;
+    }
+    // A skipped / todo entry is no failure, but its path still counts.
+    const name = entry[3]!.replace(/ # (TODO|SKIP)\b.*$/, '');
+    const path = [...parents.slice(0, depth), name];
+    last = {
+      path,
+      titles: path.map(unescapeTap),
+      failed: entry[2]!.startsWith('not') && name === entry[3],
+      notOk: entry[2]!.startsWith('not') && name === entry[3],
+      suite: false,
+      isFile: depth === 0 && isSelfEntry(name, cwd, file),
+      dropped: false,
+    };
+    items.push(last);
+  }
+  // NOTE: The list is used only when the report is finished and accounts for every
+  // entry: all of them against tests + suites, failed non-suites against fail + cancelled.
+  const summary = tap.match(TAP_SUMMARY_RE);
+  if (!summary) return UNCOMPARABLE;
+  const [tests, , fail, cancelled] = summary.slice(1).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  const suites = Number(summary[0].match(/# suites (\d+)/)![1]);
+  const failedTests = items.filter((item) => item.notOk && !item.suite).length;
+  if (items.length !== tests + suites || failedTests !== fail + cancelled) return UNCOMPARABLE;
+  return comparableNames(
+    items.filter((item) => !item.dropped),
+    cwd,
+    file,
+  );
+}
+
 /**
  * Reads the passed count from a completed TAP report of ONE test file.
  *
@@ -172,9 +266,8 @@ export function parseNodeTapReport(raw: string, cwd: string, file: string): Node
   }
   // NOTE: A file that defines no test may be reported as one passing test named
   // after the file itself; that entry is not a test case.
-  const target = resolve(cwd, file);
-  const selfEntries = [...tap.matchAll(/^ok \d+ - (.*)$/gm)].filter(
-    ([, name]) => resolve(cwd, name!.replace(/\\([\\#])/g, '$1')) === target,
+  const selfEntries = [...tap.matchAll(/^ok \d+ - (.*)$/gm)].filter(([, name]) =>
+    isSelfEntry(name!, cwd, file),
   ).length;
   const passed = pass - selfEntries;
   if (passed < 0 || passed + fail + cancelled === 0) {

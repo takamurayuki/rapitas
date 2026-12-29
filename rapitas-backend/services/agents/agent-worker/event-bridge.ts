@@ -9,6 +9,7 @@
 
 import { createLogger } from '../../../config/logger';
 import { realtimeService } from '../../communication/realtime-service';
+import { observeContinuationMarker } from '../preview/preview-ownership';
 import { handleIPCResponse, type IPCResponse, type PendingRequest } from './ipc';
 
 const logger = createLogger('agent-worker-manager:event-bridge');
@@ -98,6 +99,7 @@ export function handleOrchestratorEvent(eventData: Record<string, unknown>): voi
       break;
 
     case 'execution_output': {
+      observeContinuationMarker(executionId, taskId, eventData.data);
       const outputData = eventData.data as { output: string; isError: boolean } | undefined;
       if (outputData) {
         // NOTE: sessionId is included so consumers of the shared/app-wide SSE

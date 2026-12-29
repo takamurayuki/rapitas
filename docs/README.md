@@ -37,6 +37,7 @@ the code is right — fix the document.
 | Document | Contents |
 | --- | --- |
 | [design/ui-design-language.md](design/ui-design-language.md) | UI aesthetic rules |
+| [design/ux-checklist.md](design/ux-checklist.md) | Shared usability and accessibility checks passed to screen mocks and the verifier |
 | [design/dev-schema-sync.md](design/dev-schema-sync.md) | Provider-aware dev schema sync |
 | [design/global-error-reporter-filter.md](design/global-error-reporter-filter.md) | Benign-error filter for the global error reporter |
 | [design/note-markdown-format.md](design/note-markdown-format.md) | Note body Markdown range shared by PC and phone, and the prompts that use it |

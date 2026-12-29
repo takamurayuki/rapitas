@@ -6,6 +6,7 @@
  * whether to bounce (phase-critic-gate.ts).
  */
 import { prisma } from '../../../config/database';
+import { parseSpecArray } from '../../../utils/common/spec-array';
 import { resolveAcceptanceCriteria } from '../../agents/verification/acceptance-self-check';
 import { readReportBody } from '../report-deliverable/report-body';
 import type { CriticContext } from './phase-critic.input';
@@ -14,7 +15,8 @@ import type { CriticPhase } from './phase-critic-types';
 /**
  * Collect best-effort grounding for the critic: the task's title/description,
  * its acceptance criteria (task 911 — previously never sent, so the gate had
- * no way to see requirements the artifact failed to address), the prior-phase
+ * no way to see requirements the artifact failed to address), its constraints
+ * (task 2278 — a waiver grounded in a constraint looked unverified), the prior-phase
  * document (research.md when critiquing a plan), the saved report body (plan
  * only, task 1868), and the reasons of this phase's previous critic rejection. Every lookup fails open — a DB hiccup
  * degrades to the old artifact-only critique instead of blocking.
@@ -30,7 +32,7 @@ export async function gatherCriticContext(
   try {
     const task = await prisma.task.findUnique({
       where: { id: taskId },
-      select: { title: true, description: true, acceptanceCriteria: true },
+      select: { title: true, description: true, acceptanceCriteria: true, constraints: true },
     });
     if (!task) return { unavailable: true };
     const taskBrief = task ? `${task.title}\n\n${task.description ?? ''}`.trim() : undefined;
@@ -40,6 +42,9 @@ export async function gatherCriticContext(
           description: task.description,
         })
       : [];
+    const constraints = parseSpecArray(task.constraints)
+      .map((c) => c.trim())
+      .filter(Boolean);
 
     let referenceArtifact: string | undefined;
     if (phase === 'plan') {
@@ -73,7 +78,8 @@ export async function gatherCriticContext(
       !referenceArtifact &&
       !reportBody &&
       !priorReasons?.length &&
-      acceptanceCriteria.length === 0
+      acceptanceCriteria.length === 0 &&
+      constraints.length === 0
     )
       return undefined;
     return {
@@ -82,6 +88,7 @@ export async function gatherCriticContext(
       reportBody,
       priorReasons,
       acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : undefined,
+      constraints: constraints.length > 0 ? constraints : undefined,
     };
   } catch {
     return { unavailable: true }; // Preserve missing grounding as incomplete evidence.
@@ -123,6 +130,67 @@ export async function buildCriticFeedback(
       language === 'en'
         ? '# Critic feedback to address (previous attempt was rejected)'
         : '# 批評ゲートの指摘（前回は不合格 — 必ず対応すること）';
+    return `${header}\n\n${reasons.map((r) => `- ${r}`).join('\n')}`;
+  } catch {
+    return '';
+  }
+}
+
+const EXHAUSTED_MAX_REASONS = 12; // matches the 12-reason cap the critic itself stores
+const EXHAUSTED_MAX_REASON_CHARS = 400;
+const PHASE_ROLE: Record<CriticPhase, string> = { research: 'researcher', plan: 'planner' };
+
+/**
+ * Build the "unresolved critic issues" section from the latest `<phase>_critic_exhausted`
+ * transition. The gate lets the artifact through once the retry budget is spent, so these
+ * reasons would otherwise be dropped; a separate heading keeps them apart from the
+ * "must address" feedback of buildCriticFeedback (whose behaviour is unchanged).
+ * Empty when there is no exhausted row, its reasons are empty or malformed, the phase was
+ * re-completed after it (stale), or the lookup fails.
+ *
+ * @param taskId - Task being regenerated. / 対象タスク
+ * @param phase - Phase whose critic was exhausted. / 批評が上限に達したフェーズ
+ * @param language - Output language. / 出力言語
+ * @returns Markdown section, or ''. / 未解決指摘の節
+ */
+export async function buildCriticExhaustedFeedback(
+  taskId: number,
+  phase: CriticPhase,
+  language: 'ja' | 'en' = 'ja',
+): Promise<string> {
+  try {
+    const last = await prisma.workflowTransition.findFirst({
+      where: { taskId, cause: `${phase}_critic_exhausted` },
+      orderBy: { createdAt: 'desc' },
+      select: { metadata: true, createdAt: true },
+    });
+    if (!last?.metadata) return '';
+    const redone = await prisma.workflowTransition.findFirst({
+      where: {
+        taskId,
+        cause: `phase_completed:${PHASE_ROLE[phase]}`,
+        createdAt: { gt: last.createdAt },
+      },
+      select: { id: true },
+    });
+    if (redone) return '';
+    let reasons: string[] = [];
+    try {
+      const meta = JSON.parse(last.metadata) as { reasons?: unknown };
+      if (Array.isArray(meta.reasons)) {
+        reasons = meta.reasons.filter((r): r is string => typeof r === 'string');
+      }
+    } catch {
+      return '';
+    }
+    reasons = reasons
+      .slice(0, EXHAUSTED_MAX_REASONS)
+      .map((r) => r.slice(0, EXHAUSTED_MAX_REASON_CHARS));
+    if (reasons.length === 0) return '';
+    const header =
+      language === 'en'
+        ? `# Unresolved ${phase}-stage issues (critic retry limit reached)`
+        : `# ${phase === 'research' ? '調査' : '計画'}段階の未解決指摘(批評の上限到達)`;
     return `${header}\n\n${reasons.map((r) => `- ${r}`).join('\n')}`;
   } catch {
     return '';

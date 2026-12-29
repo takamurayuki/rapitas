@@ -7,6 +7,7 @@
 import { createLogger } from '../../../config/logger';
 import type { OrchestratorContext } from './types';
 import { executeContinuationInternal } from './continuation-executor';
+import { beginPreviewGeneration, stopAgentPreview } from '../preview/preview-ownership';
 
 const logger = createLogger('timeout-handler');
 
@@ -69,6 +70,10 @@ export async function handleQuestionTimeout(
         execution.questionDetails ?? undefined,
       );
 
+      // Before the event below: inside the worker, that event is what tells the
+      // main process (where previews live) that a new generation began.
+      const previewGeneration = beginPreviewGeneration(taskId);
+
       ctx.emitEvent({
         type: 'execution_output',
         executionId,
@@ -82,9 +87,22 @@ export async function handleQuestionTimeout(
         timestamp: new Date(),
       });
 
-      const result = await executeContinuationInternal(ctx, executionId, defaultResponse, {
-        timeout: 900000,
-      });
+      let result: Awaited<ReturnType<typeof executeContinuationInternal>>;
+      try {
+        result = await executeContinuationInternal(ctx, executionId, defaultResponse, {
+          timeout: 900000,
+        });
+      } finally {
+        await stopAgentPreview(taskId, previewGeneration);
+        ctx.emitEvent({
+          type: 'execution_output',
+          executionId,
+          sessionId: execution.sessionId,
+          taskId,
+          data: { questionTimeoutFinished: true, output: '', isError: false },
+          timestamp: new Date(),
+        });
+      }
 
       if (result.success && !result.waitingForInput) {
         try {

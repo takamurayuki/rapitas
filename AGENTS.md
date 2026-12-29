@@ -63,6 +63,8 @@ try {
 } finally { Pop-Location }
 ```
 
+日本語を含む使い捨てのコードを bun で走らせるときは、`bun -e "eval(atob('<Base64>'))"` で渡さない。`atob` は UTF-8 のバイトを1文字ずつに読むので、日本語が「æ¤è¨¼…」のように化けたまま、エラーやログに残る（2026-12-24 に、これが2件の誤った起票の題名になった）。コードは `$env:TEMP` の下に `.ts` ファイルとして UTF-8 で書き、`node ../scripts/run-checked.cjs -- "bun <そのファイル>"` で走らせる。どうしても Base64 で渡すなら、`new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))` で戻す。
+
 特定のテストファイルだけを実行したい場合、`pnpm test -- --run <filter>` は `vitest run -- --run <filter>` に展開され `--run` が二重指定になり `filter` が空になる（全件実行になる）。対象ファイルを絞るときは代わりに対象ファイルパスを直接渡す:
 
 ```powershell

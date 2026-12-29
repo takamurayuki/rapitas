@@ -5,9 +5,12 @@
  * 正式な名前が `--model` と「Model:」の両方に出ることを固定する（タスク1748）。
  * CLI は起動せず、timeline と DB は差し替える。
  */
-import { test, expect, mock, spyOn } from 'bun:test';
+import { afterAll, test, expect, mock, spyOn } from 'bun:test';
 import { EventEmitter } from 'events';
 import type { ChildProcess } from 'child_process';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 
 const stubModel = () => ({
   findMany: () => Promise.resolve([]),
@@ -49,6 +52,18 @@ mock.module('../../memory/timeline', () => ({
 mock.module('../../ai/smart-model-router', () => ({
   getSmartRoute: async () => ({ recommendedModel: 'sonnet', recommendedTier: 'premium' }),
 }));
+
+// NOTE: The effective tier table layers the data directory's model-overrides.json on the
+// shipped rows. Read an empty scratch directory, or a model switch recorded on the host
+// moves the `sonnet` alias and the assertions below depend on the machine (task 2264).
+const { setModelOverridesDirForTest } =
+  await import('../../ai/model-tier-table/model-overrides-store');
+const overridesDir = mkdtempSync(join(tmpdir(), 'claude-model-name-'));
+setModelOverridesDirForTest(overridesDir);
+afterAll(() => {
+  setModelOverridesDirForTest(null);
+  rmSync(overridesDir, { recursive: true, force: true });
+});
 
 const priority = await import('../process-priority');
 const cli = await import('./cli-utils');

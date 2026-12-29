@@ -7,6 +7,7 @@
 import { describe, expect, mock, test } from 'bun:test';
 import { buildRoleTexts } from './workflow-role-prompts';
 import { parseVerifyClaim } from './verify-claim';
+import { buildRepairFeedbackBlock } from './verify-repair-feedback-content';
 
 const setupPlan = '# テスト用の計画\n\n## 変更予定ファイル\n\nなし';
 const passThrough = async (...args: unknown[]) => (args[args.length - 1] as () => unknown)();
@@ -120,6 +121,48 @@ describe.each([
     expect(context).toContain(symbolsPhrase);
   });
 
+  test('掲載した読み取りコマンドがフックを通る', () => {
+    const { classify } = require('../../../scripts/primary-guard-hook.cjs') as {
+      classify: (command: string, ctx: Record<string, string>) => string | null;
+    };
+    const ctx = {
+      primaryRoot: 'C:/Projects/rapitas',
+      cwd: 'C:/Projects/rapitas/.worktrees/task-1',
+      guardRepoRoot: 'c:/projects/rapitas',
+    };
+    // Read the command out of the shipped text so the hook judges what agents are told to run.
+    const commands = [...text.matchAll(/`(curl -s --max-time 110 [^`]*\| jq -r '[^`]*')`/g)].map(
+      (m) => m[1] as string,
+    );
+    expect(commands).toHaveLength(1);
+    const command = commands[0]!.replace('<pollUrl>', '/workflow/tasks/1/run-verification/abc');
+    expect(classify(command, ctx)).toBeNull();
+  });
+
+  test('検証担当の文脈に応答を読むコマンドが入る', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      2289,
+      'verifier',
+      { title: '応答の読み取り', description: null },
+      language,
+    );
+    expect(context).toContain('?waitSeconds=90" | jq -r ');
+    expect(context).toContain('Bash');
+    expect(context).toContain('},.claimTemplate');
+  });
+
+  test('役割の文脈に recurse の案内が入る', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      2289,
+      'verifier',
+      { title: 'recurse', description: null },
+      language,
+    );
+    expect(context).toContain('`recurse`');
+  });
+
   test('names passedCount as the source of tests.passed', () => {
     expect(text).toContain('passedCount');
     expect(text).toContain('errorCount');
@@ -169,6 +212,46 @@ describe.each([
   });
 });
 
+// Pins the contract between the verifier prompt and the repair-feedback extractor: a
+// deliberate RED written under the taught heading must not come back as a failure (task 2269).
+describe.each([
+  ['ja', '### 意図的RED', '### 復元後の結果'],
+  ['en', '### Intentional RED', '### Restored results'],
+] as const)('intentional RED heading (%s)', (language, redHeading, nextHeading) => {
+  const text = buildRoleTexts(2269, { title: 'Probe', description: null }, language).verifier
+    .instruction;
+  const redBlock = [redHeading, '(fail) floor check', '  at scripts/red.test.ts:12'];
+  const realBlock = [nextHeading, '(fail) current check', '  at scripts/real.test.ts:34'];
+  const feedback = (blocks: string[][]) =>
+    buildRepairFeedbackBlock('failed', 1, blocks.flat().join('\n'));
+
+  test('指示の見出しで書いた意図的REDは列挙せず本当の失敗は残す', () => {
+    expect(text).toContain(`\`${redHeading}\``);
+    expect(text).toContain(`\`${nextHeading}\``);
+    const block = feedback([redBlock, realBlock]);
+    expect(block).not.toContain('red.test.ts');
+    expect(block).toContain('Failed test: scripts/real.test.ts:34');
+  });
+
+  test('本当の失敗が意図的REDより前にあっても残す', () => {
+    expect(text).toContain(`\`${redHeading}\``);
+    const block = feedback([realBlock, redBlock]);
+    expect(block).not.toContain('red.test.ts');
+    expect(block).toContain('Failed test: scripts/real.test.ts:34');
+  });
+
+  test('検証担当の文脈に意図的REDの見出しが入る', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      2269,
+      'verifier',
+      { title: '差し戻し', description: null },
+      language,
+    );
+    expect(context).toContain(`\`${redHeading}\``);
+  });
+});
+
 // Goes through buildFullInstruction so that dropping the call, or its return value, fails here.
 test.each([
   ['既定', {}],
@@ -185,4 +268,5 @@ test.each([
   });
   expect(instruction).toContain('で埋めないでください');
   expect(instruction).toContain("`$'`、`` $` ``、`$&` が特殊記号として展開され");
+  expect(instruction).toContain('?waitSeconds=90" | jq -r ');
 });

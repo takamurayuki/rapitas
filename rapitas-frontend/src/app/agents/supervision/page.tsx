@@ -8,10 +8,12 @@
  */
 
 import { useTranslations } from 'next-intl';
+import { BlockingTasksRow } from './_components/BlockingTasksRow';
 import {
   useSupervisionAcceptance,
   type SupervisionAcceptanceStatus,
 } from './_hooks/useSupervisionAcceptance';
+import { DelegationSkipReasons } from './_components/DelegationSkipReasons';
 
 /** One label/value row in a definition grid. */
 function Row({ label, value }: { label: string; value: string }) {
@@ -172,14 +174,7 @@ function StatusDetails({ status }: { status: SupervisionAcceptanceStatus }) {
                 : t('snapshotAgeValue', { minutes: status.snapshotAgeMinutes })
             }
           />
-          <Row
-            label={t('blockingTasks')}
-            value={
-              status.blockingTaskIds.length > 0
-                ? status.blockingTaskIds.map((id) => `#${id}`).join(', ')
-                : none
-            }
-          />
+          <BlockingTasksRow taskIds={status.blockingTaskIds} />
         </dl>
       </section>
 
@@ -235,6 +230,8 @@ export default function AgentSupervisionPage() {
         ) : (
           status && <StatusDetails status={status} />
         )}
+
+        <DelegationSkipReasons />
       </div>
     </div>
   );

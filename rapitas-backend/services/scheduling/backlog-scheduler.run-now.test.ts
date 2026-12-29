@@ -2,7 +2,7 @@
  * backlog-scheduler run-now tests — manual-run completion notifications,
  * lastRunAt persistence, and the scheduled-path opt-out.
  */
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterEach, setSystemTime } from 'bun:test';
 
 const mockListSchedules = mock(() => Promise.resolve([] as unknown[]));
 const mockMarkScheduleRun = mock(() => Promise.resolve());
@@ -183,6 +183,50 @@ describe('runBacklogJobNow (manual)', () => {
     mockRunCiWatch.mockResolvedValue(1);
     mockCreateNotification.mockRejectedValue(new Error('db down'));
     await expect(runBacklogJobNow('ci_watch')).resolves.toBe(1);
+  });
+});
+
+describe('ci_watch の手動実行の記録時刻', () => {
+  const STARTED_AT = new Date(2024, 0, 15, 12, 0, 0);
+  const FINISHED_AT = new Date(2024, 0, 15, 12, 10, 0);
+  afterEach(() => {
+    setSystemTime();
+  });
+
+  test('ci_watch の手動実行は開始時刻を lastRunAt に記録する', async () => {
+    setSystemTime(STARTED_AT);
+    mockRunCiWatch.mockImplementation(async () => {
+      setSystemTime(FINISHED_AT);
+      return 0;
+    });
+
+    await runBacklogJobNow('ci_watch');
+
+    expect(mockMarkScheduleRun.mock.calls as unknown[]).toEqual([['ci_watch', STARTED_AT]]);
+  });
+
+  test('手動実行の失敗でも ci_watch は開始時刻を記録する', async () => {
+    setSystemTime(STARTED_AT);
+    mockRunCiWatch.mockImplementation(async () => {
+      setSystemTime(FINISHED_AT);
+      throw new Error('gh down');
+    });
+
+    await expect(runBacklogJobNow('ci_watch')).rejects.toThrow('gh down');
+
+    expect(mockMarkScheduleRun.mock.calls as unknown[]).toEqual([['ci_watch', STARTED_AT]]);
+  });
+
+  test('他の種別の手動実行は完了時刻を記録する', async () => {
+    setSystemTime(STARTED_AT);
+    mockRunInnovationSession.mockImplementation(async () => {
+      setSystemTime(FINISHED_AT);
+      return 0;
+    });
+
+    await runBacklogJobNow('innovation');
+
+    expect(mockMarkScheduleRun.mock.calls as unknown[]).toEqual([['innovation', FINISHED_AT]]);
   });
 });
 

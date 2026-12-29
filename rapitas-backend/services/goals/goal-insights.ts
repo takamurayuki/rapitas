@@ -122,8 +122,14 @@ function activities(goal: InsightGoal, coalesceUpdates = true): Activity[] {
   );
 }
 
-/** A goal with nothing left to pursue cannot stall. */
-function isPursued(goal: InsightGoal): boolean {
+/**
+ * Whether a goal is still being pursued: it has no milestones, or an open one.
+ * A goal with nothing left to pursue cannot stall, nor take a new note.
+ *
+ * @param goal - The goal's milestone statuses / ゴールの節目の状態
+ * @returns True while pursued / 追っている間は true
+ */
+export function isPursued(goal: { milestones: ReadonlyArray<{ status: string }> }): boolean {
   return goal.milestones.length === 0 || goal.milestones.some((m) => m.status === 'open');
 }
 

@@ -112,6 +112,37 @@ export async function deleteTaskWithTrash(
   return { taskId, outcome: 'deleted', ...(trashId !== null ? { trashId } : {}) };
 }
 
+/**
+ * Delete one task inside a transaction the caller owns, keeping a copy.
+ *
+ * Every database write (trash copy, measurement snapshot, companion close, the
+ * delete) goes through `tx`, so the caller can roll all of it back together.
+ * Deliberately does NOT touch worktrees: directories cannot be rolled back,
+ * so the caller removes them after it commits (`planTaskWorktreeCleanup`).
+ * Same guard as `deleteTaskWithTrash`; a protected task is refused untouched.
+ *
+ * @param tx - The caller's transaction client / 呼び出し側のトランザクションクライアント
+ * @param taskId - The task to delete / 削除するタスク
+ * @param source - Who asked / 削除を要求した主体
+ * @returns What happened, and where the copy went / 結果と退避先
+ */
+export async function deleteTaskWithTrashInTx(
+  tx: typeof prisma,
+  taskId: number,
+  source: TrashSource,
+): Promise<DeletionResult> {
+  const guard = await tx.task.findUnique({ where: { id: taskId }, select: { isProtected: true } });
+  if (!guard) return { taskId, outcome: 'not_found' };
+  if (guard.isProtected) return { taskId, outcome: 'protected' };
+
+  const trashId = await snapshotTaskForTrash(taskId, source, tx);
+  // strict: a lost measurement must roll the caller's whole transaction back.
+  await snapshotTaskMeasurements(taskId, tx, tx, { strict: true });
+  await closeCompanionsForDeletion(tx as unknown as CompanionDeletionDb, taskId);
+  await tx.task.delete({ where: { id: taskId } });
+  return { taskId, outcome: 'deleted', ...(trashId !== null ? { trashId } : {}) };
+}
+
 /** What a bulk deletion did, split by outcome. */
 export interface BulkDeletionResult {
   /** Ids that were deleted and are recoverable from the trash. */

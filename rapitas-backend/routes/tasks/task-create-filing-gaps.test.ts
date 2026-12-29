@@ -70,6 +70,8 @@ async function post(body: Record<string, unknown>, source?: string) {
 }
 
 const fields = (json) => json.filingGaps.map((gap) => gap.field);
+// filingIssues goes to every source (task 2183); scenes 4 and 5 are about the gaps and notes.
+const withoutIssues = ({ filingIssues: _issues, ...rest }) => rest;
 const stored = () => createTask.mock.results.at(-1).value;
 
 describe('POST /tasks filing gaps', () => {
@@ -142,21 +144,21 @@ describe('POST /tasks filing gaps', () => {
     expect(json.filingGaps).toEqual([]);
   });
 
-  it('scene 4: leaves the response unchanged for ui and operator', async () => {
+  it('scene 4: adds no gaps or notes for ui and operator', async () => {
     for (const source of ['ui', 'operator']) {
       const { json } = await post({}, source);
-      expect(json).toEqual(await stored());
+      expect(withoutIssues(json)).toEqual(await stored());
     }
   });
 
-  it('scene 5: leaves a subtask response unchanged', async () => {
+  it('scene 5: adds no gaps or notes to a subtask response', async () => {
     const { json } = await post({ parentId: 3 });
-    expect(json).toEqual(await stored());
+    expect(withoutIssues(json)).toEqual(await stored());
   });
 
   it('treats other sources like no header and ignores case', async () => {
     const upper = await post({}, 'UI');
-    expect(upper.json).toEqual(await stored());
+    expect(withoutIssues(upper.json)).toEqual(await stored());
     for (const source of ['agent', 'constructor']) {
       const { json } = await post({}, source);
       expect(fields(json)).toEqual(['goals', 'constraints', 'acceptanceCriteria']);

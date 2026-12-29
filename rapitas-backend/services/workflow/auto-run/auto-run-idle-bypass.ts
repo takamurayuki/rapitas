@@ -47,7 +47,7 @@ export async function attemptCriticalConcernBypass(themeId: number): Promise<boo
   if (limit <= 0) return false;
   const outstanding = await countOutstandingAutoCreated(themeId);
   if (outstanding >= limit) return false;
-  // Only one concern per severity is read below, so duplicates must be gone first.
+  // Only a few concerns per severity are read below, so duplicates must be gone first.
   await retireNoChangeDuplicates(prisma, themeId);
 
   for (const severity of IDLE_BYPASS_CONCERN_SEVERITIES) {
@@ -55,10 +55,12 @@ export async function attemptCriticalConcernBypass(themeId: number): Promise<boo
       status: 'open',
       themeId,
       severity: severity as never,
-      limit: 1,
+      // A refused one (e.g. a CI red that already has its task) must not use up the attempt.
+      limit: 10,
     }).catch(() => ({ concerns: [] as Array<{ id: number; severity: string; title?: string }> }));
-    const concern = concerns[0];
-    if (concern && (await promoteConcern(themeId, concern))) return true;
+    for (const concern of concerns) {
+      if (await promoteConcern(themeId, concern)) return true;
+    }
   }
   return false;
 }

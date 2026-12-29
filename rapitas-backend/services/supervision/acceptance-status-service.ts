@@ -196,6 +196,8 @@ export function evaluateAcceptance(evidence: AcceptanceEvidence): AcceptanceSnap
       knowledgeSuccessRateWithoutKB: k?.successRateWithoutKB ?? null,
       knowledgeEffectSize: k?.effectSize ?? null,
       knowledgeIntervalOrPValue: k?.intervalOrPValue ?? null,
+      knowledgeStratifiedEffectSize: k?.stratifiedEffectSize ?? null,
+      knowledgeStrataUsed: k?.strataUsed ?? null,
       landingQualifiedTaskIds: idsOf(['qualified']),
       landingPendingTaskIds: idsOf(['landing_pending', 'policy_unreadable']),
       nonQualifyingTaskIds: idsOf(['criteria_missing', 'merge_not_requested']),

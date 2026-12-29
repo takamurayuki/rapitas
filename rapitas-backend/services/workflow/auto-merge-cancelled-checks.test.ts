@@ -17,10 +17,13 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import type { PrCheck } from './auto-merge-checks';
 
-let execBehavior: (cmd: string) => { stdout: string; stderr: string } | Error = () => ({
-  stdout: '',
+/** A first-attempt run whose job was cancelled before any step. */
+const NEVER_RAN = JSON.stringify({ jobs: [{ databaseId: 1, steps: [] }], attempt: 1 });
+const answer = (cmd: string) => ({
+  stdout: cmd.includes('--json jobs') ? NEVER_RAN : '',
   stderr: '',
 });
+let execBehavior: (cmd: string) => { stdout: string; stderr: string } | Error = answer;
 const execCalls: string[] = [];
 
 const execMock = mock(
@@ -114,7 +117,7 @@ beforeEach(() => {
   recorded.length = 0;
   notifications.length = 0;
   priorRows = [];
-  execBehavior = () => ({ stdout: '', stderr: '' });
+  execBehavior = answer;
 });
 
 describe('splitRedChecks', () => {

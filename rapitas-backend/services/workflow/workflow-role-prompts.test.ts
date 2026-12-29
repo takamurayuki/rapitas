@@ -1,5 +1,6 @@
 ﻿import { describe, expect, test } from 'bun:test';
 import { buildRoleTexts } from './workflow-role-prompts';
+import { buildWorkflowDisabledSection } from '../../routes/agents/execution/shared/instruction-workflow-disabled';
 
 describe('verification result lookup instructions', () => {
   test.each(['ja', 'en'] as const)(
@@ -97,8 +98,8 @@ describe('self-verification is awaited in the foreground (task 1582)', () => {
       'run_in_background',
       'Start-Process',
       '--print',
-      '10秒',
-      '最大90回',
+      'waitSeconds=90',
+      '--max-time 110',
       '900秒',
       '`status` が `running` の間は番を終えない',
       '未確定',
@@ -109,8 +110,8 @@ describe('self-verification is awaited in the foreground (task 1582)', () => {
       'run_in_background',
       'Start-Process',
       '--print',
-      '10 seconds',
-      'up to 90 times',
+      'waitSeconds=90',
+      '--max-time 110',
       '900 seconds',
       'do not end your turn while `status` is `running`',
       'unconfirmed',
@@ -143,5 +144,41 @@ describe('self-verification is awaited in the foreground (task 1582)', () => {
   test('the prompt types stay importable from workflow-role-prompts', async () => {
     const mod = await import('./workflow-role-prompt-types');
     expect(typeof mod).toBe('object');
+  });
+});
+
+// Task 2153: the verifier's own text never told it to poll; the only
+// self-verification wait outside the implementer is the workflow-disabled
+// single-run section, which now uses the same waitSeconds GET.
+describe('verifier and workflow-disabled wait wording (task 2153)', () => {
+  test('workflow-disabled section uses waitSeconds', () => {
+    const text = buildWorkflowDisabledSection(2153);
+    expect(text).not.toContain('10秒おき');
+    expect(text).not.toMatch(/sleep/i);
+    expect(text).toContain('waitSeconds=90');
+    expect(text).toContain('--max-time 110');
+    expect(text).toContain('900秒');
+    expect(text).toContain('POST は繰り返さないでください');
+    expect(text).toContain('http://127.0.0.1:3001/workflow/tasks/2153/run-verification');
+  });
+
+  test.each(['ja', 'en'] as const)('verifier role text has no polling instruction (%s)', (l) => {
+    const texts = buildRoleTexts(2153, { title: 'Probe', description: null }, l);
+    const text = texts.verifier.instruction;
+    expect(text).not.toMatch(/sleep|10秒おき|every 10 seconds/i);
+    // NOTE: The verifier may read the result with the one held GET (`waitSeconds=90`, the wait
+    // task 2153 settled on) since the ready-made read command landed. Every waitSeconds must be
+    // that held form, never a shorter poll interval.
+    const waits = text.match(/waitSeconds=\d+/g) ?? [];
+    expect(waits.every((w) => w === 'waitSeconds=90')).toBe(true);
+    if (waits.length > 0) expect(text).toContain('--max-time 110');
+  });
+});
+
+describe('implementer role prompt result retrieval (task 2195)', () => {
+  test('implementer role prompt includes the stdout-first result retrieval text', () => {
+    const texts = buildRoleTexts(2195, { title: 'Probe', description: null }, 'ja');
+    expect(texts.implementer.constraints).toContain('標準出力');
+    expect(texts.implementer.constraints).toContain('.wf-verify-<runId>.json');
   });
 });

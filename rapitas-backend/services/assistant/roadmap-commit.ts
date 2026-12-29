@@ -16,6 +16,9 @@
  * it belongs to — so "make a theme" and "make a project" are two decisions
  * the plan answers separately.
  *
+ * The one link made between them: a theme with no default goal (#2225) takes
+ * the goal the plan files under, so later tasks in the theme reach it too.
+ *
  * Each task is created together with its TaskCompanion row (one insert), so
  * when the loop stops partway every task it did make is still accompanied.
  *
@@ -28,14 +31,21 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { createTask } from '../task/task-mutations';
+import { writeWithGoal } from '../task/task-theme-goal';
 import { normalizeCriteria } from './criteria-text';
+import { promoteNoneToGoal } from './roadmap-goal-rule';
+import { usableMaterials, withMaterialsSection } from './roadmap-materials';
+import type { StudyMaterial } from './roadmap-types';
+import { resolveCategoryId, type ApprovedCategory } from './roadmap-commit-category';
 
 const logger = createLogger('assistant-roadmap-commit');
+
+export type { ApprovedCategory };
 
 /** Where a step's work goes, as the approved plan states it. */
 export type ApprovedPlacement =
   | { kind: 'existing'; id: number; name?: string }
-  | { kind: 'new'; name: string; reason?: string }
+  | { kind: 'new'; name: string; reason?: string; category?: ApprovedCategory }
   | { kind: 'none'; reason?: string };
 
 export interface ApprovedStep {
@@ -74,6 +84,8 @@ export interface ApprovedPlan {
   steps: ApprovedStep[];
   /** Created under the project only; ignored when the plan has none. */
   milestones?: ApprovedMilestone[];
+  /** Written into every task's description, with their sources. */
+  studyMaterials?: StudyMaterial[];
 }
 
 export interface RoadmapResult {
@@ -90,6 +102,11 @@ export interface RoadmapResult {
    * nothing did. Zero is a real answer: it failed on the very first one.
    */
   failedAfter: number | null;
+  /**
+   * The stored descriptions in `taskIds` order, only when materials were added:
+   * a client that rewrites a description must start from this text.
+   */
+  descriptions?: string[];
 }
 
 /**
@@ -148,6 +165,25 @@ async function createMilestones(
 }
 
 /**
+ * Make the plan's goal the theme's default, only while the theme has none.
+ * A failed write is logged and swallowed.
+ *
+ * @param themeId - The theme the tasks go into / タスクを入れるテーマ
+ * @param projectId - The goal the plan files under / 計画のゴール
+ */
+async function adoptThemeGoal(themeId: number, projectId: number): Promise<void> {
+  try {
+    // NOTE: The condition lives in the write, so a default set meanwhile is never overwritten.
+    await writeWithGoal(prisma, projectId, (db) =>
+      db.theme.updateMany({ where: { id: themeId, projectId: null }, data: { projectId } }),
+    );
+  } catch (err) {
+    // The roadmap is worth more than the default; it can be set on the theme screen.
+    logger.warn({ err, themeId, projectId }, 'theme default goal not set');
+  }
+}
+
+/**
  * Create the theme, project, milestones and tasks an approved plan describes.
  *
  * @param plan - Exactly what the user confirmed / ユーザーが承認した計画
@@ -160,25 +196,37 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
     return { themeId: null, projectId: null, taskIds: [], milestoneIds: [], failedAfter: null };
   }
 
-  const themeId = await resolve(plan.themeChoice, (name) =>
-    prisma.theme.create({ data: { name, description: plan.goal } }),
-  );
-  const projectId = await resolve(plan.projectChoice, (name) =>
+  const themeId = await resolve(plan.themeChoice, async (name) => {
+    const categoryId = await resolveCategoryId(
+      plan.themeChoice.kind === 'new' ? plan.themeChoice.category : undefined,
+    );
+    return prisma.theme.create({
+      data: { name, description: plan.goal, ...(categoryId !== null ? { categoryId } : {}) },
+    });
+  });
+  // A none with enough steps is still a goal; see roadmap-goal-rule.ts.
+  const projectChoice = promoteNoneToGoal(plan.projectChoice, plan.goal, plan.steps.length);
+  const projectId = await resolve(projectChoice, (name) =>
     prisma.project.create({ data: { name, description: plan.goal } }),
   );
 
   // Before any task, so a task is never filed under a milestone that does not exist yet.
   const milestoneIds =
     projectId !== null ? await createMilestones(projectId, plan.milestones ?? []) : [];
+  // Before any task too, so a roadmap that stops partway still leaves the default.
+  if (themeId !== null && projectId !== null) await adoptThemeGoal(themeId, projectId);
 
+  const materials = usableMaterials(plan.studyMaterials);
   const taskIds: number[] = [];
+  const descriptions: string[] = [];
   let failedAfter: number | null = null;
 
   for (const step of plan.steps) {
     try {
+      const description = withMaterialsSection(step.description, materials);
       const task = await createTask(prisma, {
         title: step.title,
-        description: step.description,
+        description,
         // Omitted rather than nulled when the plan carried no date: a null
         // would be an instruction to clear one, and there is none to clear.
         ...(step.dueDate ? { dueDate: step.dueDate } : {}),
@@ -193,7 +241,10 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
           : {}),
         companion: { origin: 'roadmap_commit' },
       });
-      if (task) taskIds.push(task.id);
+      if (task) {
+        taskIds.push(task.id);
+        descriptions.push(description);
+      }
     } catch (err) {
       // Stop rather than carry on: the steps are ordered, and filing the
       // later ones without the earlier would leave a plan nobody can follow.
@@ -207,5 +258,12 @@ export async function commitRoadmap(plan: ApprovedPlan): Promise<RoadmapResult> 
     { themeId, projectId, milestones: milestoneIds.length, created: taskIds.length, failedAfter },
     'roadmap committed',
   );
-  return { themeId, projectId, taskIds, milestoneIds, failedAfter };
+  return {
+    themeId,
+    projectId,
+    taskIds,
+    milestoneIds,
+    failedAfter,
+    ...(materials.length > 0 ? { descriptions } : {}),
+  };
 }

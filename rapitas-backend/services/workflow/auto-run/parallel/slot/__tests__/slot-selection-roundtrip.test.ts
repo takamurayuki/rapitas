@@ -56,6 +56,8 @@ mock.module('../../../open-pr-files-cache', () => ({
   getPrChangedFiles: async () => [],
 }));
 mock.module('../../../dev-restart-on-dry', () => ({ maybeRestartForUpdate: async () => false }));
+// The real selection and dequeue must not see the running backend's restart wait.
+(await import('../../../../../../tests/helpers/isolate-restart-wait')).isolateRestartWait();
 
 const { selectAndEnqueueNextTask } = await import('../../../auto-run-advance-select');
 const { getGlobalAutoRunActiveCount } = await import('../../../auto-run-global-active-count');

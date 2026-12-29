@@ -287,3 +287,80 @@ describe('sentences with a URL', () => {
     expect(sent).toHaveLength(0);
   });
 });
+
+describe('ノートの依頼', () => {
+  const WEB = ['status', 'reply', 'operate', 'note'];
+
+  // 場面1 is checked over HTTP in routes/ai/assistant-note.routes.test.ts.
+  test('モデルには note を受け取るクライアントのときだけ note を選ばせる', async () => {
+    reply = says('note');
+    expect((await routeIntent('ノートに残したいんだけど', false, WEB))?.intent as string).toBe(
+      'note',
+    );
+    expect(await routeIntent('ノートに残したいんだけど', false, ['status'])).toBeNull();
+    expect(await routeIntent('ノートに残したいんだけど', false)).toBeNull();
+  });
+
+  test('場面1: 否定の文はモデルに渡る', async () => {
+    reply = says('ask');
+    const out = await routeIntent('ノートにまとめてほしいわけではない', false, WEB);
+    expect(out?.intent).toBe('ask');
+    expect(sent).toHaveLength(1);
+  });
+
+  const DIAGRAM = 'パイプライン処理を図で解説してノートにまとめて';
+
+  test('場面2: 依頼の文はモデルが note を返せば note', async () => {
+    reply = says('note');
+    expect((await routeIntent(DIAGRAM, false, WEB))?.intent as string).toBe('note');
+    expect(sent).toHaveLength(1);
+  });
+
+  test('場面2: モデルが unknown なら null', async () => {
+    reply = says('unknown');
+    expect(await routeIntent(DIAGRAM, false, WEB)).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  // No fallback to the rules: a failed model call leaves the sentence to the conversation.
+  test('場面2: モデルが失敗したら規則に戻さず null', async () => {
+    reply = new Error('timeout');
+    expect(await routeIntent(DIAGRAM, false, WEB)).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  test('状況の規則に一致する語があってもノートの依頼はノートにする', async () => {
+    reply = says('note');
+    expect((await routeIntent('CI の仕組みをノートにまとめて', false, WEB))?.intent as string).toBe(
+      'note',
+    );
+    expect(sent).toHaveLength(1);
+  });
+
+  test('アイデアの語を含むノートの依頼もモデルに渡る', async () => {
+    reply = says('note');
+    const out = await routeIntent('アイデアをノートにまとめて', false, WEB);
+    expect(out?.intent as string).toBe('note');
+    expect(sent).toHaveLength(1);
+  });
+
+  test.each(['このタスクを作って', 'ノートにまとめる機能を作るタスクを起票して'])(
+    '場面4: 起票はタスク作成のまま (%s)',
+    async (text) => {
+      reply = says('consult');
+      expect((await routeIntent(text, false, WEB))?.intent).toBe('create');
+      expect(sent).toHaveLength(0);
+    },
+  );
+
+  test('note を受け取らないクライアントは変化しない', async () => {
+    reply = says('create');
+    const text = 'パイプライン処理を図で解説してノートにして';
+    expect((await routeIntent(text, false, ['status', 'reply', 'operate']))?.intent).toBe('create');
+    expect((await routeIntent(text, false))?.intent).toBe('create');
+    expect(sent).toHaveLength(2);
+    expect((await routeIntent('CI の状況をノートにして', false, ['status']))?.intent).toBe(
+      'status',
+    );
+  });
+});

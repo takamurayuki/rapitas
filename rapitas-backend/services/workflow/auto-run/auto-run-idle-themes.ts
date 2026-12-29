@@ -24,6 +24,7 @@ import {
 } from './auto-run-idle-timer';
 import { judgeIdleTheme } from './auto-run-idle-stop';
 import { resumeIdleThemeIfUnchanged } from './idle-theme-resume';
+import { countCiRedTodo } from '../../self-improvement/ci-green-keeper-task';
 import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
 
 const log = createLogger('theme-auto-run-scheduler');
@@ -34,6 +35,7 @@ type ResumeCause =
   | 'backlog_promotable'
   | 'concern_bypass'
   | 'manual_task_rearm'
+  | 'ci_red_rearm'
   | 'concern_rearm'
   | 'question_answered'
   | 'eligible_at_expiry';
@@ -152,6 +154,12 @@ async function processArmedIdleTheme(
       await resumeIdleTheme(prisma, state, 'new_todo', humanTodo, now);
       return false;
     }
+    // A red mainline does not wait for the countdown either (task 2345).
+    const ciRedTodo = await countCiRedTodo(prisma, state.themeId);
+    if (ciRedTodo > 0) {
+      await resumeIdleTheme(prisma, state, 'ci_red_rearm', ciRedTodo, now);
+      return false;
+    }
     const verdict = await judgeIdleTheme(prisma, state.themeId, state.idleSince, false);
     if (verdict.action === 'resume') {
       await resumeIdleTheme(prisma, state, 'question_answered', verdict.todo, now);
@@ -207,6 +215,13 @@ async function processStoppedIdleTheme(
     .catch(() => 0);
   if (manualTodo > 0) {
     await resumeIdleTheme(prisma, state, 'manual_task_rearm', manualTodo, now);
+    return;
+  }
+
+  // A CI repair is filed directly as a task, so no open concern is left to wake the theme.
+  const ciRedTodo = await countCiRedTodo(prisma, state.themeId);
+  if (ciRedTodo > 0) {
+    await resumeIdleTheme(prisma, state, 'ci_red_rearm', ciRedTodo, now);
     return;
   }
 

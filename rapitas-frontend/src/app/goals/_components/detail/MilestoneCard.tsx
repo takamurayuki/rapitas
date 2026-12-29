@@ -139,7 +139,7 @@ export function MilestoneCard({
         </p>
       )}
 
-      <div className="flex flex-wrap items-center gap-1">
+      <div className="flex flex-wrap items-center justify-end gap-1">
         {milestone.status === 'open' && (
           <button
             type="button"
@@ -177,7 +177,7 @@ export function MilestoneCard({
         <button
           type="button"
           onClick={() => actions.remove(milestone.id)}
-          className={`${iconButton} ml-auto text-red-600 dark:text-red-400`}
+          className={`${iconButton} text-red-600 dark:text-red-400`}
           aria-label={t('delete')}
         >
           <Trash2 className="h-3.5 w-3.5" />

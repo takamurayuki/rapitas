@@ -32,6 +32,27 @@ function bulletList(items: string[] | undefined): string | null {
 }
 
 /**
+ * The section telling a seat that the person's 「直してほしい」 reason outranks the
+ * plan and the chosen mock, only where they conflict.
+ *
+ * @param reason - Reason text, never truncated / 直しの理由
+ * @returns The section, or '' when there is no reason so the prompt is unchanged / 節。理由が無ければ空文字
+ */
+export function renderHumanFixReasonSection(reason: string | null | undefined): string {
+  const text = reason?.trim();
+  if (!text) return '';
+  return `
+## 人の直しの指示
+人が出来上がりの確認で「直してほしい」と答えたときに書いた理由です。この回の判定では、下の理由を計画 (plan.md) と選んだモックより優先します。
+- 理由とぶつかる計画やモックの記述に差分が合わせていないことは、欠陥にしない（そのことだけを根拠にした指摘は成り立たない）。
+- 欠陥から外すのは理由とぶつかる部分だけです。それ以外の指摘（受入基準・制約の未達、試験の不足、壊れた振る舞い、セキュリティなど）は通常どおり判定する。
+
+理由の本文:
+${text}
+`;
+}
+
+/**
  * Build the judge prompt. Pure and unit-testable.
  *
  * @param p - Task title/description/goals/constraints, plan, acceptance criteria, the diff text, and the measured verification (raw automated-verifier data, never the verifier's prose) / 採点入力
@@ -51,6 +72,8 @@ export function buildDiffReviewPrompt(p: {
   verifyClaim?: string | null;
   /** Saved report body (deliverable=report) as reference material; null/blank leaves the prompt unchanged. */
   reportBody?: string | null;
+  /** The person's latest 「直してほしい」 reason; null/blank leaves the prompt unchanged. */
+  fixReason?: string | null;
 }): string {
   const ac =
     p.acceptanceCriteria.length > 0
@@ -80,7 +103,7 @@ ${description}
 ${goals ? `\n### 目的 (goals)\n${goals}\n` : ''}${constraints ? `\n### 制約 (constraints)\n${constraints}\n` : ''}
 ## 計画 (plan.md)
 ${p.planContent.slice(0, 6000) || '(計画なし)'}
-${boundaryBlock}${renderReportBodyReviewSection(p.reportBody)}
+${boundaryBlock}${renderReportBodyReviewSection(p.reportBody)}${renderHumanFixReasonSection(p.fixReason)}
 ## 受入基準
 ${ac}
 

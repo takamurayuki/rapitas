@@ -5,8 +5,10 @@
  * `PromptEvolution` レコードを作成する。生成された候補プロンプトは `Experiment` に
  * 接続され、A/B テスト終了時に `prompt-ops` が勝者を採用する。
  *
- * このランナーは GitHub Actions の cron ワークフロー
- * `.github/workflows/prompt-evolution-weekly.yml` から bun で起動される想定。
+ * このランナーはバックエンドの定期実行（src/services/behavior-scheduler.ts、毎週月曜 7 時）が
+ * ローカルの DB に対して起動する。
+ * NOTE: GitHub Actions の週次ワークフローは削除した（2026-12-22）。PROD_DATABASE_URL が無く
+ * 28 回すべて失敗しており、データはローカルの SQLite にあるため。
  * 失敗してもエージェント実行に影響しないよう、すべての例外は内部で握りつぶす。
  *
  * NOTE: 母集団は AgentExecution（session.mode=workflow-{role}）。AgentSession を

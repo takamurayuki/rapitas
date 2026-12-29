@@ -27,6 +27,13 @@ mock.module('./continuation-executor', () => ({
   handleQuestionTimeout: mock(async () => {}),
 }));
 
+const beginPreviewGeneration = mock((_taskId: number) => 6);
+const stopAgentPreview = mock(async (_taskId: number, _upTo: number) => {});
+mock.module('../preview/preview-ownership', () => ({
+  beginPreviewGeneration,
+  stopAgentPreview,
+}));
+
 const { handleQuestionTimeout } = await import('./timeout-handler');
 
 import type { OrchestratorContext } from './types';
@@ -152,7 +159,7 @@ describe('handleQuestionTimeout — auto-continue', () => {
 
     expect(executionUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { status: 'running' } });
     expect(generateDefaultResponse).toHaveBeenCalledWith(undefined, 'proceed?', '{"options":[]}');
-    expect(emitEvent).toHaveBeenCalledTimes(1);
+    expect(emitEvent).toHaveBeenCalledTimes(2);
     expect(emitEvent.mock.calls[0][0]).toMatchObject({
       executionId: 1,
       taskId: 100,
@@ -309,5 +316,26 @@ describe('handleQuestionTimeout — continuation failure', () => {
     await expect(
       handleQuestionTimeout(ctx, 1, 100, generateDefaultResponse),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('handleQuestionTimeout — live preview stop (task 2236)', () => {
+  test.each([
+    ['success', async () => ({ success: true, output: '' })],
+    ['throw', () => Promise.reject(new Error('continuation crashed'))],
+  ])('自動継続の終了で停止する: %s', async (_name, impl) => {
+    stopAgentPreview.mockClear();
+    executeContinuationInternal.mockImplementationOnce(impl as () => Promise<never>);
+    const emitEvent = mock((_event: unknown) => {});
+
+    await handleQuestionTimeout(makeCtx({ emitEvent }), 1, 100, generateDefaultResponse);
+
+    expect(stopAgentPreview.mock.calls).toEqual([[100, 6]]);
+    expect(emitEvent.mock.calls[1]?.[0]).toMatchObject({
+      type: 'execution_output',
+      executionId: 1,
+      taskId: 100,
+      data: { questionTimeoutFinished: true, output: '', isError: false },
+    });
   });
 });

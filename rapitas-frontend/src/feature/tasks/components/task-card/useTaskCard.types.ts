@@ -33,11 +33,6 @@ export interface WaitingAmberConfig {
  */
 export interface TaskCardHook {
   cardRef: React.RefObject<HTMLDivElement | null>;
-  contextMenuRef: React.RefObject<HTMLDivElement | null>;
-  showContextMenu: boolean;
-  contextMenuPosition: { x: number; y: number };
-  setContextMenuPosition: React.Dispatch<React.SetStateAction<{ x: number; y: number }>>;
-  setShowContextMenu: React.Dispatch<React.SetStateAction<boolean>>;
   expandedSubtasks: boolean;
   setExpandedSubtasks: React.Dispatch<React.SetStateAction<boolean>>;
   localSubtasks: Task[];
@@ -54,6 +49,4 @@ export interface TaskCardHook {
   cardBgColor: string;
   sweepColors: ReturnType<typeof useProgressColors>;
   handleMouseEnter: () => Promise<void>;
-  duplicateTask: () => Promise<void>;
-  deleteTask: () => Promise<void>;
 }

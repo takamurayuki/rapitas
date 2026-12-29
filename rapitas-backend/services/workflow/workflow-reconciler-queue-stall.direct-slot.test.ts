@@ -8,7 +8,7 @@
  * hasLiveExecution. Split from workflow-reconciler-queue-stall.test.ts (size limit).
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
-import { RUNNING_ITEM_STALE_MS, QUEUE_STARVATION_THRESHOLD_MS } from './queue-stall-policy';
+import { RUNNING_ITEM_STALE_MS } from './queue-stall-policy';
 
 const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 

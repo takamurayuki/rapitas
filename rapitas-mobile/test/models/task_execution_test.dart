@@ -75,6 +75,68 @@ void main() {
     });
   });
 
+  group('ExecutingTask.fromJson — questionDetails（nav84）', () {
+    ExecutingTask parse(Object? details, {bool omit = false}) => ExecutingTask.fromJson({
+          'executionId': 4001,
+          'sessionId': 600,
+          'taskId': 800,
+          'executionStatus': 'waiting_for_input',
+          'question': 'どちらに入れますか？',
+          if (!omit) 'questionDetails': details,
+        });
+
+    test('選択肢（label と任意の description）と multiSelect を読む', () {
+      final task = parse({
+        'headers': ['反映先'],
+        'options': [
+          {'label': 'develop', 'description': '次の定期リリースで出る'},
+          {'label': 'release/1.4'},
+        ],
+        'multiSelect': true,
+      });
+
+      final details = task.questionDetails!;
+      expect(details.options.map((o) => o.label), ['develop', 'release/1.4']);
+      expect(details.options[0].description, '次の定期リリースで出る');
+      expect(details.options[1].description, isNull);
+      expect(details.multiSelect, isTrue);
+    });
+
+    test('キーが無い・null（古いバックエンド・選択肢の無い質問）は null', () {
+      expect(parse(null, omit: true).questionDetails, isNull);
+      expect(parse(null).questionDetails, isNull);
+    });
+
+    test('オブジェクトでない値は例外を投げず null', () {
+      expect(parse('{"options":[]}').questionDetails, isNull);
+      expect(parse([1, 2]).questionDetails, isNull);
+      expect(parse(42).questionDetails, isNull);
+    });
+
+    test('不正な選択肢は落とし、options が配列でなければ選択肢なし', () {
+      final task = parse({
+        'options': [
+          {'label': '  A案  ', 'description': '   '},
+          {'label': ''},
+          {'label': 3},
+          {'description': 'label が無い'},
+          'B案',
+          null,
+        ],
+        'multiSelect': 'yes',
+      });
+      final details = task.questionDetails!;
+      expect(details.options.single.label, '  A案  ');
+      // 空白だけの description は無いものとして扱う
+      expect(details.options.single.description, isNull);
+      // true 以外は単一選択
+      expect(details.multiSelect, isFalse);
+
+      expect(parse({'options': 'A,B'}).questionDetails!.options, isEmpty);
+      expect(parse(<String, dynamic>{}).questionDetails!.options, isEmpty);
+    });
+  });
+
   group('ResumableExecution.fromJson', () {
     test('中断実行（canResume: true、output は末尾文字列）を読む', () {
       final tail = 'x' * 480 + '\nError: process exited';

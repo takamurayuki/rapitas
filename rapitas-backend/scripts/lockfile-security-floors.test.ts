@@ -1,9 +1,11 @@
 /**
  * lockfile-security-floors
  *
- * Fails when one of the three npm lockfiles resolves semver, glob, terser or
- * minimatch below the release that fixes its advisory (tasks 2033 and 2030). It
- * does not scan for new advisories; osv-scanner does that.
+ * Fails when one of the three npm lockfiles resolves semver, glob, terser,
+ * minimatch, parse5, es-toolkit or postcss-selector-parser below the release that
+ * fixes its advisory (tasks 2033, 2030, 2188, 2229 and 2231). It also holds tao in the
+ * desktop Cargo.lock at its fixed release (task 2291). It does not scan for new advisories;
+ * osv-scanner does that.
  */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -24,11 +26,27 @@ const FRONTEND_FLOORS: Floors = {
   terser: { '5': '5.51.3' },
   // 3.x is outside both advisory ranges (they start at 7.0.0), so it has no floor.
   minimatch: { '7': '11.0.8', '8': '11.0.8', '9': '11.0.8', '10': '11.0.8', '11': '11.0.8' },
+  // GHSA-wp8c-jm64-5g84 covers >=7.0.0 <8.1.1; jsdom (tests only) pulls it in.
+  parse5: { '7': '8.1.1', '8': '8.1.1' },
+  // GHSA-mc5p-3gj7-h877; shipped through mermaid and recharts.
+  'es-toolkit': { '1': '1.53.1' },
+  // GHSA-67xj-gfww-g738; build time only, through @tailwindcss/typography.
+  'postcss-selector-parser': { '6': '6.1.6' },
 };
 const SEMVER_FLOORS: Floors = { semver: { '7': '7.8.6' } };
 
+// RUSTSEC-2026-0717; pulled into the desktop app through tauri-runtime-wry.
+const CARGO_FLOORS: Floors = { tao: { '0': '0.37.2' } };
+
 // terser is absent here: it is only an optional peer of vite, so zero entries is legitimate.
-const FRONTEND_REQUIRED = ['semver', 'glob', 'minimatch'];
+const FRONTEND_REQUIRED = [
+  'semver',
+  'glob',
+  'minimatch',
+  'parse5',
+  'es-toolkit',
+  'postcss-selector-parser',
+];
 
 const ROOT = join(import.meta.dir, '..', '..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
@@ -41,7 +59,7 @@ const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
  */
 function fromPnpmLock(text: string): Resolved[] {
   const key =
-    /^ {2}['"]?(semver|glob|terser|minimatch)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?['"]?:/;
+    /^ {2}['"]?(semver|glob|terser|minimatch|parse5|es-toolkit|postcss-selector-parser)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?['"]?:/;
   return text.split(/\r?\n/).flatMap((line) => {
     const match = key.exec(line);
     return match ? [{ name: match[1], version: match[2] }] : [];
@@ -49,23 +67,59 @@ function fromPnpmLock(text: string): Resolved[] {
 }
 
 /**
- * Lists minimatch dependency references of a pnpm lockfile that point at no entry.
+ * Lists dependency references to one package of a pnpm lockfile that point at no entry.
  * A hand-edited lockfile can keep such a reference after its entry is deleted.
  *
  * @param text - Lockfile content / ロックファイルの内容
+ * @param name - Package name without regex metacharacters / 正規表現の特殊文字を含まないパッケージ名
  * @returns One message per violation / 違反ごとの説明
  */
-function danglingMinimatchRefs(text: string): string[] {
-  const ref = /^ {6}minimatch: (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?$/;
+function danglingRefs(text: string, name: string): string[] {
+  const ref = new RegExp(String.raw`^ {6}${name}: (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\(.*\))?$`);
   const refs = text.split(/\r?\n/).flatMap((line) => ref.exec(line)?.[1] ?? []);
   // Finding no reference at all means the pattern stopped matching, not that all is well.
-  if (refs.length === 0) return ['minimatch: no reference found'];
+  if (refs.length === 0) return [`${name}: no reference found`];
   const entries = new Set(
     fromPnpmLock(text)
-      .filter((e) => e.name === 'minimatch')
+      .filter((e) => e.name === name)
       .map((e) => e.version),
   );
-  return refs.filter((v) => !entries.has(v)).map((v) => `minimatch: ${v} has no entry`);
+  return refs.filter((v) => !entries.has(v)).map((v) => `${name}: ${v} has no entry`);
+}
+
+/**
+ * Lists the dependency lines of every 6.x postcss-selector-parser snapshot of a pnpm lockfile.
+ * 6.1.6 dropped cssesc, the one dependency change approved for task 2231.
+ *
+ * @param text - Lockfile content / ロックファイルの内容
+ * @returns One list per snapshot that has dependencies / 依存を持つ snapshot ごとの依存行
+ */
+function parserSixDeps(text: string): string[][] {
+  const block =
+    /^ {2}postcss-selector-parser@6\.[^\n]*:\n {4}dependencies:\n((?: {6}[^\n]*(?:\n|$))+)/gm;
+  return [...text.replace(/\r\n/g, '\n').matchAll(block)].map((m) =>
+    m[1]
+      .trimEnd()
+      .split('\n')
+      .map((line) => line.trim()),
+  );
+}
+
+/**
+ * Lists cssesc entries nothing refers to, and cssesc references that have no entry.
+ *
+ * @param text - Lockfile content / ロックファイルの内容
+ * @returns One message per violation; empty when cssesc is absent altogether / 違反ごとの説明
+ */
+function cssescMismatches(text: string): string[] {
+  const lines = text.split(/\r?\n/);
+  const versions = (pattern: RegExp) => new Set(lines.flatMap((l) => pattern.exec(l)?.[1] ?? []));
+  const entries = versions(/^ {2}cssesc@(\d+\.\d+\.\d+):/);
+  const refs = versions(/^ {6}cssesc: (\d+\.\d+\.\d+)$/);
+  return [
+    ...[...entries].filter((v) => !refs.has(v)).map((v) => `cssesc@${v} is orphaned`),
+    ...[...refs].filter((v) => !entries.has(v)).map((v) => `cssesc: ${v} has no entry`),
+  ];
 }
 
 /**
@@ -94,6 +148,19 @@ function fromPackageLock(text: string): Resolved[] {
       ? [{ name: 'semver', version: entry.version }]
       : [],
   );
+}
+
+/**
+ * Reads the resolved versions of one crate from a Cargo.lock.
+ *
+ * @param text - Lockfile content / ロックファイルの内容
+ * @param name - Crate name without regex metacharacters / 正規表現の特殊文字を含まないクレート名
+ * @returns Resolved entries / 解決済みの項目
+ */
+function fromCargoLock(text: string, name: string): Resolved[] {
+  // The closing quote keeps similarly named crates (tao-macros) out.
+  const entry = new RegExp(String.raw`^name = "${name}"\nversion = "([^"]+)"`, 'gm');
+  return [...text.replace(/\r\n/g, '\n').matchAll(entry)].map((m) => ({ name, version: m[1] }));
 }
 
 /** Numeric comparison against a floor; a prerelease of the floor itself counts as below it. */
@@ -127,6 +194,8 @@ function violations(entries: Resolved[], floors: Floors, required: string[]): st
 
 const judgePnpm = (text: string): string[] =>
   violations(fromPnpmLock(text), FRONTEND_FLOORS, FRONTEND_REQUIRED);
+const judgeCargo = (text: string): string[] =>
+  violations(fromCargoLock(text, 'tao'), CARGO_FLOORS, ['tao']);
 
 describe('lockfile security floors', () => {
   it('frontend のロックに下限未満の版が無い', () => {
@@ -150,12 +219,21 @@ describe('lockfile security floors', () => {
       ['14.0.6', '14.0.5'],
       ['5.51.3', '5.51.2'],
       ['11.0.8', '11.0.7'],
+      ['6.1.6', '6.1.5'],
     ]) {
       expect(isBelow(floor, floor)).toBe(false);
       expect(isBelow(lower, floor)).toBe(true);
     }
     expect(isBelow('7.8.6-beta', '7.8.6')).toBe(true);
     expect(isBelow('7.10.0', '7.8.6')).toBe(false);
+    const esToolkit = fromPnpmLock('  es-toolkit@1.53.1:\n  es-toolkit@1.53.0:');
+    expect(violations(esToolkit, FRONTEND_FLOORS, [])).toEqual(['es-toolkit@1.53.0 < 1.53.1']);
+    const parser = fromPnpmLock(
+      '  postcss-selector-parser@6.1.6:\n  postcss-selector-parser@6.1.5:',
+    );
+    expect(violations(parser, FRONTEND_FLOORS, [])).toEqual([
+      'postcss-selector-parser@6.1.5 < 6.1.6',
+    ]);
   });
 
   it('項目が無い terser は違反にしない', () => {
@@ -163,6 +241,9 @@ describe('lockfile security floors', () => {
       '  semver@7.8.6:',
       '  glob@14.0.6:',
       '  minimatch@11.0.8:',
+      '  parse5@8.1.1:',
+      '  es-toolkit@1.53.1:',
+      '  postcss-selector-parser@6.1.6:',
       '      terser: ^5.16.0',
       '  terser@>=5.0.0 <5.51.3: ^5.51.3',
     ].join('\n');
@@ -174,6 +255,9 @@ describe('lockfile security floors', () => {
       'semver: no entry found',
       'glob: no entry found',
       'minimatch: no entry found',
+      'parse5: no entry found',
+      'es-toolkit: no entry found',
+      'postcss-selector-parser: no entry found',
     ]);
     expect(violations(fromBunLock(''), SEMVER_FLOORS, ['semver'])).toHaveLength(1);
     expect(violations(fromPackageLock('{}'), SEMVER_FLOORS, ['semver'])).toHaveLength(1);
@@ -188,12 +272,18 @@ describe('lockfile security floors', () => {
       '  "glob@14.0.4":',
       '  terser@5.46.2(acorn@8.16.0(x@1.0.0)):',
       "  'minimatch@10.2.5':",
+      '  parse5@8.0.1(x@1.0.0):',
+      "  'es-toolkit@1.46.1(x@1.0.0)':",
+      "  'postcss-selector-parser@6.1.5':",
     ].join('\r\n');
     expect(judgePnpm(lock)).toEqual([
       'semver@7.7.4 < 7.8.6',
       'glob@14.0.4 < 14.0.6',
       'terser@5.46.2 < 5.51.3',
       'minimatch@10.2.5 < 11.0.8',
+      'parse5@8.0.1 < 8.1.1',
+      'es-toolkit@1.46.1 < 1.53.1',
+      'postcss-selector-parser@6.1.5 < 6.1.6',
     ]);
     expect(fromBunLock('["@types/semver@7.5.0", ""]\r\n')).toEqual([]);
     expect(
@@ -222,11 +312,81 @@ describe('lockfile security floors', () => {
   });
 
   it('minimatch の参照がすべて解決済みの項目を指す', () => {
-    expect(danglingMinimatchRefs(read('rapitas-frontend/pnpm-lock.yaml'))).toEqual([]);
+    expect(danglingRefs(read('rapitas-frontend/pnpm-lock.yaml'), 'minimatch')).toEqual([]);
     const lock = ['  minimatch@11.0.10:', '      minimatch: 11.0.10', '      minimatch: 10.2.5'];
-    expect(danglingMinimatchRefs(lock.join('\r\n'))).toEqual(['minimatch: 10.2.5 has no entry']);
-    expect(danglingMinimatchRefs(lock.slice(0, 1).join('\n'))).toEqual([
+    expect(danglingRefs(lock.join('\r\n'), 'minimatch')).toEqual([
+      'minimatch: 10.2.5 has no entry',
+    ]);
+    expect(danglingRefs(lock.slice(0, 1).join('\n'), 'minimatch')).toEqual([
       'minimatch: no reference found',
     ]);
+  });
+
+  it('postcss-selector-parser の参照がすべて解決済みの項目を指す', () => {
+    const name = 'postcss-selector-parser';
+    expect(danglingRefs(read('rapitas-frontend/pnpm-lock.yaml'), name)).toEqual([]);
+    const lock = [`  ${name}@6.1.6:`, `      ${name}: 6.1.6`, `      ${name}: 6.1.5`];
+    expect(danglingRefs(lock.join('\r\n'), name)).toEqual([`${name}: 6.1.5 has no entry`]);
+    expect(danglingRefs(lock.slice(0, 1).join('\n'), name)).toEqual([
+      `${name}: no reference found`,
+    ]);
+  });
+
+  it('postcss-selector-parser の override がロックと workspace で一致する', () => {
+    for (const path of [
+      'rapitas-frontend/pnpm-lock.yaml',
+      'rapitas-frontend/pnpm-workspace.yaml',
+    ]) {
+      const lines = read(path).split(/\r?\n/);
+      expect(lines).toContain('  postcss-selector-parser@<6.1.6: ^6.1.6');
+    }
+  });
+
+  it('6 系の postcss-selector-parser の依存は util-deprecate だけ', () => {
+    const lock = read('rapitas-frontend/pnpm-lock.yaml');
+    expect(parserSixDeps(lock)).toEqual([['util-deprecate: 1.0.2']]);
+    const stale = [
+      '  postcss-selector-parser@6.1.5:',
+      '    dependencies:',
+      '      cssesc: 3.0.0',
+      '      util-deprecate: 1.0.2',
+      '',
+    ].join('\r\n');
+    expect(parserSixDeps(stale)).toEqual([['cssesc: 3.0.0', 'util-deprecate: 1.0.2']]);
+    expect(parserSixDeps('')).toEqual([]);
+  });
+
+  it('cssesc は項目と参照が食い違わない', () => {
+    expect(cssescMismatches(read('rapitas-frontend/pnpm-lock.yaml'))).toEqual([]);
+    expect(cssescMismatches('  cssesc@3.0.0: {}')).toEqual(['cssesc@3.0.0 is orphaned']);
+    expect(cssescMismatches('      cssesc: 3.0.0')).toEqual(['cssesc: 3.0.0 has no entry']);
+    expect(cssescMismatches('  cssesc@3.0.0: {}\r\n      cssesc: 3.0.0')).toEqual([]);
+  });
+
+  it('Cargo.lock の tao に下限未満の版が無い', () => {
+    expect(judgeCargo(read('rapitas-desktop/src-tauri/Cargo.lock'))).toEqual([]);
+  });
+
+  it('tao の項目が無い Cargo.lock は不合格', () => {
+    expect(judgeCargo('')).toEqual(['tao: no entry found']);
+    expect(judgeCargo('[[package]]\nname = "wry"\nversion = "0.55.0"\n')).toEqual([
+      'tao: no entry found',
+    ]);
+  });
+
+  it('tao は 0.37.2 ちょうどは合格し 0.37.1 は不合格', () => {
+    expect(judgeCargo('name = "tao"\nversion = "0.37.2"\n')).toEqual([]);
+    expect(judgeCargo('name = "tao"\nversion = "0.37.1"\n')).toEqual(['tao@0.37.1 < 0.37.2']);
+  });
+
+  it('CRLF の Cargo.lock を読み tao-macros を拾わない', () => {
+    const lock = [
+      'name = "tao"',
+      'version = "0.37.1"',
+      '',
+      'name = "tao-macros"',
+      'version = "0.1.4"',
+    ].join('\r\n');
+    expect(fromCargoLock(lock, 'tao')).toEqual([{ name: 'tao', version: '0.37.1' }]);
   });
 });

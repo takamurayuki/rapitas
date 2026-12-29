@@ -22,6 +22,10 @@ describe('stampGlyphFor', () => {
     expect(stampGlyphFor('operate')).toBe('🫡');
     expect(stampGlyphFor('status')).toBe('👀');
   });
+
+  it('task 2255: writing a note up is taken on', () => {
+    expect(stampGlyphFor('note')).toBe('🫡');
+  });
 });
 
 describe('intentOfRoutingNote', () => {

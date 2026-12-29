@@ -12,11 +12,13 @@ mock.module('../../../config/logger', () => ({ createLogger: () => noop, logger:
 
 let reply: () => Promise<{ content: string }> = async () => ({ content: '' });
 const sent: string[] = [];
+const callers: Array<string | undefined> = [];
 mock.module('../../../utils/ai-client', () => ({
   getDefaultProvider: async () => 'anthropic',
   getDefaultModel: async () => 'judge-model',
-  sendAIMessage: async (opts: { messages: { content: string }[] }) => {
+  sendAIMessage: async (opts: { messages: { content: string }[]; caller?: string }) => {
     sent.push(opts.messages[0].content);
+    callers.push(opts.caller);
     return reply();
   },
 }));
@@ -35,6 +37,15 @@ const input = {
 
 beforeEach(() => {
   sent.length = 0;
+  callers.length = 0;
+});
+
+describe('judgePurposeDefect caller', () => {
+  test('sendAIMessage に caller として plan-growth を渡す', async () => {
+    reply = async () => ({ content: '{"verdict":"not_purpose_defect","reason":"r"}' });
+    await judgePurposeDefect(input);
+    expect(callers).toEqual(['plan-growth']);
+  });
 });
 
 describe('judgePurposeDefect', () => {

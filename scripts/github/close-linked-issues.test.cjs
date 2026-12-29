@@ -238,3 +238,10 @@ test('a non-transient error is not retried, and the last transient error surface
   assert.throws(() => retryingGh(alwaysDown, { attempts: 3, wait: () => {} })([]), /502/);
   assert.equal(calls, 3);
 });
+
+test('a command answer larger than the 1 MB spawn default is read whole (sweep reads 14 days of PR bodies)', () => {
+  const { runCommand } = require('./close-linked-issues.cjs');
+  const size = 3 * 1024 * 1024;
+  const out = runCommand(process.execPath, ['-e', `process.stdout.write('x'.repeat(${size}))`]);
+  assert.equal(out.length, size);
+});

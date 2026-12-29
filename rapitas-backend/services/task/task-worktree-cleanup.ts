@@ -21,25 +21,62 @@ import { resolveWorktreeBaseDir } from '../agents/orchestrator/git-operations/co
 const logger = createLogger('task-worktree-cleanup');
 
 /**
+ * Read which worktrees a task left behind, and return the function that removes them.
+ *
+ * Split in two because a deletion that runs in a transaction cannot remove
+ * directories until it has committed, yet by then the task row, its sessions
+ * and their paths are gone. The reads happen before, the removal after.
+ *
+ * Never throws; the returned function never throws either.
+ *
+ * @param taskId - The task about to be deleted / これから削除するタスク
+ * @param db - Client to read with; a transaction client reads the same snapshot the delete sees / 読み取りに使うクライアント
+ * @returns Removes the worktrees when called / 呼ぶと掃除を実行する関数
+ */
+export async function planTaskWorktreeCleanup(
+  taskId: number,
+  db: Pick<typeof prisma, 'task' | 'agentSession'> = prisma,
+): Promise<() => Promise<void>> {
+  try {
+    const task = await db.task.findUnique({
+      where: { id: taskId },
+      select: { workingDirectory: true, theme: { select: { workingDirectory: true } } },
+    });
+    if (!task) return async () => {};
+
+    const sessionsWithWorktrees = await db.agentSession.findMany({
+      where: { worktreePath: { not: null }, config: { taskId } },
+      select: { id: true, worktreePath: true },
+    });
+    const dirs = [task.workingDirectory || task.theme?.workingDirectory, getProjectRoot()];
+    return () => removeTaskWorktrees(taskId, sessionsWithWorktrees, dirs);
+  } catch (cleanupError) {
+    logger.warn(
+      { err: cleanupError },
+      `[tasks] Failed to clean up worktrees for task ${taskId}, proceeding with deletion`,
+    );
+    return async () => {};
+  }
+}
+
+/**
  * Remove every worktree recorded against a task's agent sessions.
  *
  * @param taskId - The task about to be deleted / これから削除するタスク
  */
 export async function cleanUpTaskWorktrees(taskId: number): Promise<void> {
+  await (
+    await planTaskWorktreeCleanup(taskId)
+  )();
+}
+
+/** Remove the given sessions' worktrees; never throws. */
+async function removeTaskWorktrees(
+  taskId: number,
+  sessionsWithWorktrees: { id: number; worktreePath: string | null }[],
+  dirs: (string | null | undefined)[],
+): Promise<void> {
   try {
-    const task = await prisma.task.findUnique({
-      where: { id: taskId },
-      select: { workingDirectory: true, theme: { select: { workingDirectory: true } } },
-    });
-    if (!task) return;
-
-    const sessionsWithWorktrees = await prisma.agentSession.findMany({
-      where: { worktreePath: { not: null }, config: { taskId } },
-      select: { id: true, worktreePath: true },
-    });
-
-    const dirs = [task.workingDirectory || task.theme?.workingDirectory, getProjectRoot()];
-
     // NOTE: Several AgentSession rows for one task can share a worktree
     // directory (retries, self-repair bounces), so group by path before
     // calling removeWorktree — tearing the same directory down once per

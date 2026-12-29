@@ -45,6 +45,8 @@ export interface CiDeps {
   workingDirectory: (taskId: number) => Promise<string | null>;
   blocking: () => Set<string> | null;
   readChecks: (cwd: string, prNumber: number) => Promise<PrCheck[] | null>;
+  /** Required checks of the PR's own repository; defaults to gh. / リポジトリの必須の検査 */
+  readRequired?: (cwd: string, prNumber: number) => Promise<string[] | null>;
 }
 
 const runGh: GhRunner = async (args) => {
@@ -211,8 +213,14 @@ export async function readPullRequestCiStatus(
     const checks = await deps.readChecks(cwd, prNumber);
     if (checks === null) return 'unknown';
     if (checks.length === 0) return 'no_checks';
-    const blocking = deps.blocking();
-    return blocking ? evaluateAutoMergeChecks(checks, blocking) : 'unknown';
+    const { resolveGatingNames } = await import('../auto-merge/project-checks');
+    const gating = await resolveGatingNames(
+      { cwd, prNumber },
+      checks,
+      deps.blocking(),
+      deps.readRequired,
+    );
+    return gating ? evaluateAutoMergeChecks(checks, gating) : 'unknown';
   };
   const deadline = new Promise<CiStatus>((resolve) => {
     timer = setTimeout(() => resolve('unknown'), timeoutMs);

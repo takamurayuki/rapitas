@@ -12,6 +12,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   createFakeDb,
+  questionMd,
   seedWaitingTask,
   type FakeDb,
 } from '../question-timeout/question-timeout.test-helpers';
@@ -262,5 +263,134 @@ describe('one-mock check question — timeout', () => {
     const decision = classifyStaleQuestion(classifyInput(content));
     expect(performance.now() - started).toBeLessThan(1000);
     expect(decision.action).not.toBe('adopt');
+  });
+});
+
+// #2258: a task that changes a screen never has a design question adopted by the timeout.
+const designQuestion = questionMd({
+  id: 'd1',
+  summary: '下書きカードの構成（モックでユーザーが選ぶ。自動採用しない）',
+});
+const researchMd = (changesScreen: boolean) =>
+  '```json task-fit\n' +
+  JSON.stringify({ plannedFiles: ['rapitas-frontend/src/a.tsx'], changesScreen }) +
+  '\n```';
+
+function seedDesign(changesScreen: boolean | null, content = designQuestion) {
+  seed(content);
+  db.transitions[0].cause = 'criteria_review_question';
+  if (changesScreen === null) return;
+  db.files.push({
+    taskId: 1,
+    fileType: 'research',
+    content: researchMd(changesScreen),
+    updatedAt: new Date(T0),
+  });
+}
+
+function addTransition(cause: string, metadata: unknown) {
+  db.transitions.push({
+    id: 500,
+    taskId: 1,
+    fromStatus: 'research_done',
+    toStatus: 'research_done',
+    actor: 'system',
+    cause,
+    metadata: JSON.stringify(metadata),
+    createdAt: new Date(T0 - MIN),
+  });
+}
+
+const causeCount = (cause: string) => db.transitions.filter((t) => t.cause === cause).length;
+
+describe('screen-changing task — timeout (#2258)', () => {
+  it('screen task: a recommended design question is not adopted', async () => {
+    seedDesign(true);
+    const first = await run(16);
+    expect(first.autoAnswered).toBe(0);
+    expect(first.notified).toBe(1);
+    expect((await run(240)).notified).toBe(0);
+    expect(applyMock).not.toHaveBeenCalled();
+    expect(causeCount('question_auto_adopted')).toBe(0);
+    expect(causeCount('question_timeout_notified')).toBe(1);
+  });
+
+  it('non-screen task: the same question is still adopted', async () => {
+    seedDesign(false);
+    expect((await run(16)).autoAnswered).toBe(1);
+    expect(causeCount('question_auto_adopted')).toBe(1);
+  });
+
+  it('screen task: the mock question stays unadopted', async () => {
+    seedDesign(true, questions.ready);
+    db.transitions[0].cause = 'screen_mock_question';
+    expect((await run(16)).autoAnswered).toBe(0);
+    expect(applyMock).not.toHaveBeenCalled();
+    expect(causeCount('question_auto_adopted')).toBe(0);
+  });
+
+  it('screen task: the visual direction question still notifies', async () => {
+    seedDesign(true);
+    db.transitions[0].cause = 'visual_direction_question';
+    const result = await run(16);
+    expect(result.notified).toBe(1);
+    expect(result.autoAnswered).toBe(0);
+    expect(applyMock).not.toHaveBeenCalled();
+  });
+
+  it('a chosen mock counts as a screen task', async () => {
+    seedDesign(null);
+    addTransition('screen_mock_chosen', {});
+    const result = await run(16);
+    expect(result.notified).toBe(1);
+    expect(result.autoAnswered).toBe(0);
+  });
+
+  it('a split that kept no screen file is adopted', async () => {
+    seedDesign(true);
+    addTransition('task_fit_split_applied', {
+      kept: { files: ['rapitas-backend/services/a.ts'] },
+    });
+    expect((await run(16)).autoAnswered).toBe(1);
+  });
+
+  it('no research and no chosen mock: the question is still adopted', async () => {
+    seedDesign(null);
+    expect((await run(16)).autoAnswered).toBe(1);
+  });
+
+  it('a split that kept a screen file is not adopted', async () => {
+    seedDesign(true);
+    addTransition('task_fit_split_applied', {
+      kept: { files: ['rapitas-frontend/src/a.tsx'] },
+    });
+    const result = await run(16);
+    expect(result.notified).toBe(1);
+    expect(result.autoAnswered).toBe(0);
+  });
+
+  it('a screen task question without a recommendation is still held', async () => {
+    seedDesign(
+      true,
+      questionMd({ id: 'd1', recommended: undefined, recommendedReason: undefined }),
+    );
+    const result = await run(16);
+    expect(result.held).toBe(1);
+    expect(result.notified).toBe(0);
+  });
+
+  it('a failed research read neither adopts nor notifies', async () => {
+    seedDesign(true);
+    const read = db.workflowFile.findFirst;
+    db.workflowFile.findFirst = async (args) => {
+      if (args.where.fileType === 'research') throw new Error('research read failed');
+      return read(args);
+    };
+    const result = await run(16);
+    expect(result.skipped).toBe(1);
+    expect(result.autoAnswered).toBe(0);
+    expect(result.notified).toBe(0);
+    expect(applyMock).not.toHaveBeenCalled();
+    expect(causeCount('question_timeout_notified')).toBe(0);
   });
 });

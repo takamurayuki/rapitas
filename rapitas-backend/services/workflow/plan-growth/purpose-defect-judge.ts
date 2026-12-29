@@ -6,6 +6,7 @@
  * growth allowed without a person (task 1622). Anything it cannot judge is
  * `unknown`, which the gate carves out.
  */
+import { AI_CALLER } from '../../../utils/ai-client/ai-call-log';
 import { createLogger } from '../../../config/logger';
 
 const log = createLogger('purpose-defect-judge');
@@ -113,6 +114,7 @@ export async function judgePurposeDefect(
         await import('../../../utils/ai-client');
       const provider = await getDefaultProvider();
       return sendAIMessage({
+        caller: AI_CALLER.planGrowth,
         provider,
         model: await getDefaultModel(provider),
         messages: [{ role: 'user', content: buildPurposeDefectMessage(input) }],

@@ -256,3 +256,62 @@ describe('buildImplementerConstraints commit-after-ready rule', () => {
     expect(text).toContain('after `ready:true`, neither edit nor commit');
   });
 });
+
+// Task 2153: the self-verification wait is one GET with `waitSeconds`, not a
+// 10-second sleep per turn. The ask-rapi wait is a different window and keeps
+// its own wording, so only the self-verification lines are inspected.
+describe('implementer constraints use waitSeconds in ja and en', () => {
+  const selfVerifyLines = (text: string, language: 'ja' | 'en') =>
+    text
+      .split('\n')
+      .filter((line) =>
+        language === 'ja'
+          ? line.includes('run-verification') || line.includes('自己検証の結果は表で待つ')
+          : line.includes('run-verification') || line.includes('Wait for the self-verification'),
+      )
+      .join('\n');
+
+  test.each(['ja', 'en'] as const)('%s: no sleep 10 loop, waitSeconds GET instead', (l) => {
+    const text = buildImplementerConstraints(2153, l);
+    const lines = selfVerifyLines(text, l);
+    expect(lines).not.toMatch(/sleep 10/i);
+    expect(lines).not.toMatch(l === 'ja' ? /10秒|90回/ : /10 seconds|90 times|90 polls/);
+    expect(lines).toContain('waitSeconds=90');
+    expect(lines).toContain('--max-time 110');
+    expect(lines).toContain('<pollUrl>?waitSeconds=90');
+  });
+
+  test.each(['ja', 'en'] as const)('%s: keeps 900 seconds and the no-POST-resend rule', (l) => {
+    const lines = selfVerifyLines(buildImplementerConstraints(2153, l), l);
+    expect(lines).toContain(l === 'ja' ? '900秒' : '900 seconds');
+    expect(lines).toContain(l === 'ja' ? '再送は禁止' : 'do NOT re-send the POST');
+    expect(lines).toContain(l === 'ja' ? '時間切れで中断' : 'cut off by a timeout');
+  });
+
+  test.each(['ja', 'en'] as const)('%s: leaves the ask-rapi 10-second wait alone', (l) => {
+    const text = buildImplementerConstraints(2153, l);
+    const askRapi = text.split('\n').filter((line) => line.includes('pollUrl>`'));
+    expect(askRapi.join('\n')).toContain(l === 'ja' ? '10秒の sleep' : 'sleeps 10 seconds');
+  });
+});
+
+// Task 2195: an implementer redirected the poll result to `../../.wf-v2.json` and the primary
+// guard denied it. The poll answer is read from stdout, so no output file is needed.
+describe('buildImplementerConstraints result retrieval output (task 2195)', () => {
+  test('constraints prompt ja and en both prefer stdout and forbid parent-relative output paths', () => {
+    for (const l of ['ja', 'en'] as const) {
+      const text = buildImplementerConstraints(2195, l);
+      expect(text).toContain('.wf-verify-<runId>.json');
+      expect(text).not.toMatch(/>\s*\.\.\//);
+      expect(text).not.toContain('ローカルファイルを作る場合');
+      expect(text).not.toContain('If you keep a local file');
+    }
+    expect(buildImplementerConstraints(2195, 'ja')).toContain('標準出力');
+    expect(buildImplementerConstraints(2195, 'en')).toContain('stdout');
+  });
+
+  test('POST re-send prohibition is kept', () => {
+    expect(buildImplementerConstraints(2195, 'ja')).toContain('POSTで繰り返し送る行為');
+    expect(buildImplementerConstraints(2195, 'en')).toContain('Repeatedly POSTing');
+  });
+});

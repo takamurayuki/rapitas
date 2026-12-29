@@ -23,7 +23,7 @@ export function buildWorkflowDisabledSection(taskId: number): string {
 2. 実装方針が複数考えられる場合も、計画書(plan.md)は作らず、そのままコードを実装してください。
 3. 実装後、**自分でlintとテストを実行**し、変更をコミットしてください。
 4. 自己検証を起動します: \`curl -s --max-time 30 -X POST http://127.0.0.1:3001/workflow/tasks/${taskId}/run-verification\`
-5. 応答の \`pollUrl\` を \`GET http://127.0.0.1:3001<pollUrl>\` で、\`status\` が \`completed\` になるまで10秒おきに取得します。POST は繰り返さないでください。**自己検証の実行中はコードを書き換えないでください。**
+5. 応答の \`pollUrl\` を、\`curl -s --max-time 110 "http://127.0.0.1:3001<pollUrl>?waitSeconds=90"\` の1回のコマンドで取得します。サーバーが終わるまで最大90秒待って答えるので、\`status\` が \`running\` ならもう一度同じ GET を呼び、\`completed\` になるまで繰り返します（待ちの合計は最大900秒）。コマンドが時間切れで中断されても POST は送らず、同じ GET を呼んでください。POST は繰り返さないでください。**自己検証の実行中はコードを書き換えないでください。**
 6. 最後の GET 応答の \`claimTemplate\` を、verify.md の \`# 検証レポート\` の見出しの後に貼ります（見出しより前に置くと切り落とされます）。\`claimTemplate\` が \`null\` なら \`claimTemplateReason\` を読み、原因を直して自己検証をやり直してください。
 7. verify.md を作業ディレクトリの \`.wf-verify.md\` に UTF-8 で書き、以下のAPIで保存してから終了してください:
 

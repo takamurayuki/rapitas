@@ -12,6 +12,7 @@
  * | whole_suite | #1498, #1542 | narrowed to the tests the change touches |
  * | no_unchanged_route | #1244 stopped after 6 repairs | the "nothing to change" ending added |
  * | unquoted_test_names | #1724 ran no test | each listed test file name backticked |
+ * | prior_artifact | 9 times in 14 days (2026-12-08 to 12-22) | "research.md か verify.md に" — verify.md added beside the earlier artifact |
  *
  * Pure. Not responsible for writing the result (`intake-criteria-check.ts`).
  */
@@ -23,6 +24,7 @@ import {
   CHECK_CLAUSE_MARKER,
   QUOTED,
 } from '../assistant/criteria-rules';
+import { rewritePriorArtifact } from './prior-artifact-rule';
 
 // NOTE: Removed the move to a "handoff" section (HANDOFF_CRITERION, handoffs,
 // withHandoff): it silently dropped the core criteria of 1599 and 1600.
@@ -50,7 +52,12 @@ const NAMES_A_TEST =
 
 /** One rewrite, for the record and the person. */
 export interface CriteriaFix {
-  rule: 'unreachable' | 'whole_suite' | 'no_unchanged_route' | 'unquoted_test_names';
+  rule:
+    | 'unreachable'
+    | 'whole_suite'
+    | 'no_unchanged_route'
+    | 'unquoted_test_names'
+    | 'prior_artifact';
   before: string | null;
   after: string | null;
 }
@@ -244,6 +251,11 @@ export function autoFixCriteria(spec: AutoFixInput): AutoFixResult {
       const before = next;
       next = `${before}${reachableCheckClause(text)}`;
       changes.push({ rule: 'unreachable', before, after: next });
+    }
+    const rewritten = rewritePriorArtifact(next);
+    if (rewritten !== next) {
+      changes.push({ rule: 'prior_artifact', before: next, after: rewritten });
+      next = rewritten;
     }
     const quoted = quoteListedTestNames(next, spec.scanNamedTests);
     if (quoted !== next) {

@@ -118,12 +118,15 @@ export function buildPrismaOperationGuidance(language: 'ja' | 'en'): string {
         '- 実行前フックが `prisma generate` / `prisma db push` / `prisma migrate`（`db:prepare` 含む）を拒否した場合、または worktree の依存が共有リンクの場合は、これらを実行しないでください。連鎖コマンドは一部が該当するだけで全体が拒否されるため、分けて実行してください。\n' +
         '- `prisma validate` と `prisma format` は拒否されません。対象プロジェクト自身の規則が worktree でのスキーマ編集を許す場合を除き、worktree でスキーマや migration を作らないでください。\n' +
         '- 生成クライアントの内容を見たいときは、primary や `node_modules/.prisma` を読まず、`schema.prisma` 本体を読んでください。\n' +
-        '- 必要なスキーマ変更と migration の内容を verify に記録し、適用とクライアント再生成はメインチェックアウトでユーザーが行うものとしてください。'
+        '- 必要なスキーマ変更と migration の内容を verify に記録し、適用とクライアント再生成はメインチェックアウトでユーザーが行うものとしてください。\n' +
+        // NOTE: task 2225 was denied on `db:prepare:postgres-init` and then patched the generated SQL with the edit tool.
+        '- 例外（初期化SQLの再生成）: 対象リポジトリに `rapitas-backend/scripts/generate-sqlite-init-sql.cjs` と `generate-postgres-init-sql.cjs` がある場合、`src/generated/*-init-sql.ts` の再生成は `db:prepare:*` ではなく、`rapitas-backend` で `node scripts/generate-sqlite-init-sql.cjs` と `node scripts/generate-postgres-init-sql.cjs` を直接実行してください。`prisma generate` と `db push` を含まないため、禁じられた再試行にはあたりません。生成ファイルは編集ツールで書き換えず、失敗した場合はエラーを verify に記録してください。'
     : '\n\n## When a prisma operation is rejected\n' +
         '- If the pre-execution hook rejects `prisma generate` / `prisma db push` / `prisma migrate` (including `db:prepare`), or the worktree dependencies are a shared link, do not run them. A chained command is rejected as a whole when any part matches, so run the parts separately.\n' +
         '- `prisma validate` and `prisma format` are not rejected. Do not edit the Prisma schema or create migrations in the worktree unless the target project own rules allow it.\n' +
         '- To inspect the generated client, read `schema.prisma` itself, not the primary checkout or `node_modules/.prisma`.\n' +
-        '- Record the needed schema change and migration in verify; applying it and regenerating the client is left to the user in the main checkout.';
+        '- Record the needed schema change and migration in verify; applying it and regenerating the client is left to the user in the main checkout.\n' +
+        '- Exception (regenerating init SQL): If the target repository has `rapitas-backend/scripts/generate-sqlite-init-sql.cjs` and `generate-postgres-init-sql.cjs`, regenerate `src/generated/*-init-sql.ts` not with `db:prepare:*` but by running `node scripts/generate-sqlite-init-sql.cjs` and `node scripts/generate-postgres-init-sql.cjs` directly in `rapitas-backend`. They run no `prisma generate` or `db push`, so this is not a forbidden retry. Do not change the generated files with the edit tool; if a script fails, record the error in verify.';
 }
 
 /**

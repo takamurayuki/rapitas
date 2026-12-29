@@ -56,6 +56,12 @@ function resolveExecOutcome(outcome: ExecOutcome): string {
   return outcome;
 }
 
+// NOTE: Takes the outcome as a parameter so CodeQL does not infer the module-level
+// `let`'s string initializer as the operand type of `instanceof` (js/implicit-operand-conversion).
+function stdoutOf(outcome: ExecOutcome): string | null {
+  return outcome instanceof Error ? null : outcome;
+}
+
 /**
  * The snapshot now carries Win32_Process.Name, and only agent executables may be
  * killed (safe-kill-targets). Fixtures name every PID the fake tasklist reports as
@@ -70,10 +76,11 @@ function namedSnapshot(raw: string): string {
     return raw;
   }
   const seen = new Set(rows.map((r) => r.ProcessId));
+  const tasklistStdout = stdoutOf(tasklistOutcome);
   const alive =
-    tasklistOutcome instanceof Error
+    tasklistStdout === null
       ? []
-      : [...tasklistOutcome.matchAll(/node\.exe\s+(\d+)/g)].map((m) => Number(m[1]));
+      : [...tasklistStdout.matchAll(/node\.exe\s+(\d+)/g)].map((m) => Number(m[1]));
   for (const pid of alive) {
     if (!seen.has(pid)) rows.push({ ProcessId: pid, ParentProcessId: 0, CommandLine: 'node' });
   }
@@ -94,8 +101,10 @@ mock.module('child_process', () => ({
 }));
 // Liveness is now checked in-process (utils/common/pid-alive); keep the tasklist script as its source.
 mock.module('../../utils/common/pid-alive', () => ({
-  isPidAlive: (pid: number) =>
-    !(tasklistOutcome instanceof Error) && tasklistOutcome.includes(String(pid)),
+  isPidAlive: (pid: number) => {
+    const stdout = stdoutOf(tasklistOutcome);
+    return stdout !== null && stdout.includes(String(pid));
+  },
 }));
 
 const infoMock = mock((..._args: unknown[]) => {});
@@ -188,6 +197,15 @@ describe('countLiveTrackedProcesses', () => {
     // The dead 300 file self-heals (removed) so it can never pin the count.
     expect(unlinkSyncMock).toHaveBeenCalledWith(join(PID_DIR, 'cli-agent-300.pid'));
     expect(unlinkSyncMock).toHaveBeenCalledTimes(1);
+
+    // Boundary: an Error or empty tasklist result must never count a PID as alive.
+    expect(stdoutOf(new Error('tasklist failed'))).toBeNull();
+    expect(stdoutOf('')).toBe('');
+    expect(stdoutOf('node.exe 7 Console')).toBe('node.exe 7 Console');
+    for (const outcome of [new Error('tasklist failed (exit 1)'), '']) {
+      tasklistOutcome = outcome;
+      expect(countLiveTrackedProcesses('cli-agent')).toBe(0);
+    }
   });
 
   test('removes unparsable PID files without counting them', () => {

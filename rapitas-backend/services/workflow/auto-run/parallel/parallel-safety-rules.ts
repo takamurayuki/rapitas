@@ -22,6 +22,7 @@ import {
   globHits,
   globToSuffixRegex,
   isAppendOnlyManifest,
+  isGeneratedMessageBundle,
   normPath as norm,
   patternsCannotMeet,
   type ConflictProneScope,
@@ -162,10 +163,14 @@ export function blockingConflictProneHits(a: PlanFileSet, b: PlanFileSet): Confl
  * @returns Overlapping entries / 重なり
  */
 export function overlappingEntries(a: PlanFileSet, b: PlanFileSet): string[] {
-  const out = new Set<string>(overlappingFiles(a.files, b.files));
+  // NOTE: Dropped here rather than in overlappingFiles, which the open-PR overlap guard shares.
+  const sourcesOf = (set: PlanFileSet) => set.files.filter((f) => !isGeneratedMessageBundle(f));
+  const aFiles = sourcesOf(a);
+  const bFiles = sourcesOf(b);
+  const out = new Set<string>(overlappingFiles(aFiles, bFiles));
   for (const [pats, files] of [
-    [a.patterns, b.files],
-    [b.patterns, a.files],
+    [a.patterns, bFiles],
+    [b.patterns, aFiles],
   ] as const) {
     for (const p of pats) {
       // NOTE: A pattern such as `scripts/*.txt` also reaches the gate lists; they stay out (task 1812).

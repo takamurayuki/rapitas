@@ -7,7 +7,14 @@
  * the mobile app answers the same sentence (asked 2026-11-14).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, configure } from '@testing-library/react';
+
+// NOTE: her reply's words appear only once the Markdown renderer has loaded
+// (next/dynamic). Its first load under a parallel run took longer than the 1 s
+// default wait, and the line read as empty (task 2255). What is waited for is
+// unchanged.
+configure({ asyncUtilTimeout: 5000 });
+vi.setConfig({ testTimeout: 20000 });
 
 let pathname = '/dashboard';
 let search = '';

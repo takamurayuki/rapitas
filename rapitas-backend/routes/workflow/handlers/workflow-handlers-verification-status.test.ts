@@ -298,3 +298,165 @@ describe('completed carries a prefilled claim template (task 1794)', () => {
     expect(getJobByRunIdMock).toHaveBeenLastCalledWith(7, 'r-t');
   });
 });
+
+// Task 2153: GET ?waitSeconds=N holds the answer until the job ends, so the
+// agent spends one turn per wait instead of one per 10 seconds.
+describe('waitSeconds (task 2153)', () => {
+  const startedAt = '2026-12-21T00:00:00.000Z';
+  const runningJob = { runId: 'w1', taskId: 7, status: 'running' as const, startedAt };
+  const completedJob = {
+    ...runningJob,
+    status: 'completed' as const,
+    ok: true,
+    finishedAt: '2026-12-21T00:01:00.000Z',
+  };
+
+  function clock() {
+    let t = 0;
+    return {
+      now: () => t,
+      sleep: async (ms: number) => {
+        t += ms;
+      },
+      elapsed: () => t,
+    };
+  }
+  const withQuery = (taskId: string, runId: string, waitSeconds?: string | string[]) => ({
+    ...statusCtx(taskId, runId),
+    query: waitSeconds === undefined ? {} : { waitSeconds },
+  });
+
+  /** The job reads as running for the first `n` lookups, then as `final`. */
+  function endsAfter(n: number, final: VerificationJobRecord) {
+    let calls = 0;
+    getJobByRunIdMock.mockImplementation(async () => (++calls > n ? final : runningJob));
+    return () => calls;
+  }
+
+  it('returns immediately when waitSeconds is absent', async () => {
+    getJobByRunIdMock.mockImplementation(async () => runningJob);
+    const c = clock();
+    const res = await handleRunVerificationStatus(withQuery('7', 'w1'), c);
+    expect(res).toMatchObject({ status: 'running' });
+    expect(c.elapsed()).toBe(0);
+    expect(getJobByRunIdMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns completed before the deadline when the job finishes while waiting', async () => {
+    endsAfter(3, completedJob);
+    const c = clock();
+    const res = await handleRunVerificationStatus(withQuery('7', 'w1', '90'), c);
+    expect(res).toMatchObject({ status: 'completed', ok: true, success: true });
+    expect(c.elapsed()).toBeLessThan(90_000);
+    expect(c.elapsed()).toBe(3000);
+  });
+
+  it('returns failed and interrupted as soon as they appear', async () => {
+    for (const status of ['failed', 'interrupted'] as const) {
+      endsAfter(1, { ...runningJob, status });
+      const c = clock();
+      const res = await handleRunVerificationStatus(withQuery('7', 'w1', '60'), c);
+      expect(res).toMatchObject({ status });
+      expect(c.elapsed()).toBe(1000);
+    }
+  });
+
+  it('returns running after the deadline, in the same shape as without waiting', async () => {
+    getJobByRunIdMock.mockImplementation(async () => runningJob);
+    const c = clock();
+    const waited = await handleRunVerificationStatus(withQuery('7', 'w1', '4'), c);
+    const plain = await handleRunVerificationStatus(statusCtx('7', 'w1'));
+    expect(c.elapsed()).toBe(4000);
+    expect(waited).toEqual(plain);
+  });
+
+  it('does not sleep when the job already ended', async () => {
+    getJobByRunIdMock.mockImplementation(async () => completedJob);
+    const c = clock();
+    const res = await handleRunVerificationStatus(withQuery('7', 'w1', '90'), c);
+    expect(res).toMatchObject({ status: 'completed' });
+    expect(c.elapsed()).toBe(0);
+  });
+
+  it('clamps values above 100 and ignores 0, negative and non-numeric values', async () => {
+    getJobByRunIdMock.mockImplementation(async () => runningJob);
+    const big = clock();
+    await handleRunVerificationStatus(withQuery('7', 'w1', '101'), big);
+    expect(big.elapsed()).toBe(100_000);
+    for (const raw of ['0', '-3', 'abc', '']) {
+      const c = clock();
+      await handleRunVerificationStatus(withQuery('7', 'w1', raw), c);
+      expect(c.elapsed()).toBe(0);
+    }
+  });
+
+  it('returns 404 without waiting for an unknown runId', async () => {
+    const c = clock();
+    const ctx = withQuery('7', 'nope', '90');
+    const res = await handleRunVerificationStatus(ctx, c);
+    expect(ctx.set.status).toBe(404);
+    expect(res).toMatchObject({ success: false });
+    expect(c.elapsed()).toBe(0);
+  });
+
+  it('returns 500 when a poll fails', async () => {
+    let calls = 0;
+    getJobByRunIdMock.mockImplementation(async () => {
+      if (++calls > 1) throw new Error('db down');
+      return runningJob;
+    });
+    const ctx = withQuery('7', 'w1', '30');
+    const res = await handleRunVerificationStatus(ctx, clock());
+    expect(ctx.set.status).toBe(500);
+    expect(res).toMatchObject({ success: false });
+  });
+
+  it('latest waits for the run it started with, not a newer one', async () => {
+    getLatestJobMock.mockImplementation(async () => runningJob);
+    let calls = 0;
+    getJobByRunIdMock.mockImplementation(async (_t, runId) => {
+      calls++;
+      return runId === 'w1' && calls >= 2 ? completedJob : runningJob;
+    });
+    const c = clock();
+    const ctx = { ...latestCtx('7'), query: { waitSeconds: '30' } };
+    const res = await handleRunVerificationLatest(ctx, c);
+    expect(res).toMatchObject({ runId: 'w1', status: 'completed' });
+    expect(getLatestJobMock).toHaveBeenCalledTimes(1);
+    expect(getJobByRunIdMock).toHaveBeenCalledWith(7, 'w1');
+  });
+
+  it('latest returns running after the deadline and 404 without waiting when empty', async () => {
+    getLatestJobMock.mockImplementation(async () => runningJob);
+    getJobByRunIdMock.mockImplementation(async () => runningJob);
+    const c = clock();
+    const res = await handleRunVerificationLatest(
+      { ...latestCtx('7'), query: { waitSeconds: '3' } },
+      c,
+    );
+    expect(res).toMatchObject({ status: 'running' });
+    expect(c.elapsed()).toBe(3000);
+
+    getLatestJobMock.mockImplementation(async () => null);
+    const c2 = clock();
+    const ctx = { ...latestCtx('7'), query: { waitSeconds: '3' } };
+    await handleRunVerificationLatest(ctx, c2);
+    expect(ctx.set.status).toBe(404);
+    expect(c2.elapsed()).toBe(0);
+  });
+
+  it('status handler waits through the route handler entry', async () => {
+    getLatestJobMock.mockImplementation(async () => runningJob);
+    endsAfter(2, completedJob);
+    const c = clock();
+    const res = await handleRunVerificationStatus(withQuery('7', 'latest', '30'), c);
+    expect(res).toMatchObject({ status: 'completed' });
+  });
+
+  it('a repeated waitSeconds uses the first value', async () => {
+    getJobByRunIdMock.mockImplementation(async () => runningJob);
+    const c = clock();
+    await handleRunVerificationStatus(withQuery('7', 'w1', ['2', '50']), c);
+    expect(c.elapsed()).toBe(2000);
+  });
+});

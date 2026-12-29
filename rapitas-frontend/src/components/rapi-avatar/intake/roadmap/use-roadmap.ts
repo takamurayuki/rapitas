@@ -21,6 +21,7 @@ import { API_BASE_URL } from '@/utils/api';
 import { createLogger } from '@/lib/logger';
 import { composeRoadmapNote, roadmapNoteLinks, saveRoadmapNote } from './roadmap-note';
 import { postRoadmapCommit } from './roadmap-commit-request';
+import { attachNote } from './roadmap-attach-note';
 import type {
   Committed,
   Decision,
@@ -69,6 +70,8 @@ export function useRoadmap(handedOver?: string) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [asked, setAsked] = useState<Question[]>([]);
+  /** How many of `asked` have already been sent, so they stay answered. */
+  const [settled, setSettled] = useState(0);
   const [drafting, setDrafting] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [committed, setCommitted] = useState<Committed | null>(null);
@@ -101,17 +104,21 @@ export function useRoadmap(handedOver?: string) {
         return;
       }
       setDraft(data.draft);
-      // Only the round that asks sets these; the final round returns no
-      // questions and must not wipe what was answered.
-      if (data.draft.questions.length > 0) {
-        setAsked(data.draft.questions);
+      // A round with no questions must not wipe what was answered, and one
+      // that asks after answers were sent adds to them.
+      const { questions } = data.draft;
+      if (questions.length > 0) {
+        const sent = decisions?.length ?? 0;
+        setSettled(sent);
+        setAsked((prev) => [...prev.slice(0, sent), ...questions]);
         // Start each question on its recommendation: she has said which she
         // would pick and why, and leaving them blank makes the reader redo
         // that reasoning before they can disagree with it.
-        setAnswers(
-          Object.fromEntries(
-            data.draft.questions.map((q, i) => [i, q.recommended ?? q.options[0] ?? '']),
-          ),
+        setAnswers((prev) =>
+          Object.fromEntries([
+            ...Array.from({ length: sent }, (_, i) => [i, prev[i]]),
+            ...questions.map((q, i) => [sent + i, q.recommended ?? q.options[0] ?? '']),
+          ]),
         );
       }
     } catch (err) {
@@ -204,41 +211,6 @@ export function useRoadmap(handedOver?: string) {
     }
   };
 
-  /**
-   * Hang the note off every task, both ways.
-   *
-   * The note lists the tasks, but from inside a task the note was invisible:
-   * nothing in the description pointed back at the reasoning. The chip shape
-   * is the app's own — `NoteLinksSection` offers it for pasting — and it
-   * opens the task's split view with the note beside it.
-   *
-   * Best-effort on purpose. The tasks and the note already exist by now, so
-   * a failed description update is a missing shortcut, not a failed roadmap;
-   * reporting it as one would send the user looking for something to redo.
-   *
-   * @param noteId - The note just written / 書いたノートのID
-   * @param plan - The approved plan, for each step's own text / 承認された計画
-   * @param made - What was created / 作成結果
-   */
-  const attachNote = async (noteId: string, plan: Draft, made: Committed) => {
-    for (const [index, taskId] of made.taskIds.entries()) {
-      const step = plan.steps[index];
-      const reference = `参考: [${plan.goal}](/rapitas-note/${taskId}/${noteId})`;
-      try {
-        const res = await fetch(`${API_BASE_URL}/tasks/${taskId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            description: [step?.description, reference].filter(Boolean).join('\n\n'),
-          }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      } catch (err) {
-        logger.warn({ err, taskId }, 'could not point the task at the note');
-      }
-    }
-  };
-
   const commit = async () => {
     if (!draft || committing) return;
     setCommitting(true);
@@ -274,6 +246,7 @@ export function useRoadmap(handedOver?: string) {
   return {
     draft,
     asked,
+    settled,
     answers,
     setAnswers,
     drafting,

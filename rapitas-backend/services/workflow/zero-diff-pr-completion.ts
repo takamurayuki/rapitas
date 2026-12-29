@@ -2,10 +2,8 @@
 import { realpath } from 'node:fs/promises';
 import { prisma } from '../../config';
 import type { CompletionReviewReceipt } from './requirement-replan-commit';
+import { OID, PR_FIELDS, readConfirmedPr } from './zero-diff-pr-state';
 
-const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
-const PR_FIELDS = 'number,state,mergedAt,mergeable,mergeStateStatus,headRefOid';
-const NON_CONFLICTING = new Set(['CLEAN', 'HAS_HOOKS', 'BLOCKED', 'BEHIND', 'UNSTABLE']);
 const UNCONFIRMED = 'zero_diff_pr_unconfirmed';
 
 type Worktree = {
@@ -99,6 +97,9 @@ const defaults = {
       reason,
       workflowStatus,
     ),
+  sleep: ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms))) as (
+    ms: number,
+  ) => Promise<unknown>,
 };
 
 export type ZeroDiffDependencies = typeof defaults;
@@ -158,43 +159,6 @@ export async function inspectZeroDiffTarget(
   }
 }
 
-type PrEvidence = {
-  state: 'OPEN' | 'MERGED';
-  mergedAt: string | null;
-  mergeable: string;
-  mergeStateStatus: string;
-  headRefOid: string;
-};
-
-function parseConfirmedPr(raw: string, prNumber: number): PrEvidence | null {
-  const pr = JSON.parse(raw) as Record<string, unknown> | null;
-  if (
-    !pr ||
-    pr.number !== prNumber ||
-    typeof pr.headRefOid !== 'string' ||
-    !OID.test(pr.headRefOid) ||
-    typeof pr.mergeable !== 'string' ||
-    typeof pr.mergeStateStatus !== 'string'
-  )
-    return null;
-  const { state, mergedAt, mergeable, mergeStateStatus, headRefOid } = pr;
-  if (
-    state === 'MERGED' &&
-    typeof mergedAt === 'string' &&
-    /^\d{4}-\d{2}-\d{2}T/.test(mergedAt) &&
-    Number.isFinite(Date.parse(mergedAt))
-  )
-    return { state, mergedAt, mergeable, mergeStateStatus, headRefOid };
-  if (
-    state === 'OPEN' &&
-    mergedAt === null &&
-    mergeable === 'MERGEABLE' &&
-    NON_CONFLICTING.has(mergeStateStatus)
-  )
-    return { state, mergedAt, mergeable, mergeStateStatus, headRefOid };
-  return null;
-}
-
 export async function confirmZeroDiffPr(taskId: number, target: Worktree, deps = defaults) {
   let stage = 'repository';
   try {
@@ -205,12 +169,9 @@ export async function confirmZeroDiffPr(taskId: number, target: Worktree, deps =
     if (!repo) return unconfirmed(stage);
     const repository = `github.com/${toOwnerRepoString(repo)}`;
     stage = 'github';
-    const raw = await deps.gh(
-      ['pr', 'view', String(target.prNumber), '--repo', repository, '--json', PR_FIELDS],
-      target.path,
-    );
+    const args = ['pr', 'view', String(target.prNumber), '--repo', repository, '--json', PR_FIELDS];
+    const pr = await readConfirmedPr(() => deps.gh(args, target.path), target.prNumber, deps.sleep);
     const confirmedAt = new Date().toISOString();
-    const pr = parseConfirmedPr(raw, target.prNumber);
     if (!pr) return unconfirmed('pr_state');
 
     stage = 'worktree_recheck';

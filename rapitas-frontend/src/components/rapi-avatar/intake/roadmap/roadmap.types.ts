@@ -16,6 +16,8 @@ export interface Placement {
   id?: number;
   name?: string;
   reason?: string;
+  /** Themes only: the category it sits under, or the one to create. */
+  category?: { kind: 'existing' | 'new'; id?: number; name: string; icon?: string };
 }
 
 export interface Question {
@@ -25,9 +27,22 @@ export interface Question {
   recommendedReason?: string;
 }
 
+/** A book or site the plan studies with, and the page it was found on. */
+export interface StudyMaterial {
+  name: string;
+  kind: 'book' | 'site';
+  url: string;
+  reason: string;
+  /** How much there is; empty when not established. */
+  scope: string;
+}
+
 export interface Step {
   title: string;
   description: string;
+  acceptanceCriteria?: string[];
+  /** The study materials this step is about. */
+  materialNames?: string[];
   dueDate?: string;
   /** Index into `Draft.milestones` of the milestone (節目) this step builds towards. */
   milestoneIndex?: number;
@@ -55,6 +70,10 @@ export interface Draft {
   assumptions?: string[];
   /** What to weigh candidates on, when the goal is a choice. */
   comparisonAxes?: string[];
+  /** Materials of a certification plan; absent when none. */
+  studyMaterials?: StudyMaterial[];
+  /** Whether `deadline` rests on the officially confirmed sitting period. */
+  deadlineFromExam?: boolean;
 }
 
 /** One question and what the user picked, as the draft call wants it. */
@@ -101,4 +120,6 @@ export interface Committed {
   /** Milestones created under the project, in plan order. */
   milestoneIds?: number[];
   failedAfter: number | null;
+  /** The stored descriptions in `taskIds` order, when the server added materials. */
+  descriptions?: string[];
 }

@@ -2,8 +2,8 @@
  * ThemeForm
  *
  * Renders the create/edit form for a single theme: name, description, color,
- * icon picker, auto-run priority, category selector, and development-project
- * fields (delegated to DevProjectFields). Does not own any async logic.
+ * icon picker, auto-run priority, default goal, category selector, and
+ * development-project fields. Async work stays in the child fields and hooks.
  */
 import { Save, X, Search } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -12,6 +12,8 @@ import type { Category } from '@/types';
 import type { FormData } from '../_hooks/useThemesPage';
 import { DevProjectFields } from './dev-project-fields';
 import { ThemeAutoRunPriorityField } from './ThemeAutoRunPriorityField';
+import { ThemeCategoryField } from './ThemeCategoryField';
+import { ThemeGoalField } from './ThemeGoalField';
 
 type DirStatus = {
   checking: boolean;
@@ -203,57 +205,21 @@ export function ThemeForm({
           value={formData.autoRunPriority}
           onChange={(autoRunPriority) => setFormData({ ...formData, autoRunPriority })}
         />
+        <ThemeGoalField
+          value={formData.projectId}
+          onChange={(projectId) => setFormData({ ...formData, projectId })}
+        />
       </div>
 
       {/* Category selector — hidden while editing: the active category tab already shows it. */}
       {!isEdit && categories.length > 0 && (
-        <div className="border-t border-zinc-200 dark:border-zinc-700 pt-4 space-y-3">
-          <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-            {t('belongsToCategory')} <span className="text-red-500">*</span>
-          </label>
-          {selectedCategoryId !== null ? (
-            <div className="flex items-center gap-2">
-              {(() => {
-                const cat = categories.find((c) => c.id === formData.categoryId);
-                if (!cat) return null;
-                return (
-                  <span
-                    className="inline-flex items-center gap-2 text-sm font-medium px-3 py-2 rounded-lg"
-                    style={{
-                      backgroundColor: cat.color + '15',
-                      color: cat.color,
-                      border: `1px solid ${cat.color}40`,
-                    }}
-                  >
-                    {renderIcon(cat.icon, 16)}
-                    {cat.name}
-                  </span>
-                );
-              })()}
-            </div>
-          ) : (
-            <select
-              value={formData.categoryId ?? ''}
-              onChange={(e) =>
-                setFormData({
-                  ...formData,
-                  categoryId: e.target.value ? Number(e.target.value) : null,
-                })
-              }
-              aria-label={t('belongsToCategory')}
-              className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm focus:outline-none focus:border-indigo-400 transition-all"
-            >
-              <option value="" disabled>
-                {t('selectCategory')}
-              </option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+        <ThemeCategoryField
+          formData={formData}
+          setFormData={setFormData}
+          categories={categories}
+          selectedCategoryId={selectedCategoryId}
+          renderIcon={renderIcon}
+        />
       )}
 
       {/* Dev-project section */}

@@ -17,6 +17,7 @@ import {
   type SessionTotalsDb,
 } from '../../../services/agents/session-cost-totals';
 import { readParentWorkspace } from '../../../services/tenancy/parent-workspace';
+import { readParentGoalLink } from '../../../services/task/parent-goal-fields';
 
 const log = createLogger('routes:developer-mode:analyze');
 
@@ -105,6 +106,7 @@ export const developerModeAnalyzeRoute = new Elysia({ prefix: '/developer-mode' 
             // NOTE: Taken from the parent because this can run with no
             // workspace in context, which would leave the subtasks NULL.
             const workspace = await readParentWorkspace(tx, taskId);
+            const goalLink = await readParentGoalLink(tx, taskId);
 
             const created = [];
             for (const subtask of result.suggestedSubtasks) {
@@ -122,6 +124,7 @@ export const developerModeAnalyzeRoute = new Elysia({ prefix: '/developer-mode' 
                   estimatedHours: subtask.estimatedHours,
                   parentId: taskId,
                   ...workspace,
+                  ...goalLink,
                   agentGenerated: true,
                 },
               });

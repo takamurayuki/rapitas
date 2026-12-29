@@ -33,6 +33,11 @@ import {
   type DelegationState,
   type DelegationStateDb,
 } from './delegation-policy';
+import {
+  recordDelegationSkip,
+  type DelegationSkipReason,
+  type DelegationSkipWriteDb,
+} from './delegation-skip-record';
 
 const log = createLogger('supervision:delegation');
 
@@ -209,7 +214,11 @@ export async function runDelegationPass(
     select: { id: true, themeId: true, updatedAt: true, autoRunExcluded: true },
     orderBy: { id: 'asc' },
   });
-  const skip = (reason: string) => (result.skipped[reason] = (result.skipped[reason] ?? 0) + 1);
+  const leave = async (reason: DelegationSkipReason, pause: TransitionRow | null) => {
+    result.skipped[reason] = (result.skipped[reason] ?? 0) + 1;
+    // Without a stop transition there is nothing to identify the question by.
+    if (pause) await recordDelegationSkip(db as unknown as DelegationSkipWriteDb, pause, reason);
+  };
   for (const task of waiting) {
     try {
       const pause = await extra.workflowTransition.findFirst({
@@ -221,7 +230,7 @@ export async function runDelegationPass(
         select: { id: true, sha256: true, updatedAt: true, content: true },
       });
       if (!pause || !file) {
-        skip('no_question');
+        await leave('no_question', pause);
         continue;
       }
       const shadow = pending.get(`pause:${pause.id}`) ?? null;
@@ -244,12 +253,15 @@ export async function runDelegationPass(
         },
       });
       if (!verdict.ok || !shadow) {
-        skip(verdict.ok ? 'no_shadow' : verdict.reason);
+        await leave(verdict.ok ? 'no_shadow' : verdict.reason, pause);
         continue;
       }
-      const activationId = states.get(verdict.category as DelegationKind)?.state.activationId;
-      if (!activationId) {
-        skip('no_activation');
+      const activations = verdict.kinds.flatMap((category) => {
+        const activationId = states.get(category)?.state.activationId;
+        return activationId ? [{ category, activationId }] : [];
+      });
+      if (activations.length !== verdict.kinds.length) {
+        await leave('no_activation', pause);
         continue;
       }
       const outcome = await applyDelegatedAnswer(
@@ -260,7 +272,7 @@ export async function runDelegationPass(
           file,
           taskUpdatedAt: task.updatedAt,
           category: verdict.category,
-          activationId,
+          activations,
           shadowActionId: shadow.id,
           selections: verdict.selections,
         },

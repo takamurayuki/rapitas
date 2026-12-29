@@ -64,6 +64,12 @@ export interface StatusInquiryRecord {
 export interface ThemeSlots {
   themeId: number;
   themeName: string;
+  /** `ThemeAutoRun.status`: running / paused / stopping (idle themes are not listed). / 状態 */
+  status: string;
+  /** Tasks the auto-run has finished since it started. / 処理済み件数 */
+  processedCount: number;
+  /** The last task's error, or null. Unmasked as stored. / 最終エラー */
+  lastError: string | null;
   /** The head slot. Null when the theme holds none. / 先頭の枠 */
   currentTaskId: number | null;
   /** The second and later slots, oldest first. / 2件目以降の枠 */
@@ -111,6 +117,13 @@ export interface AwaitingCiTask {
 
 /** A task whose plan waits for a human. */
 export type AwaitingApprovalTask = AwaitingApprovalEntry;
+
+/** Unread notifications other than the daily report. */
+export interface UnreadNotices {
+  total: number;
+  /** Newest first. / 新しい順の件名 */
+  titles: string[];
+}
 
 /** A prerequisite that is not finished. */
 export interface OpenPrerequisite {
@@ -174,6 +187,10 @@ export interface StatusSource {
   listOpenTasksSince(since: Date): Promise<SimilarCandidate[]>;
   /** The task's running execution, or null when none runs; reads only. / 実行中の担当 */
   readRunningAgent(taskId: number): Promise<RunningAgent | null>;
+  /** Unread notifications, the daily report excluded: all counted, `limit` titles. / 未読の知らせ */
+  readUnreadNotices(limit: number): Promise<UnreadNotices>;
+  /** The newest daily report's message in the 24h from `dayStart`, or null. / その日の日報 */
+  readDailyReport(dayStart: Date): Promise<string | null>;
   /** Store one inquiry; throws when it cannot be written. / 会話の記録 */
   recordStatusInquiry(record: StatusInquiryRecord): Promise<void>;
 }

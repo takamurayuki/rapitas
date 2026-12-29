@@ -16,6 +16,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { MODE_ICONS as PUBLIC_MODE_ICONS } from './index';
 import { MODE_ICONS, type PanelMode } from './rapi-modes';
 
 /**
@@ -45,6 +46,11 @@ describe.each(['ja', 'en'])('the %s labels', (locale) => {
 describe('the glyphs', () => {
   it('cover every mode, so no routing note renders without one', () => {
     expect(MODES.every((m) => !!MODE_ICONS[m])).toBe(true);
+  });
+
+  // Through the panel's public exports, as the rest of the app reaches them.
+  it('are published for the open mode as well (task 2272)', () => {
+    expect(PUBLIC_MODE_ICONS.open).toBeTruthy();
   });
 
   it('give each mode its own, so two modes are never the same picture', () => {

@@ -216,3 +216,19 @@ describe('pools larger than one read page', () => {
     await expectSkipped(dup, next, themeId);
   });
 });
+
+describe('promotion against a citation of a closed concern', () => {
+  const CITE = `cite:${'a'.repeat(64)}:420:rapitas-backend/services/memory/concern-no-change.ts`;
+  const UNRELATED = '設定画面の保存ボタンを連打すると二重に送信される';
+
+  test('both promotion entrances skip a citation duplicate', async () => {
+    for (const promote of [promoteBacklogForTheme, attemptCriticalConcernBypass]) {
+      const themeId = await themeWithLimit();
+      await seed(themeId, DONE, { sourceId: 'resolved', tags: ['no-change-task:4242', CITE] });
+      const dup = await seed(themeId, FRESH, { severity: 'high', confidence: 0.9, tags: [CITE] });
+      const next = await seed(themeId, UNRELATED, { severity: 'high' });
+      await promote(themeId);
+      await expectSkipped(dup, next, themeId);
+    }
+  });
+});

@@ -15,6 +15,8 @@ import { SQLITE_INIT_SQL } from '../../src/generated/sqlite-init-sql';
 
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../config/logger', () => ({ createLogger: () => noop, logger: noop }));
+// The real dequeue must not see the running backend's restart wait.
+(await import('../../tests/helpers/isolate-restart-wait')).isolateRestartWait();
 
 type Item = {
   id: number;

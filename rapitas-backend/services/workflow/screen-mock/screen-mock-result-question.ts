@@ -3,7 +3,10 @@
  *
  * The one question asked before a screen-changing task's PR is made (#1919): the person checks
  * the finished screen and answers 「このとおりでよい」 or 「直してほしい（理由）」. With a chosen mock
- * the two are compared; without one, screen files in the diff are enough to ask (#2056).
+ * the two are compared; without one, screen files in the diff are enough to ask (#2056), unless
+ * they only remove pages (#2299). With a mock and no screen file, the code diff is shown instead
+ * of a screenshot (#2311). When every screen file is Flutter, the screenshot is taken here, and
+ * the diff and the reason are shown if that fails (#2346).
  * Holds the gate that asks it (or holds the task when there is no screenshot to show). Not
  * responsible for choosing the mock (screen-mock-answer.ts), the question text
  * (screen-mock-result-body.ts) or for judging the image content.
@@ -17,7 +20,7 @@ import { readQuestionMetadata } from '../question-kind-resolver';
 import { RESULT_SCREENSHOT_PATH, SCREEN_MOCK_CAUSES } from './screen-mock-question';
 import { hasDarkResultImage, isServableResultImage } from './screen-mock-result-view';
 import { RESULT_KEYS, buildResultQuestion, resultQuestionId } from './screen-mock-result-body';
-import type { ScreenDiff } from './screen-diff-check';
+import { isFlutterScreenFile } from './screen-file-kinds';
 import type { ResultOverride } from './screen-mock-result-override';
 import { readChosenMock, withRoundLock, writeTransitionStrict } from './screen-mock-store';
 
@@ -80,15 +83,39 @@ async function hold(taskId: number, title: string, status: string) {
   }).catch((err) => log.warn({ err, taskId }, '[screen-result] notification failed'));
 }
 
+/** One row per set of removed routes: a repeated gate call adds nothing. */
+async function recordSkippedDeletion(taskId: number, status: string, deletedRoutes: string[]) {
+  const last = await latestSkippedDeletion(taskId);
+  const recorded = readQuestionMetadata(last?.metadata).deletedRoutes;
+  if (JSON.stringify(recorded) === JSON.stringify(deletedRoutes)) return;
+  await writeTransitionStrict({
+    taskId,
+    fromStatus: status,
+    toStatus: status,
+    actor: 'system',
+    cause: SCREEN_MOCK_CAUSES.resultSkippedDeletion,
+    metadata: { deletedRoutes },
+  });
+}
+
+async function latestSkippedDeletion(taskId: number) {
+  return prisma.workflowTransition.findFirst({
+    where: { taskId, cause: SCREEN_MOCK_CAUSES.resultSkippedDeletion },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { metadata: true },
+  });
+}
+
 /**
  * Decide, before the PR is made, whether the person must check the finished screen.
  *
  * @param input - Task and the pipeline inputs kept for the answer; `fromStatus` is the status the
  *   task must be at for the question to be raised (default `verify_done`, the HTTP path; the CLI
  *   epilogue passes its live status) / タスクと回答後の再開に要る入力。`fromStatus` は質問を出せる元の状態
- * @returns `pass` for a confirmed task, or one with no chosen mock and no screen file in its diff;
- *   `asked` when the question is open or was just raised; `held` when there is no screenshot
- *   the image window would serve / 判定
+ * @returns `pass` for a confirmed task, or one with no chosen mock whose diff has no screen file
+ *   or only removes pages;
+ *   `asked` when the question is open or was just raised; `held` when the question needs a
+ *   screenshot and there is none the image window would serve / 判定
  */
 export async function gateScreenMockResult(input: {
   taskId: number;
@@ -113,13 +140,21 @@ export async function gateScreenMockResult(input: {
       !readQuestionMetadata(latest.metadata).receipt &&
       !!input.completionReceipt;
     if (latest?.cause === SCREEN_MOCK_CAUSES.resultQuestion && !supersede) return 'asked';
-    // Without a chosen mock the diff decides: a screen file, or a diff nobody can read.
-    let diff: ScreenDiff | undefined;
+    // Without a chosen mock the diff decides whether to ask; with one it decides what is shown.
+    const { checkScreenDiff } = await import('./screen-diff-check');
+    const diff = await checkScreenDiff(taskId);
     if (!mock) {
-      // Loaded on demand: a task with a mock never needs git here.
-      const { checkScreenDiff } = await import('./screen-diff-check');
-      diff = await checkScreenDiff(taskId);
       if (diff.kind === 'none') return 'pass';
+      // NOTE: Not while superseding: the task may still wait at awaiting_question for that question.
+      if (diff.kind === 'screen' && diff.dir && diff.base && !supersede) {
+        const { checkScreenDeletion } = await import('./screen-deletion-check');
+        const { dir, base, files } = diff;
+        const removed = await checkScreenDeletion({ dir, base, files });
+        if (removed) {
+          await recordSkippedDeletion(taskId, fromStatus, removed);
+          return 'pass';
+        }
+      }
     }
     const task = await prisma.task.findUnique({
       where: { id: taskId },
@@ -127,11 +162,27 @@ export async function gateScreenMockResult(input: {
     });
     const title = task?.title ?? '';
     const worktree = await worktreeOf(taskId);
+    const flutterFiles = diff.kind === 'screen' ? diff.files.filter(isFlutterScreenFile) : [];
+    let captureFailure: string | undefined;
+    // Only a diff of Flutter screens alone: a web screen keeps the image the verifier took.
+    if (
+      diff.kind === 'screen' &&
+      flutterFiles.length > 0 &&
+      flutterFiles.length === diff.files.length
+    ) {
+      if (diff.dir && diff.base) {
+        const { captureFlutterScreen } = await import('./flutter-screen-capture');
+        const shot = await captureFlutterScreen({ worktree, base: diff.base });
+        if (!shot.ok) captureFailure = shot.reason;
+      }
+    }
+    // Only a diff that can be read back replaces the image (no directory = nothing to show).
+    const codeDiff =
+      captureFailure !== undefined || (!!mock && diff.kind === 'none' && !!diff.dir && !!diff.base);
     // NOTE: The image window's own read decides, with or without a mock (#2073). Only checking that a
     // file exists let a JPEG named result.png through (task 2050): the image never loaded and the
     // screen keeps 「このとおりでよい」 disabled until it does, so the question had no answer.
-    const captured = await isServableResultImage(worktree, 'result');
-    if (!captured) {
+    if (!codeDiff && !(await isServableResultImage(worktree, 'result'))) {
       await hold(taskId, title, fromStatus);
       return 'held';
     }
@@ -153,12 +204,19 @@ export async function gateScreenMockResult(input: {
         taskId,
         round,
         html: mock?.html ?? null,
-        hasDark: await hasDarkResultImage(worktree),
+        hasDark: !codeDiff && (await hasDarkResultImage(worktree)),
+        codeDiff,
       };
       await writeWorkflowFile(
         taskId,
         'question',
-        buildResultQuestion(round, title, mock?.summary ?? null, view, diff),
+        buildResultQuestion(round, title, mock?.summary ?? null, view, diff, {
+          captureFailure,
+          mobileNotCaptured:
+            diff.kind === 'screen' &&
+            flutterFiles.length > 0 &&
+            flutterFiles.length < diff.files.length,
+        }),
       );
       await writeTransitionStrict({
         taskId,

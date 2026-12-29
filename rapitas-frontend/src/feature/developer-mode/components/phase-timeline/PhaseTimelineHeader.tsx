@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   ClockArrowUp,
   OctagonAlert,
+  CircleAlert,
   Square,
   CaseSensitive,
   WholeWord,
@@ -85,7 +86,14 @@ export function PhaseTimelineHeader({
         {t('statusLabel.completed')}
       </span>
     ) : after && effectiveStatus !== 'blocked' && effectiveStatus !== 'cancelled' ? (
-      <span className="flex items-center gap-1.5 rounded bg-blue-500/20 px-2 py-0.5 text-xs text-blue-400">
+      <span
+        className={`flex items-center gap-1.5 rounded px-2 py-0.5 text-xs ${
+          after === 'auto_merge_stopped'
+            ? 'bg-zinc-500/20 text-zinc-300'
+            : 'bg-blue-500/20 text-blue-400'
+        }`}
+      >
+        {after === 'auto_merge_stopped' && <CircleAlert className="h-3 w-3" />}
         {POST_VERIFY_TABLE[after].running && (
           <span
             className={`h-1.5 w-1.5 rounded-full bg-blue-400 ${hasRunningPhase ? 'animate-pulse' : ''}`}

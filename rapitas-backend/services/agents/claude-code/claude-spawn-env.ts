@@ -13,6 +13,14 @@ import type { ClaudeCodeAgent } from './agent-core';
 const logger = createLogger('claude-code-agent');
 
 /**
+ * Makes the CLI return Bash to the project directory after every call.
+ * NOTE: Task 2264 — a `cd` carried over to the next call, the agent of task 2260
+ * misjudged its location and a second `cd ..` left the worktree. Shared by both
+ * Claude spawn paths so the value cannot drift.
+ */
+export const CLAUDE_KEEP_CWD_ENV = { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' } as const;
+
+/**
  * Build the env passed to the Claude Code CLI subprocess.
  *
  * @returns Sanitized environment (see buildSanitizedSpawnEnv) plus CLI-friendly overrides / サニタイズ済み環境
@@ -34,6 +42,7 @@ export function buildSpawnEnv(): NodeJS.ProcessEnv {
   // never the raw inherited env — to keep ENCRYPTION_KEY/DATABASE_URL/
   // GITHUB_TOKEN/etc out of its reach.
   return buildSanitizedSpawnEnv({
+    ...CLAUDE_KEEP_CWD_ENV,
     // NOTE: Task 1582 — turns off Bash run_in_background. Under `--print` a
     // background job's completion never reaches the agent, which then ends its
     // turn "waiting" and the run is recorded as finished. Overrides are applied
@@ -51,6 +60,21 @@ export function buildSpawnEnv(): NodeJS.ProcessEnv {
       PYTHONUTF8: '1',
       CHCP: '65001', // Enable UTF-8 mode on Windows 10+
     }),
+  });
+}
+
+/**
+ * Build the env for the streaming provider's Claude Code spawn (claude-code-stream.ts).
+ *
+ * @returns Sanitized environment with plain-text overrides / サニタイズ済み環境
+ */
+export function buildClaudeStreamEnv(): NodeJS.ProcessEnv {
+  return buildSanitizedSpawnEnv({
+    ...CLAUDE_KEEP_CWD_ENV,
+    FORCE_COLOR: '0',
+    NO_COLOR: '1',
+    CI: '1',
+    TERM: 'dumb',
   });
 }
 

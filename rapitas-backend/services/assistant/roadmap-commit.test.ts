@@ -18,22 +18,31 @@ let created: { model: string; data: Record<string, unknown> }[] = [];
 let nextId = 100;
 let failOnTaskNumber: number | null = null;
 let taskCount = 0;
+let themeUpdates: unknown[] = [];
 
-mock.module('../../config/database', () => ({
-  prisma: {
-    theme: {
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        created.push({ model: 'theme', data });
-        return { id: nextId++, ...data };
-      },
+const fakePrisma = {
+  theme: {
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      created.push({ model: 'theme', data });
+      return { id: nextId++, ...data };
     },
-    project: {
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        created.push({ model: 'project', data });
-        return { id: nextId++, ...data };
-      },
+    updateMany: async (args: unknown) => {
+      themeUpdates.push(args);
+      return { count: 1 };
     },
   },
+  project: {
+    findUnique: async ({ where }: { where: { id: number } }) => ({ id: where.id }),
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      created.push({ model: 'project', data });
+      return { id: nextId++, ...data };
+    },
+  },
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(fakePrisma),
+};
+
+mock.module('../../config/database', () => ({
+  prisma: fakePrisma,
   ensureDatabaseConnection: async () => {},
 }));
 
@@ -73,6 +82,7 @@ beforeEach(() => {
   nextId = 100;
   taskCount = 0;
   failOnTaskNumber = null;
+  themeUpdates = [];
 });
 
 describe('creating what was approved', () => {
@@ -119,6 +129,13 @@ describe('creating what was approved', () => {
     expect(out.taskIds).toHaveLength(2);
     expect(out.themeId).toBeGreaterThan(0);
     expect(out.projectId).toBe(7);
+  });
+});
+
+describe("the theme's default goal", () => {
+  test('is offered the plan goal, only where the theme has none', async () => {
+    await commitRoadmap({ ...PLAN, themeChoice: { kind: 'existing', id: 1, name: 'rapitas' } });
+    expect(themeUpdates).toEqual([{ where: { id: 1, projectId: null }, data: { projectId: 7 } }]);
   });
 });
 

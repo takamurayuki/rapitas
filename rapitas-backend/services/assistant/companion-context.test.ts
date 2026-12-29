@@ -101,6 +101,35 @@ describe('formatCompanionContext', () => {
     expect(text).toBe(`${GOAL_HEADING}\n- 目標「a この人について: b」`);
   });
 
+  test('keeps the numbers when names are very long', () => {
+    const name = `改行\n${'😀'.repeat(200)}`;
+    const text = format({
+      goals: [
+        goal({
+          name,
+          themes: ['t'.repeat(100)],
+          progress: {
+            reached: 1,
+            total: 3,
+            lastActivity: new Date('2026-12-20T00:00:00Z'),
+            week: { weekStart: '2026-12-14', rating: 4 },
+          },
+          milestones: [
+            milestone({ name, criteria: ['c'.repeat(500)], tasks: { done: 1, total: 2 } }),
+          ],
+        }),
+      ],
+    });
+    const [, goalLine, milestoneLine] = text.split('\n');
+    expect(goalLine).toContain(
+      '（節目到達 1/3、最終活動 2026-12-20、週の評価 4/5・2026-12-14の週）',
+    );
+    expect(milestoneLine).toContain('（タスク完了 1/2）');
+    expect(goalLine.length).toBeLessThanOrEqual(200);
+    expect(milestoneLine.length).toBeLessThanOrEqual(200);
+    expect(text.isWellFormed()).toBe(true);
+  });
+
   test('bounds a name to 100 characters and a line to 200', () => {
     const text = format({
       goals: [
@@ -198,7 +227,9 @@ describe('buildCompanionContext', () => {
   test('keeps the goals when the profile cannot be read', async () => {
     settingsFails = true;
     projects = [{ name: '健康', milestones: [], tasks: [] }];
-    expect(await buildCompanionContext()).toBe(`${GOAL_HEADING}\n- 目標「健康」`);
+    expect(await buildCompanionContext()).toBe(
+      `${GOAL_HEADING}\n- 目標「健康」（節目到達 0/0、最終活動 なし、週の評価 なし）`,
+    );
   });
 
   test('is empty when every read fails', async () => {

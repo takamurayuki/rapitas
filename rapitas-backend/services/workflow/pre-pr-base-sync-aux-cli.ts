@@ -14,6 +14,9 @@ const log = createLogger('workflow:pre-pr-base-sync');
 // unresolved path (conflict task / manual) instead of risking a mangled merge.
 const MAX_CONFLICT_PROMPT_CHARS = 160_000;
 
+// Upper bound, in UTF-8 bytes (not UTF-16 units), on one resolved file written back from the AI reply (CodeQL js/http-to-file-access).
+const MAX_RESOLVED_FILE_BYTES = 1024 * 1024;
+
 /** Delimiters the aux CLI must echo around each resolved file. */
 const FILE_BLOCK_RE = /<<<RAPITAS_FILE:\s*(.+?)\s*>>>\r?\n([\s\S]*?)<<<RAPITAS_FILE_END>>>/g;
 
@@ -98,13 +101,26 @@ export async function resolveConflictsWithAuxCli(p: {
     for (const m of response.content.matchAll(FILE_BLOCK_RE)) {
       resolved.set(m[1].replace(/\\/g, '/'), m[2]);
     }
+    // Validate every file before writing any, so a rejected later file leaves the worktree untouched.
+    const toWrite: Array<{ file: string; bytes: Buffer }> = [];
     for (const file of p.conflicts) {
       const content = resolved.get(file.replace(/\\/g, '/'));
       if (content === undefined || /^(<{7}|={7}|>{7})/m.test(content)) {
         log.warn({ taskId: p.taskId, file }, '[base-sync] aux resolution missing/markered file');
         return false;
       }
-      await writeFile(join(p.gitCwd, file), content, 'utf8');
+      // NUL never appears in source text; an oversized reply is a runaway model output.
+      // Re-encode to a fresh byte buffer first: the cap must count UTF-8 bytes, and the buffer, not
+      // the model's string, is what reaches the file.
+      const bytes = Buffer.from(content, 'utf8');
+      if (bytes.length > MAX_RESOLVED_FILE_BYTES || bytes.includes(0)) {
+        log.warn({ taskId: p.taskId, file }, '[base-sync] aux resolution content rejected');
+        return false;
+      }
+      toWrite.push({ file, bytes });
+    }
+    for (const { file, bytes } of toWrite) {
+      await writeFile(join(p.gitCwd, file), bytes);
     }
     // The model's whole-file rewrite slips on formatting; the re-verify then
     // fails on format=NG for correct code (task 1036). Formatting is

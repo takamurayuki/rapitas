@@ -46,6 +46,7 @@ const SINCE = '2026-06-01T00:00:00.000Z';
 interface Row {
   id: number;
   autoRunMergeHeld?: boolean;
+  postVerify?: { state: string } | null;
   subtasks?: Row[];
 }
 
@@ -151,6 +152,30 @@ describe.each(FORMS.slice(0, 2))('GET /tasks — %s, not held by auto-run off', 
     expect(rows.map((t) => t.id)).toEqual([id]);
     expect(rows[0].autoRunMergeHeld).toBeUndefined();
   });
+});
+
+describe.each(FORMS.slice(0, 2))('GET /tasks — %s, merge stopped', (_name, query) => {
+  test('serves auto_merge_stopped for a stopped merge', async () => {
+    const id = await makeTask(await makeTheme({ enabled: true, status: 'running' }));
+    await record(id, 'auto_merge_exhausted');
+
+    expect((await get(query)).map((t) => [t.id, t.postVerify?.state])).toEqual([
+      [id, 'auto_merge_stopped'],
+    ]);
+  });
+});
+
+test.each([
+  'auto_merge_exhausted',
+  'auto_merge_blocked',
+  'auto_merge_conflict_filed',
+  'ci_repair',
+  'verify_awaiting_required_merge',
+])('GET /tasks?since= returns a task whose merge stopped or resumed (%s)', async (cause) => {
+  const id = await makeTask(await makeTheme({ enabled: true, status: 'running' }));
+  await record(id, cause);
+
+  expect((await get(`?since=${SINCE}`)).map((t) => t.id)).toEqual([id]);
 });
 
 test('GET /tasks?since= returns nothing for a hold recorded before the boundary', async () => {

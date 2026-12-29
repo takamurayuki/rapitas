@@ -54,6 +54,8 @@ mock.module('./agent-orchestrator', () => ({
 
 const { stopTaskAgents, stopThemeAgents, stopTaskTreeAgents } = await import('./stop-task-agents');
 const { acquireTaskExecutionLock, isTaskExecutionLocked } = await import('./task-execution-lock');
+const { sessions } = await import('./preview/preview-session-store');
+const { beginPreviewGeneration } = await import('./preview/preview-ownership');
 
 function resetMocks() {
   mockPrisma.agentSession.updateMany.mockReset().mockResolvedValue({ count: 1 });
@@ -319,5 +321,54 @@ describe('stopExecutions — phase-end residue sweep (task 1575)', () => {
     }
     expect(stoppedBeforeSweep).toEqual([77, 77]);
     expect(sweep.mock.calls).toEqual([[worktreePath, { reason: category, phaseEndedAt: 1234 }]]);
+  });
+});
+
+describe('forced stop and live previews (task 2236)', () => {
+  beforeEach(() => {
+    resetMocks();
+    sessions.clear();
+  });
+
+  function seedPreview(taskId: number, startedBy: 'agent' | 'human', generation = 0): void {
+    sessions.set(taskId, {
+      app: { logs: () => '', stop: () => {} },
+      worker: { close: async () => {} },
+      url: 'http://localhost:1',
+      startedAt: new Date(),
+      lastAccessedAt: new Date(),
+      owner: startedBy === 'agent' ? { startedBy, generation } : { startedBy },
+    } as unknown as NonNullable<ReturnType<typeof sessions.get>>);
+  }
+
+  test.each([
+    ['stopTaskAgents', (id: number) => stopTaskAgents(id)],
+    ['stopThemeAgents', (id: number) => stopThemeAgents(42, id)],
+    ['stopTaskTreeAgents', (id: number) => stopTaskTreeAgents(id)],
+  ])('強制停止でエージェントの分を止める: %s', async (_name, stop) => {
+    seedPreview(7001, 'agent');
+    await stop(7001);
+    expect(sessions.has(7001)).toBe(false);
+
+    seedPreview(7002, 'human');
+    await stop(7002);
+    expect(sessions.has(7002)).toBe(true);
+
+    beginPreviewGeneration(7003);
+    mockPrisma.agentExecution.findMany.mockResolvedValue([{ id: 1 }]);
+    mockPrisma.agentExecution.update.mockImplementationOnce(async () => {
+      seedPreview(7003, 'agent', beginPreviewGeneration(7003));
+      return {};
+    });
+    await stop(7003);
+    expect(sessions.has(7003)).toBe(true);
+  });
+
+  test('停止が例外でもプレビューは止まる', async () => {
+    seedPreview(7004, 'agent');
+    mockPrisma.agentExecution.findMany.mockResolvedValue([{ id: 11 }]);
+    mockPrisma.agentExecution.update.mockRejectedValueOnce(new Error('DB unavailable'));
+    await expect(stopTaskAgents(7004)).rejects.toThrow('could not be persisted');
+    expect(sessions.has(7004)).toBe(false);
   });
 });

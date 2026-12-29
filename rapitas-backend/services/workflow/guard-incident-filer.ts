@@ -99,7 +99,9 @@ function readIncidents(dir: string): GuardIncident[] {
 }
 
 /**
- * File one high-severity security concern per (task, kind) found in the guard log.
+ * File high-severity security concerns from the guard log. Each (task, kind) is
+ * handled once, and a denial joins the concern of the same kind while that
+ * filing is still unfinished.
  *
  * @param opts - dir/submit/seen overrides / ディレクトリ・起票関数・処理済みキー集合
  * @returns Number of concerns newly filed this pass / 今回起票した件数
@@ -127,11 +129,14 @@ export async function fileGuardIncidents(
   for (const key of loadFiledKeys(dir)) seen.add(key);
   let filed = 0;
   for (const rec of readIncidents(dir)) {
-    // Fixed key (no timestamp/command): volatile parts would defeat dedup and the saturation gate.
-    const dedupKey = `guard-incident:${rec.taskId ?? 'unknown'}:${rec.kind}`;
-    if (seen.has(dedupKey)) continue;
+    // Two keys: filedKey keeps the task so one denial is never counted twice,
+    // while concernKey drops it so the same kind from another task joins the
+    // unfinished concern. Both are fixed (no timestamp/command) to stay dedupable.
+    const filedKey = `guard-incident:${rec.taskId ?? 'unknown'}:${rec.kind}`;
+    const concernKey = `guard-incident:${rec.kind}`;
+    if (seen.has(filedKey)) continue;
     if (UNFILED_KINDS.has(rec.kind)) {
-      seen.add(dedupKey);
+      seen.add(filedKey);
       saveFiledKeys(dir, seen);
       log.info({ taskId: rec.taskId, kind: rec.kind }, 'Read-only guard denial — not filed');
       continue;
@@ -142,7 +147,7 @@ export async function fileGuardIncidents(
     // 2026-09-20. Denials raised from such a task are the hook working, not a
     // new incident: record the key and move on.
     if (rec.taskId != null && (await isGuardTask(rec.taskId))) {
-      seen.add(dedupKey);
+      seen.add(filedKey);
       saveFiledKeys(dir, seen);
       log.info(
         { taskId: rec.taskId, kind: rec.kind },
@@ -174,14 +179,14 @@ export async function fileGuardIncidents(
         originTaskId: rec.taskId ?? undefined,
         ...(themeId !== null ? { themeId } : {}),
         source: 'guard-incident',
-        dedupKey,
+        dedupKey: concernKey,
       });
-      seen.add(dedupKey);
+      seen.add(filedKey);
       saveFiledKeys(dir, seen);
       filed++;
       log.warn({ taskId: rec.taskId, kind: rec.kind }, 'Guard incident filed as concern');
     } catch (err) {
-      log.warn({ err, dedupKey }, 'Failed to file guard incident; will retry');
+      log.warn({ err, filedKey }, 'Failed to file guard incident; will retry');
     }
   }
   return filed;

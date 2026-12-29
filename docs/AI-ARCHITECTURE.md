@@ -303,7 +303,7 @@ A separate, related self-learning layer sits on top of this:
 `services/self-learning/prompt-ops.ts` + `prompt-evolution-runner.ts` record
 `PromptEvolution` rows (before/after prompt text + a measured
 `performanceDelta`) whenever a role's success rate drops below threshold —
-run weekly via `.github/workflows/prompt-evolution-weekly.yml`. It is
+run weekly (Monday 7 AM) by the backend's own scheduler, `rapitas-backend/src/services/behavior-scheduler.ts`, against the local database. It is
 **read-only/observational**: it does not auto-promote a "winning" prompt.
 The summary (`GET /learning/prompt-evolution/summary`, grouped by
 `basePromptKey`) is surfaced on `rapitas-frontend/src/app/system-prompts/`

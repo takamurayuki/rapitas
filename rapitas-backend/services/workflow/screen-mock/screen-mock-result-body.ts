@@ -38,6 +38,22 @@ function noMockText(diff: ScreenDiff | undefined): string {
   return `差分に画面のファイルがあります（${diff.files.length} 件）。\n\n${list}\n\n${ask}`;
 }
 
+/** What the Flutter capture (#2346) adds to the text. */
+export interface ResultNotes {
+  /** Why no screenshot could be taken; the diff is shown instead. */
+  captureFailure?: string;
+  /** Web and mobile screens both changed, and only the web one was captured. */
+  mobileNotCaptured?: boolean;
+}
+
+function captureFailureText(reason: string, summary: string | null): string {
+  const target =
+    summary === null
+      ? 'モックは選んでいません。下の差分を確かめてください。'
+      : `選んだ案（${summary}）と、下の差分を確かめてください。`;
+  return `画面の画像を撮れなかったので、代わりにコードの差分を見せます。撮れなかった理由: ${reason}。${target}`;
+}
+
 /**
  * Build the question.md of one round.
  *
@@ -46,6 +62,7 @@ function noMockText(diff: ScreenDiff | undefined): string {
  * @param summary - One line of the chosen mock, or null when none was chosen / 選ばれた案の一行。案が無ければ null
  * @param view - Mock HTML and image facts for the screen; omitted = no `json:screen-result` block / 画面用の情報
  * @param diff - The screen files found, for a task with no mock / 案が無いときの差分の判定
+ * @param notes - Why there is no image, or which screen was not captured / 画像が無い理由や未撮影の注記
  * @returns question.md body / 質問の本文
  */
 export function buildResultQuestion(
@@ -54,6 +71,7 @@ export function buildResultQuestion(
   summary: string | null,
   view?: ResultViewInput,
   diff?: ScreenDiff,
+  notes?: ResultNotes,
 ): string {
   const question = {
     id: resultQuestionId(round),
@@ -65,10 +83,14 @@ export function buildResultQuestion(
     freeTextRequired: false,
   };
   const options = JSON.stringify({ kind: 'execution_continuation', questions: [question] });
-  const what =
-    summary === null
-      ? noMockText(diff)
-      : `選んだ案（${summary}）と、出来上がった画面（verify.md に並べてあります）を見比べてください。`;
+  let what: string;
+  if (notes?.captureFailure !== undefined) what = captureFailureText(notes.captureFailure, summary);
+  else if (summary === null) what = noMockText(diff);
+  else if (view?.codeDiff)
+    what = `このタスクは画面のファイルを変えていないので、画面の画像の代わりにコードの差分を見せます。選んだ案（${summary}）と、下の差分を確かめてください。`;
+  else
+    what = `選んだ案（${summary}）と、出来上がった画面（verify.md に並べてあります）を見比べてください。`;
+  if (notes?.mobileNotCaptured) what += 'モバイルの画面は撮っていません。';
   return (
     `# 出来上がりの確認（${round} 回目）\n\n対象タスク: ${title}\n\n` +
     `${what}「直してほしい」のときは、直す点を理由に書いてください。\n\n` +

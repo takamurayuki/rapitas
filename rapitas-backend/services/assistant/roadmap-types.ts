@@ -11,12 +11,28 @@
 import type { RoadmapAnswer } from './roadmap-prompts';
 import type { CriteriaQuality, ProposedCriterion } from './criteria-proposal';
 import type { RoadmapMilestone } from '../goals/roadmap-milestones';
+import type { ExamFacts } from './research-official';
+
+/** The category a theme sits under, or the one to create for a new theme. */
+export type CategoryChoice =
+  | { kind: 'existing'; id: number; name: string }
+  | { kind: 'new'; name: string; icon: string };
 
 /** Where the work should go, once the invented ids are stripped out. */
 export type Placement =
-  | { kind: 'existing'; id: number; name: string }
-  | { kind: 'new'; name: string; reason: string }
+  | { kind: 'existing'; id: number; name: string; category?: CategoryChoice }
+  | { kind: 'new'; name: string; reason: string; category?: CategoryChoice }
   | { kind: 'none'; reason: string };
+
+/** A book or site to study with, and the page it was found on. */
+export interface StudyMaterial {
+  name: string;
+  kind: 'book' | 'site';
+  url: string;
+  reason: string;
+  /** How much there is (chapters, questions); empty when not established. */
+  scope: string;
+}
 
 export interface RoadmapStep {
   title: string;
@@ -44,6 +60,25 @@ export interface RoadmapStep {
   dueDate?: string;
   /** Index into `RoadmapDraft.milestones` of the milestone this step builds towards. */
   milestoneIndex?: number;
+  /** The study materials this step is about. Draft-only; the commit schema drops it. */
+  materialNames?: string[];
+}
+
+/**
+ * A step while the draft is being built. The extra fields drive the ordering
+ * and schedule rules and are removed before the draft is returned.
+ */
+export interface DraftStep extends RoadmapStep {
+  /** Things this step needs that another step makes. */
+  uses?: string[];
+  /** Things this step makes. */
+  produces?: string[];
+  /** Things this step needs that the user gets rather than makes. */
+  obtain?: string[];
+  /** The one exam subject this step is for, when it is for only one. */
+  subject?: string;
+  /** Set on the step that applies for the exam. */
+  examRole?: 'application';
 }
 
 export interface RoadmapQuestion {
@@ -77,6 +112,10 @@ export interface RoadmapDraft {
    * table with these as columns for the user to fill.
    */
   comparisonAxes: string[];
+  /** Materials of a certification plan, each with its source; absent when none. */
+  studyMaterials?: StudyMaterial[];
+  /** Whether `deadline` rests on the officially confirmed sitting period. */
+  deadlineFromExam?: boolean;
 }
 
 /** What the second round needs that the first one did not. */
@@ -85,4 +124,8 @@ export interface RoadmapRound {
   answers?: RoadmapAnswer[];
   /** Overridable so a date assertion means the same thing every day. */
   today?: Date;
+  /** Overridable schedule lookup; the official pages by default. */
+  examLookup?: (examName: string, obtain: string[]) => Promise<ExamFacts>;
+  /** Overridable material search; the web search by default. */
+  materialLookup?: (examName: string) => Promise<StudyMaterial[]>;
 }

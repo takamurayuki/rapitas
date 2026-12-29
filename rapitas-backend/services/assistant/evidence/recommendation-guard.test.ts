@@ -10,10 +10,7 @@ import type { ParsedQuestionBlock } from '../../workflow/question-options-parser
 import { answerQuestionWithEvidence } from './answer-question';
 import { loadOperationalFacts } from '../operational-facts-source';
 import { buildSystemPrompt, parseChoices, type ChoiceSelection } from './choice-format';
-import {
-  buildDeviationProcedureSection,
-  settleDraftAgainstRecommendation,
-} from './recommendation-guard';
+import { settleDraftAgainstRecommendation } from './recommendation-guard';
 
 const q = (id: string, recommended: string, recommendedReason = '推奨の理由') => ({
   id,

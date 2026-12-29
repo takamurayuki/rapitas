@@ -5,7 +5,7 @@
  */
 import { describe, test, expect } from 'bun:test';
 import type { PrismaClient } from '../../generated/prisma-postgres';
-import { decideResumeStage, loadResumeFacts, type ResumeFacts } from './blocked-retry-resume-stage';
+import { decideResumeStage, type ResumeFacts } from './blocked-retry-resume-stage';
 
 const base: ResumeFacts = {
   stage: null,

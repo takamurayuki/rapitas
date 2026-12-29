@@ -179,6 +179,15 @@ describe('revalidateStaleConflicts', () => {
     expect(contradictionUpdates[0]).toEqual({ id: 3, resolution: 'dismiss' });
   });
 
+  test('LLM 再判定は caller に contradiction を渡す', async () => {
+    contradictions = [contested(3)];
+
+    await revalidateStaleConflicts();
+    expect(sendAIMessage).toHaveBeenCalledTimes(1);
+    const sent = (sendAIMessage.mock.calls[0] as unknown as [{ caller?: string }])[0];
+    expect(sent.caller).toBe('contradiction');
+  });
+
   test('LLM-confirmed contradiction escalates to the hypothesis ledger and closes', async () => {
     aiResponse = '判定: CONTRADICTION';
     contradictions = [contested(4)];

@@ -10,8 +10,9 @@
  * one-shot verification run, sessions here are long-lived (until explicitly
  * stopped or idle) and held in-process — this module is NOT responsible for
  * verification pass/fail judgement. Relaying user interactions (click/type/
- * scroll/select) to a live session lives in preview-interaction.ts, which
- * reads the `sessions` map this module owns.
+ * scroll/select) to a live session lives in preview-interaction.ts. The live
+ * state, stopping and status reads live in preview-session-store.ts and are
+ * re-exported here.
  */
 import { existsSync } from 'fs';
 import { createLogger } from '../../../config/logger';
@@ -27,6 +28,23 @@ import {
   spawnPlaywrightWorker,
   type PlaywrightWorker,
 } from '../verification/runtime-smoke/playwright-worker-client';
+import { currentPreviewGeneration } from './preview-ownership';
+import {
+  sessions,
+  pending,
+  requestVersions,
+  requested,
+  killPending,
+  stopPreview,
+  stopAllPreviewSessions,
+  getPreviewStatus,
+  getActivePreviewCount,
+  type PendingPreview,
+  type PreviewOwner,
+} from './preview-session-store';
+
+export { sessions, stopPreview, stopAllPreviewSessions, getPreviewStatus, getActivePreviewCount };
+export type { PreviewSession, PreviewStatus } from './preview-session-store';
 
 const log = createLogger('preview-session');
 
@@ -35,55 +53,7 @@ const BROWSER_LAUNCH_TIMEOUT_MS = 20_000;
 
 /** Stop a session after this long without a screenshot request. */
 const IDLE_TIMEOUT_MS = 15 * 60_000;
-/** How often the sweep checks for idle sessions. */
-const SWEEP_INTERVAL_MS = 60_000;
-
-export interface PreviewSession {
-  app: Pick<LaunchedApp, 'logs' | 'stop'>;
-  worker: PlaywrightWorker;
-  url: string;
-  startedAt: Date;
-  lastAccessedAt: Date;
-}
-
-// Exported for preview-interaction.ts (interact/inspect need the same live
-// session map) — kept in this file since startPreview/stopPreview own its
-// lifecycle; interact/inspect only ever read an existing entry or touch
-// lastAccessedAt, never create/delete one.
-export const sessions = new Map<number, PreviewSession>();
-
-/**
- * Resources for an in-progress (not yet fully established) startPreview
- * call, keyed by taskId. The dev-server process and headless browser are
- * genuinely slow to spin up (launch, health-poll, navigate — tens of
- * seconds), and the HTTP handler keeps running to completion even after the
- * calling client gives up waiting (a timed-out fetch on the frontend does
- * NOT cancel the in-flight request on the server). Without tracking these
- * as soon as they're created, a client that gives up (navigates away, hits
- * its own timeout) leaves the dev server + browser running forever — never
- * reachable via `sessions` because the attempt never got that far. Every
- * stopPreview/new startPreview call for the task kills whatever's here, so
- * retries self-heal instead of piling up orphaned processes (confirmed live:
- * three abandoned `next dev` instances all fighting over the same `.next`
- * build cache, which is almost certainly why every one of them then hung).
- */
-type PendingPreview = {
-  app?: Pick<LaunchedApp, 'logs' | 'stop'>;
-  worker?: PlaywrightWorker;
-  controller?: AbortController;
-};
-const pending = new Map<number, PendingPreview>();
-const requestVersions = new Map<number, number>();
-
-/** Stop and forget an in-progress launch for a task, if one is tracked. */
-async function killPending(taskId: number): Promise<void> {
-  const p = pending.get(taskId);
-  if (!p) return;
-  pending.delete(taskId);
-  p.controller?.abort();
-  if (p.worker) await p.worker.close().catch(() => {});
-  if (p.app) p.app.stop();
-}
+const SWEEP_INTERVAL_MS = 60_000; // how often the idle sweep runs
 
 /**
  * Stop THIS invocation's own app/worker directly (not via a `pending` map
@@ -131,20 +101,35 @@ export type StartPreviewResult =
  * @param opts.headless - Explicit `false` opens a real, visible OS browser
  *   window instead of the default headless tab — used by the task-detail
  *   preview-settings modal's "test in a normal window" mode. / 通常表示モード
+ * @param opts.startedBy - `agent` previews are stopped when the agent's phase
+ *   ends; defaults to `human`. / 起動者
  * @returns The base URL on success, or a typed failure reason + message. / 起動結果
  */
 export async function startPreview(
   taskId: number,
-  opts?: { headless?: boolean },
+  opts?: { headless?: boolean; startedBy?: PreviewOwner['startedBy'] },
 ): Promise<StartPreviewResult> {
+  // Generation as of the request: a phase ending later must still cover this start.
+  const owner: PreviewOwner =
+    opts?.startedBy === 'agent'
+      ? { startedBy: 'agent', generation: currentPreviewGeneration(taskId) }
+      : { startedBy: 'human' };
   const stopping = stopPreview(taskId);
+  // Recorded before the await so a phase ending meanwhile can cancel this start.
+  requested.set(taskId, owner);
   const version = requestVersions.get(taskId);
-  await stopping;
+  try {
+    await stopping;
+  } catch (e) {
+    if (requested.get(taskId) === owner) requested.delete(taskId);
+    throw e;
+  }
   if (requestVersions.get(taskId) !== version)
     return { ok: false, reason: 'error', message: 'preview request superseded' };
   const controller = new AbortController();
-  const attempt: PendingPreview = { controller };
+  const attempt: PendingPreview = { controller, owner };
   pending.set(taskId, attempt);
+  if (requested.get(taskId) === owner) requested.delete(taskId);
   try {
     const session = await resolveLatestSessionWorktree(taskId);
     let workdir =
@@ -259,6 +244,7 @@ export async function startPreview(
         url: baseUrl,
         startedAt: new Date(),
         lastAccessedAt: new Date(),
+        owner,
       });
       log.info({ taskId, baseUrl, port }, '[preview] session started');
       return { ok: true, url: baseUrl };
@@ -273,79 +259,6 @@ export async function startPreview(
   } finally {
     if (pending.get(taskId) === attempt) await killPending(taskId);
   }
-}
-
-/**
- * Stop a task's preview session (dev server + headless browser), AND cancel
- * an in-progress start attempt for the same task if one is still launching
- * (see `pending`) — e.g. the user clicks Stop while the UI is showing
- * "starting...". No-op if neither is present.
- *
- * @param taskId - Task whose preview to stop. / 対象タスクID
- */
-export async function stopPreview(taskId: number): Promise<void> {
-  requestVersions.set(taskId, (requestVersions.get(taskId) ?? 0) + 1);
-  const s = sessions.get(taskId);
-  if (s) {
-    sessions.delete(taskId);
-    await s.worker.close().catch(() => {});
-    s.app.stop();
-    log.info({ taskId }, '[preview] session stopped');
-  }
-  await killPending(taskId);
-}
-
-/**
- * Stop every active/in-progress preview session. Called from the backend's
- * graceful shutdown path so a `playwright-worker.mjs` process (and the
- * browser it launched) never outlives the backend process that started it —
- * previously nothing closed these on shutdown, so restarting the server
- * while a preview was open/starting left the worker + browser running as
- * orphans, accumulating across repeated restarts.
- */
-export async function stopAllPreviewSessions(): Promise<void> {
-  const taskIds = new Set<number>([...sessions.keys(), ...pending.keys()]);
-  if (taskIds.size === 0) return;
-  log.info({ count: taskIds.size }, '[preview] stopping all sessions for shutdown');
-  await Promise.all([...taskIds].map((taskId) => stopPreview(taskId)));
-}
-
-export interface PreviewStatus {
-  active: boolean;
-  url?: string;
-  startedAt?: string;
-  /**
-   * A start attempt is in flight (dev server booting / health-check polling
-   * / browser launching) but not yet in `sessions`. Distinguishes "nothing
-   * running, show Start" from "already starting elsewhere, don't offer
-   * Start again" — e.g. the page was reloaded moments after clicking Start,
-   * before the original (now-gone) request had a chance to resolve.
-   */
-  pending?: boolean;
-}
-
-/**
- * @param taskId - Task to check. / 対象タスクID
- * @returns Whether a preview is running (or starting), and since when. / 起動状態
- */
-export function getPreviewStatus(taskId: number): PreviewStatus {
-  const s = sessions.get(taskId);
-  if (s) return { active: true, url: s.url, startedAt: s.startedAt.toISOString() };
-  if (pending.has(taskId)) return { active: false, pending: true };
-  return { active: false };
-}
-
-/**
- * Count of fully-established preview sessions right now — each one holds a
- * live playwright-worker.mjs process + browser + dev server. Surfaced in the
- * system status panel so this normally-invisible resource usage (the whole
- * reason this session spent effort on stray-process cleanup) is visible to
- * the user instead of only discoverable via manual process inspection.
- *
- * @returns Number of active sessions (does not include in-progress `pending` launches). / 起動中セッション数
- */
-export function getActivePreviewCount(): number {
-  return sessions.size;
 }
 
 export type ScreenshotResult =

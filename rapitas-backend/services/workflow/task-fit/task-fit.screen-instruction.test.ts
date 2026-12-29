@@ -25,6 +25,11 @@ mock.module('../phase-critic', () => ({
   buildCriticFeedback: none,
   buildCriticLessonsSection: none,
 }));
+// NOTE: The researcher context now imports this module directly (task 2187); mock it so the
+// real one does not pull in report-body's readReportBody, which the mock above omits.
+mock.module('../phase-critic/phase-critic-gate.context', () => ({
+  buildCriticExhaustedFeedback: none,
+}));
 mock.module('../workflow-context-metrics', () => ({ recordContextMetrics: async () => {} }));
 mock.module('../learning/repair-risk-tactic-section', () => ({
   buildRepairRiskTacticSection: none,

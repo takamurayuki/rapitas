@@ -6,8 +6,42 @@ import { prisma } from '../../config/database';
 import { milestoneSchema } from '../../schemas/milestone.schema';
 import { ConflictError, NotFoundError, ValidationError } from '../../middleware/error-handler';
 import { isValidEntityId } from '../../utils/common/id-validation';
-import { normalizeCriteria } from '../../services/assistant/criteria-text';
+import {
+  MAX_CRITERIA,
+  MAX_CRITERION_LENGTH,
+  normalizeCriteria,
+} from '../../services/assistant/criteria-text';
 import { milestoneReopenedEvent, toMilestoneView } from '../../services/goals';
+
+/**
+ * Validates the criteria sent on create. Unlike normalizeCriteria it refuses
+ * instead of dropping, so what gets stored is exactly what the caller sent.
+ *
+ * @param raw - Unvalidated body value / 未検証のリクエスト値
+ * @returns The same array, or undefined when omitted / 受け取った配列。省略時は undefined
+ * @throws {ValidationError} When the value could not be shown back as sent / 不正な値の場合
+ */
+function parseCreateCriteria(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new ValidationError('acceptanceCriteria は文字列の配列で指定してください');
+  }
+  if (raw.length > MAX_CRITERIA) {
+    throw new ValidationError(`acceptanceCriteria は${MAX_CRITERIA}件以内で指定してください`);
+  }
+  if (!raw.every((item): item is string => typeof item === 'string')) {
+    throw new ValidationError('acceptanceCriteria に文字列でない要素があります');
+  }
+  if (raw.some((item) => item.trim() === '')) {
+    throw new ValidationError('acceptanceCriteria に空文字または空白だけの要素があります');
+  }
+  if (raw.some((item) => item.length > MAX_CRITERION_LENGTH)) {
+    throw new ValidationError(
+      `acceptanceCriteria の各要素は${MAX_CRITERION_LENGTH}文字以内で指定してください`,
+    );
+  }
+  return raw;
+}
 
 export const milestonesRoutes = new Elysia({ prefix: '/milestones' })
   // Get all milestones
@@ -49,18 +83,21 @@ export const milestonesRoutes = new Elysia({ prefix: '/milestones' })
     '/',
     async (context) => {
       const { body } = context;
-      const { name, description, dueDate, projectId } = body as {
+      const { name, description, dueDate, projectId, acceptanceCriteria } = body as {
         name: string;
         projectId: number;
         description?: string;
         dueDate?: string;
+        acceptanceCriteria?: unknown;
       };
+      const criteria = parseCreateCriteria(acceptanceCriteria);
       return await prisma.milestone.create({
         data: {
           name,
           projectId,
           ...(description && { description }),
           ...(dueDate && { dueDate: new Date(dueDate) }),
+          ...(criteria !== undefined && { acceptanceCriteria: JSON.stringify(criteria) }),
         },
         include: {
           project: true,

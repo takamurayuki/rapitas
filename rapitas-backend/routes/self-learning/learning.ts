@@ -209,13 +209,14 @@ export const learningRoutes = new Elysia({ prefix: '/learning' })
       }
       const role = evolution.basePromptKey?.replace(/^workflow_role_/, '') ?? 'unknown';
       const {
-        DEFAULT_COMPARISON_MODEL,
         DEFAULT_COMPARISON_BUDGET_USD,
+        getComparisonModel,
         beginComparisonRun,
         finishComparisonRun,
         selectComparisonSampleTasks,
         ComparisonLockedError,
       } = await import('../../services/self-learning/comparison/prompt-comparison-runner');
+      const modelName = getComparisonModel(); // resolved once so begin and finish record the same model
       const budgetUsd = body.budgetUsd ?? DEFAULT_COMPARISON_BUDGET_USD;
       // Empty/omitted sampleTaskIds = let the server pick (mirrors the
       // scheduler hook's automatic sampling) so the manual trigger button
@@ -225,13 +226,7 @@ export const learningRoutes = new Elysia({ prefix: '/learning' })
           ? body.sampleTaskIds
           : await selectComparisonSampleTasks(role, 5);
       try {
-        beginComparisonRun({
-          evolutionId: id,
-          role,
-          modelName: DEFAULT_COMPARISON_MODEL,
-          sampleTaskIds,
-          budgetUsd,
-        });
+        beginComparisonRun({ evolutionId: id, role, modelName, sampleTaskIds, budgetUsd });
       } catch (err) {
         if (err instanceof ComparisonLockedError) {
           set.status = 409;
@@ -242,7 +237,7 @@ export const learningRoutes = new Elysia({ prefix: '/learning' })
       void finishComparisonRun({
         evolutionId: id,
         role,
-        modelName: DEFAULT_COMPARISON_MODEL,
+        modelName,
         afterPrompt: evolution.afterPrompt,
         sampleTaskIds,
         budgetUsd,

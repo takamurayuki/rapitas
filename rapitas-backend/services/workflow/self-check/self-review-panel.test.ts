@@ -8,8 +8,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
+import { MODEL_TIER_TABLE } from '../../ai/model-tier-table/tier-table-data';
+import {
+  setModelOverridesDirForTest,
+  writeModelOverrides,
+} from '../../ai/model-tier-table/model-overrides-store';
 import { join } from 'path';
-import { AGGREGATOR_MODEL, PANEL_LENSES, runSelfReviewPanel } from './self-review-panel';
+import { getAggregatorModel, PANEL_LENSES, runSelfReviewPanel } from './self-review-panel';
 import { SELF_REVIEW_MODEL } from './self-review-runner';
 
 let wt = '';
@@ -41,7 +46,7 @@ function stub(
   let started = 0;
   return async (model: string, prompt: string, timeoutMs: number) => {
     calls.push({ model, prompt, timeoutMs });
-    if (model === AGGREGATOR_MODEL) return aggregate(prompt);
+    if (model === getAggregatorModel()) return aggregate(prompt);
     return members[started++]!();
   };
 }
@@ -55,6 +60,30 @@ const FOUR = [
   async () => memberReply('ghost.ts', 1, 'missing file'),
   async () => memberReply(undefined, undefined, 'no evidence'),
 ];
+
+describe('集約役のモデル（場面 7）', () => {
+  let dir = '';
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sr-agg-'));
+    setModelOverridesDirForTest(dir);
+  });
+  afterAll(() => {
+    setModelOverridesDirForTest(null);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('上書きに claude-sonnet-5-6 があれば集約役は 5.6 になる', async () => {
+    const sonnet55 = MODEL_TIER_TABLE.find((e) => e.modelId === 'claude-sonnet-5-5')!;
+
+    writeModelOverrides([
+      { ...sonnet55, modelId: 'claude-sonnet-5-6', aliases: [], unverified: ['料金', '段'] },
+    ]);
+    expect(getAggregatorModel()).toBe('claude-sonnet-5-6');
+    const calls: { model: string; prompt: string; timeoutMs: number }[] = [];
+    await runSelfReviewPanel(input(), { callModel: stub(FOUR, echo([]), calls) });
+    expect(calls[calls.length - 1]!.model).toBe('claude-sonnet-5-6');
+  });
+});
 
 describe('runSelfReviewPanel', () => {
   test('returns only findings with an existing file and line (acceptance 1)', async () => {
@@ -93,9 +122,9 @@ describe('runSelfReviewPanel', () => {
     });
     expect(calls.map((c) => c.model)).toEqual([
       ...Array(4).fill(SELF_REVIEW_MODEL),
-      AGGREGATOR_MODEL,
+      getAggregatorModel(),
     ]);
-    expect(AGGREGATOR_MODEL).toBe('claude-sonnet-5-5');
+
     expect(calls.every((c) => c.timeoutMs === 180_000)).toBe(true);
     PANEL_LENSES.forEach((lens, i) => expect(calls[i]!.prompt).toContain(lens.focus));
     expect(new Set(PANEL_LENSES.map((l) => l.id)).size).toBe(4);

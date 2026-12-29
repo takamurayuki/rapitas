@@ -381,9 +381,11 @@ CREATE TABLE "Theme" (
     "runtimeConfigJson" TEXT,
     "sortOrder" INTEGER NOT NULL DEFAULT 0,
     "autoRunPriority" INTEGER NOT NULL DEFAULT 0,
+    "projectId" INTEGER,
     "categoryId" INTEGER,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "Theme_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "Theme_categoryId_fkey" FOREIGN KEY ("categoryId") REFERENCES "Category" ("id") ON DELETE SET NULL ON UPDATE CASCADE
 );
 
@@ -933,6 +935,33 @@ CREATE TABLE "GitRetryMetric" (
     "maxDelay" INTEGER NOT NULL,
     "maxRetries" INTEGER NOT NULL,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
+CREATE TABLE "GoalStudyConfig" (
+    "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "workspaceId" INTEGER,
+    "projectId" INTEGER NOT NULL,
+    "kindsJson" TEXT NOT NULL,
+    "fieldsJson" TEXT NOT NULL,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "GoalStudyConfig_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "GoalStudyResult" (
+    "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "workspaceId" INTEGER,
+    "projectId" INTEGER NOT NULL,
+    "taskId" INTEGER,
+    "kindId" TEXT NOT NULL,
+    "score" INTEGER NOT NULL,
+    "mistakesJson" TEXT NOT NULL,
+    "solvedOn" TEXT NOT NULL,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "GoalStudyResult_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "GoalStudyResult_taskId_fkey" FOREIGN KEY ("taskId") REFERENCES "Task" ("id") ON DELETE SET NULL ON UPDATE CASCADE
 );
 
 -- CreateTable
@@ -2342,6 +2371,21 @@ CREATE INDEX "GitRetryMetric_createdAt_idx" ON "GitRetryMetric"("createdAt");
 
 -- CreateIndex
 CREATE INDEX "GitRetryMetric_workspaceId_idx" ON "GitRetryMetric"("workspaceId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "GoalStudyConfig_projectId_key" ON "GoalStudyConfig"("projectId");
+
+-- CreateIndex
+CREATE INDEX "GoalStudyConfig_workspaceId_idx" ON "GoalStudyConfig"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "GoalStudyResult_workspaceId_idx" ON "GoalStudyResult"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "GoalStudyResult_projectId_solvedOn_idx" ON "GoalStudyResult"("projectId", "solvedOn");
+
+-- CreateIndex
+CREATE INDEX "GoalStudyResult_taskId_idx" ON "GoalStudyResult"("taskId");
 
 -- CreateIndex
 CREATE INDEX "KnowledgeEntry_sourceType_sourceId_idx" ON "KnowledgeEntry"("sourceType", "sourceId");

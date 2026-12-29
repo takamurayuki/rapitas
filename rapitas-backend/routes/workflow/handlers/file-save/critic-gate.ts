@@ -29,6 +29,26 @@ export interface CriticGateOutcome {
 }
 
 /**
+ * The gate as it runs on research held back for a criteria rewrite.
+ *
+ * @param taskId - Task whose research is judged / 調査を批評するタスク
+ * @returns Judge of one report; resolves to its rejection or null / 不合格の内容か null を返す関数
+ */
+export function judgeSettledResearch(taskId: number) {
+  return async (savedContent: string, workflowMode: string | null) => {
+    const gate = await runPhaseCriticGate({
+      taskId,
+      fileType: 'research',
+      newStatus: 'research_done',
+      savedContent,
+      workflowMode,
+      criteriaSettled: true,
+    });
+    return gate.criticRejection;
+  };
+}
+
+/**
  * Applies the research/plan critic gate when the save advanced those phases.
  *
  * Research/plan critic gate (judge panel). After the artifact is saved and
@@ -40,6 +60,9 @@ export interface CriticGateOutcome {
  * via RAPITAS_PHASE_CRITIC=0. Lightweight-mode tasks skip it: they have no plan
  * phase, and trivial work must stay cheap. Fail-open when critics are down.
  *
+ * A research report that asks to rewrite the criteria is judged later, once
+ * they are settled (task 2308, criteria-critic-deferral.ts).
+ *
  * @param params - taskId / fileType / current newStatus / content / workflow mode / 入力一式
  * @returns Possibly rolled-back newStatus and the rejection details (or null)
  */
@@ -49,6 +72,8 @@ export async function runPhaseCriticGate(params: {
   newStatus: string | undefined;
   savedContent: string;
   workflowMode: string | null;
+  /** Set by the deferred run so the same report is not held back again. / 保留分の実行 */
+  criteriaSettled?: boolean;
 }): Promise<CriticGateOutcome> {
   const { taskId, fileType, savedContent, workflowMode } = params;
   let newStatus = params.newStatus;
@@ -72,6 +97,19 @@ export async function runPhaseCriticGate(params: {
     ((fileType === 'research' && newStatus === 'research_done') ||
       (fileType === 'plan' && newStatus === 'plan_created'))
   ) {
+    // NOTE: Lazy and marker-gated: only a report that carries a review reads the task.
+    if (
+      fileType === 'research' &&
+      !params.criteriaSettled &&
+      savedContent.includes('json criteria-review')
+    ) {
+      const { deferResearchCritic } =
+        await import('../../../../services/workflow/criteria-critic-deferral');
+      const judge = judgeSettledResearch(taskId);
+      if (await deferResearchCritic(taskId, savedContent, judge)) {
+        return { newStatus, criticRejection };
+      }
+    }
     const { applyPhaseCriticGate } = await import('../../../../services/workflow/phase-critic');
     // NOTE: The critic runs LLM judges SYNCHRONOUSLY inside this request.
     // Unbounded, its wall time (observed 80-150s) exceeds the saving agent's

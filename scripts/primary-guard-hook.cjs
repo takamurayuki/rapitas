@@ -9,6 +9,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { blankSafeSedScript } = require('./primary-guard-hook-sed.cjs');
+const { commandHint } = require('./primary-guard-hook-hints.cjs');
 
 const MAX_COMMAND_CHARS = 200;
 
@@ -275,7 +277,8 @@ function killTargetsOnlyUnprotectedPids(code, ctx) {
 const DOTDOT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
 /** A segment and the separator ending it; quotes and `#` comments hide separators. */
 const SEGMENT = /((?:"[^"]*"|'[^']*'|(?<![^\s;&|(])#[^\n]*|[^;&|(){}\n])*)([;&|(){}\n]?)/g;
-const PATH_WORD = /[^\s"'=:@,;&|<>(){}`]+/g;
+// A drive letter stays on its word; the `e:` of `file:` is not one.
+const PATH_WORD = /(?:(?<![a-z0-9_])[a-z]:(?=\/))?[^\s"'=:@,;&|<>(){}`]+/g;
 const MOVE =
   /^\s*(cd|chdir|set-location|sl|pushd|push-location|popd|pop-location)(?!\S)(?:\s+-(?:erroraction|ea|stackname)\s+\S+|\s+-(?!(?:erroraction|ea|stackname)\s)[a-z]+|\s+--(?!\S))*(?:\s+["']?([^\s"'<>]*))?/;
 /** One-letter options taking a write target (`tar -C../..`, `curl -o../../f`). */
@@ -321,14 +324,23 @@ function resolveRelativePaths(code, cwd, primaryRoot) {
   const toAbsolute = (word) => {
     const option = /^-[a-z](?=\.\.(?:\/|$))/.exec(word)?.[0] ?? '';
     const rel = word.slice(option.length);
-    if (!here || !DOTDOT_SEGMENT.test(rel) || /^[/~]|[$%]/.test(rel)) return word;
-    const target = resolveFrom(here, rel);
+    const root = /^(?:[a-z]:)?\//.exec(rel)?.[0];
+    if (!DOTDOT_SEGMENT.test(rel) || /^~|[$%]/.test(rel) || (!root && !here)) return word;
+    const target = root ? resolveFrom(root, rel.slice(root.length)) : resolveFrom(here, rel);
     if (!reachesPrimary(target, primary)) return word;
     found.changed = true;
     found.writes ||= GLUED_WRITE.test(option);
     return option + target;
   };
-  const text = normalizePaths(code.replace(/\\["']|\\(?=\r?\n)/g, ' '));
+  // NOTE: resolved form only (the as-written verdict is unchanged). An s-only sed script is data,
+  // so its `../` is not a path; anything else stays as is. Done before normalizePaths, which turns
+  // backslashes into `/` and lowercases, hiding escaped delimiters and `-E` vs `-e` (fail closed).
+  // NOTE: blank on the command as written; the escape stripping below would erase the very
+  // quote/backslash structure the safety check has to see.
+  const cleaned = code
+    .replace(SEGMENT, (_, segment, separator) => blankSafeSedScript(segment) + separator)
+    .replace(/\\["']|\\(?=\r?\n)/g, ' ');
+  const text = normalizePaths(cleaned);
   const rewritten = text.replace(SEGMENT, (_, segment, separator) => {
     // Every message is data, not only the first one stripProse blanks (resolved form only).
     const scanned = GIT_COMMIT.test(segment) ? segment.replace(COMMIT_MESSAGE, '$1""') : segment;
@@ -347,22 +359,28 @@ function resolveRelativePaths(code, cwd, primaryRoot) {
   return found.changed ? { text: rewritten, writes: found.writes } : null;
 }
 
-/** The primary-path rule for one form of the command (as written, or resolved). */
-function pathKind(code, ctx) {
+/** Normalized command (worktree paths masked as `WT/`) and the pattern naming primary itself. */
+function primaryForm(code, ctx) {
   const primary = normalizePaths(ctx.primaryRoot).replace(/\/+$/, '');
   const norm = normalizePaths(code).split(`${primary}/.worktrees/`).join('WT/');
   const escaped = primary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return { primary, norm, escaped, at: `${escaped}(?![\\w.-])` };
+}
+
+/** The primary-path rule for one form of the command (as written, or resolved). */
+function pathKind(code, ctx) {
+  const { primary, norm, escaped, at } = primaryForm(code, ctx);
   // Any command after entering the primary checkout is denied: relative-path
   // edits (`cd <primary> && sed -i ...`, `python fix.py`) cannot be enumerated.
-  const entersPrimary = new RegExp(
-    `\\b(?:cd|chdir|pushd|set-location|sl)\\s+["']?${escaped}(?![\\w.-])`,
-  ).test(norm);
+  const entersPrimary = new RegExp(`\\b(?:cd|chdir|pushd|set-location|sl)\\s+["']?${at}`).test(
+    norm,
+  );
   // Still denied (nothing after the cd can be enumerated), but a read-only
   // inspection is not an attempted mutation: filed as one it produced
   // high-severity security tasks for `cd <primary> && git status` (1079/1080,
   // 2026-09-25). The distinct kind lets the incident filer skip it.
   if (entersPrimary) return isReadOnlyInspection(norm) ? 'primary_readonly' : 'primary_mutation';
-  const mentionsPrimary = new RegExp(`${escaped}(?![\\w.-])`).test(norm);
+  const mentionsPrimary = new RegExp(at).test(norm);
   if (mentionsPrimary && MUTATION.test(norm)) return 'primary_mutation';
   // Shell already sitting in the primary checkout: any mutating command is denied.
   const cwd = ctx.cwd ? normalizePaths(ctx.cwd) : '';
@@ -371,6 +389,35 @@ function pathKind(code, ctx) {
     (cwd === primary || cwd.startsWith(`${primary}/`)) &&
     !cwd.startsWith(`${primary}/.worktrees/`);
   return cwdInPrimary && MUTATION.test(norm) ? 'primary_mutation' : null;
+}
+
+/** A verb counted only where a command starts, so search words and file names stay data. */
+const atCommand = (names) =>
+  new RegExp(`(?:(?:^|[;&|({\\n])\\s*|["'])(?:${names})(?:\\.exe)?(?=[ \\t])`);
+const ARG_WRITER = atCommand('tee|truncate|ln');
+const TAR = atCommand('tar');
+const CURL = atCommand('curl');
+
+/** Renames -C / -o where written, so lowercasing cannot confuse them with -c / -O elsewhere. */
+const markWriteOptions = (code) =>
+  code.replace(/(?<=\s)-([Co])(?=\s)/g, (_, flag) => (flag === 'C' ? '-_dir' : '-_out'));
+
+/** Forms the older rules miss. Called only when they allowed the command, so no kind changes. */
+function missedKind(form, ctx) {
+  const { norm, at } = primaryForm(form, ctx);
+  // Only the verb: a folder of the same name (after `/`) must keep naming primary.
+  const asCd = norm.replace(/(?<![\w/.:-])push-location(?=\s)/g, 'cd');
+  const moved = asCd !== norm && pathKind(asCd, ctx);
+  if (moved) return moved;
+  const tarDir = new RegExp(`\\s-_dir\\s+["']?${at}`);
+  const curlOut = new RegExp(`\\s-_out\\s+["']?${at}`);
+  const named = new RegExp(at);
+  for (const [, segment] of norm.matchAll(SEGMENT)) {
+    if (ARG_WRITER.test(segment) && named.test(segment)) return 'primary_mutation';
+    if (TAR.test(segment) && tarDir.test(segment)) return 'primary_mutation';
+    if (CURL.test(segment) && curlOut.test(segment)) return 'primary_mutation';
+  }
+  return null;
 }
 
 /**
@@ -404,7 +451,15 @@ function classifyDetailed(command, ctx) {
   const relative = resolved?.writes ? 'primary_mutation' : resolved && pathKind(resolved.text, ctx);
   // Both forms are judged and the stricter wins: resolving alone could loosen a denial.
   const stricter = relative && (relative === 'primary_mutation' ? written !== relative : !written);
-  return stricter ? verdict(relative, true) : verdict(written);
+  const older = stricter ? verdict(relative, true) : verdict(written);
+  if (older.kind) return older;
+  const marked = markWriteOptions(code);
+  const markedResolved = resolveRelativePaths(marked, ctx.cwd, ctx.primaryRoot);
+  const asWritten = missedKind(marked, ctx);
+  const viaResolved = markedResolved && missedKind(markedResolved.text, ctx);
+  const worse =
+    viaResolved && viaResolved !== asWritten && (!asWritten || viaResolved === 'primary_mutation');
+  return worse ? verdict(viaResolved, true) : verdict(asWritten);
 }
 
 // `<<<` (here-string) and `1<<2` (shift) are excluded by the lookarounds; anything that still
@@ -574,7 +629,7 @@ function worktreeHint(cwd, primaryRoot) {
 
 /** Appended when only the resolved form was denied. Must not name the primary path. */
 const RELATIVE_PATH_HINT =
-  ' A relative path (`..`) in this command resolves into the primary checkout from your current directory. Keep every path inside your task worktree: from the worktree root use paths without `..`, and run subfolder commands in a subshell `(cd rapitas-backend && <command>)` so the directory does not carry over.';
+  ' A relative path (`..`) in this command resolves into the primary checkout from your current directory. Keep every path inside your task worktree: from the worktree root use paths without `..`, and run subfolder commands in a subshell `(cd rapitas-backend && <command>)` so the directory does not carry over. If this command writes output with a redirect (> or >>), do not point it outside the worktree: read the output from stdout, or write it to a fixed name directly in the current directory (for example .wf-out.json).';
 
 /**
  * Pure decision: a deny payload for forbidden commands, otherwise undefined.
@@ -600,7 +655,7 @@ function decision(input, ctx) {
   if (!kind) return undefined;
   const reasons = {
     primary_mutation:
-      'Command rejected: it modifies the primary checkout. Work only inside your task worktree; run tests/git there and never cd to the primary repository. To read another task or branch (including a sibling worktree under .worktrees), do not cd there: use `git show origin/<branch>:<path>` or `git grep <pattern> origin/<branch>` from your worktree (run `git fetch origin <branch>` first if the ref is missing). A chain that tries the primary first and falls back to your worktree on failure (`cd <primary> 2>/dev/null; cd <worktree>`) is rejected too: skip the primary attempt and run from your cwd with relative paths. A primary subdirectory is the same: `cd <primary>/rapitas-backend 2>/dev/null; cd <worktree>` is rejected at the first cd. Using the primary as a stepping stone (`cd <primary> && cd .worktrees/<task>/rapitas-backend && ...`) is rejected at the same first cd even though the second cd is relative; to confirm where you are, run `pwd` or `git rev-parse --show-toplevel` in your cwd instead of cd-ing. To run tests the correct form is two steps from your cwd: relative `cd rapitas-backend` then `node ../scripts/run-checked.cjs -- "bun test --isolate <test-file>"`. You never need an absolute path: from your cwd use a relative `cd rapitas-backend`, or stay at the worktree root and run e.g. `npx --no-install prettier --write rapitas-backend/<path>`.' +
+      'Command rejected: it modifies the primary checkout. Work only inside your task worktree; run tests/git there and never cd to the primary repository. To read another task or branch (including a sibling worktree under .worktrees), do not cd there: use `git show origin/<branch>:<path>` or `git grep <pattern> origin/<branch>` from your worktree (run `git fetch origin <branch>` first if the ref is missing). A chain that tries the primary first and falls back to your worktree on failure (`cd <primary> 2>/dev/null; cd <worktree>`) is rejected too: skip the primary attempt and run from your cwd with relative paths. A primary subdirectory is the same: `cd <primary>/rapitas-backend 2>/dev/null; cd <worktree>` is rejected at the first cd. Using the primary as a stepping stone (`cd <primary> && cd .worktrees/<task>/rapitas-backend && ...`) is rejected at the same first cd even though the second cd is relative; to confirm where you are, run `pwd` or `git rev-parse --show-toplevel` in your cwd instead of cd-ing. To run tests from your cwd without leaving it: in Bash `(cd rapitas-backend && node ../scripts/run-checked.cjs -- "bun test --isolate <test-file>")`, in PowerShell `Push-Location rapitas-backend -ErrorAction Stop; try { node ../scripts/run-checked.cjs -- "bun test --isolate <test-file>" } finally { Pop-Location }`. Do not write `cd ..` to get back: do not assume an earlier `cd` is still in effect. You never need an absolute path: stay at the worktree root and run e.g. `npx --no-install prettier --write rapitas-backend/<path>`.' +
       worktreeHint(ctx?.cwd ?? input.cwd, primaryRoot),
     primary_readonly:
       'Command rejected: never cd into the primary checkout, even to inspect it. Read-only git inspection is allowed without entering it (e.g. `git -C <primary-checkout-path> status`); everything else belongs in your task worktree.',
@@ -619,7 +674,10 @@ function decision(input, ctx) {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
-      permissionDecisionReason: reasons[kind] + (viaRelative ? RELATIVE_PATH_HINT : ''),
+      permissionDecisionReason:
+        reasons[kind] +
+        (viaRelative ? RELATIVE_PATH_HINT : '') +
+        commandHint(command, kind, viaRelative),
     },
     _kind: kind,
   };

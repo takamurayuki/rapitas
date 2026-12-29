@@ -13,7 +13,10 @@ import { sanitizeMarkdownContent } from '../../utils/common/mojibake-detector';
 import { findSaturatedTheme, findNearDuplicate, CONCERN_NEARDUP_JACCARD } from './theme-saturation';
 import { resolveTaskThemeId, resolveDefaultThemeId } from './theme-resolution';
 import { resolveFiling } from './concern-recurrence-policy';
+import { dedupContentHash } from './concern-dedup-hash';
 import { checkConcernStillRelevant } from './concern-relevance-check';
+import { captureCitationTag } from './concern-review-snapshot';
+import { isDiscardedTaskCoolingOff } from './concern-discard-cooloff';
 import {
   normalizeConcernType,
   normalizeConcernSeverity,
@@ -44,8 +47,9 @@ const TERMINAL_TASK_STATUSES = ['done', 'completed', 'failed', 'cancelled', 'arc
 
 /**
  * Finds a LIVE concern that should dedup-block a new filing with this hash, or
- * null when none does. "Live" = still actionable: an `open` concern, or a
- * `task_created` concern whose follow-up task hasn't reached a terminal state.
+ * null when none does. "Live" = still actionable: an `open` concern, a
+ * `task_created` concern whose follow-up task hasn't reached a terminal state,
+ * or one whose task was discarded (cancelled or deleted) within the cool-off.
  *
  * Resolved, dismissed-elsewhere by forgetting (non-active), and `task_created`
  * rows whose task already finished do NOT block: the same signature recurring
@@ -53,11 +57,13 @@ const TERMINAL_TASK_STATUSES = ['done', 'completed', 'failed', 'cancelled', 'arc
  * workflow ci_watch filed, that got fixed, then broke again — and must file a
  * fresh concern instead of being silently swallowed by the closed-out row's
  * hash. A `dismissed` row still blocks (respects the user's explicit dismiss).
+ * Security concerns get no cool-off.
  *
  * @param hash - contentHash of the concern being filed / 起票する懸念のハッシュ
+ * @param type - Type of the concern being filed / 起票する懸念の種別
  * @returns Blocking concern id, or null when a fresh filing is allowed / ブロックするID、無ければnull
  */
-async function findBlockingDuplicate(hash: string): Promise<number | null> {
+async function findBlockingDuplicate(hash: string, type: string): Promise<number | null> {
   // `resolved` and forgotten (forgettingStage != 'active') rows are excluded in
   // the query: they represent a closed-out problem, so a recurrence is new.
   const rows = await prisma.knowledgeEntry.findMany({
@@ -67,18 +73,22 @@ async function findBlockingDuplicate(hash: string): Promise<number | null> {
       forgettingStage: 'active',
       sourceId: { not: 'resolved' },
     },
-    select: { id: true, sourceId: true },
+    select: { id: true, sourceId: true, category: true },
   });
   for (const row of rows) {
     const sourceId = row.sourceId ?? 'open';
     const taskMatch = sourceId.match(/^task_(\d+)$/);
     if (!taskMatch) return row.id; // 'open' or 'dismissed' → still live/blocking
-    // task_created: block only while the follow-up task is still in flight. A
-    // terminal (or deleted) task means the fix landed, so a recurrence re-files.
+    // task_created: block while the follow-up task is in flight. A finished one
+    // means the fix landed, so a recurrence re-files; a discarded one does not.
+    const taskId = Number(taskMatch[1]);
     const task = await prisma.task
-      .findUnique({ where: { id: Number(taskMatch[1]) }, select: { status: true } })
+      .findUnique({ where: { id: taskId }, select: { status: true, updatedAt: true } })
       .catch(() => null);
     if (task && !TERMINAL_TASK_STATUSES.includes(task.status)) return row.id;
+    // Security notices are never cooled off, whichever side is marked security.
+    if (row.category === 'security' || type === 'security') continue;
+    if (await isDiscardedTaskCoolingOff(taskId, task)) return row.id;
   }
   return null;
 }
@@ -110,10 +120,15 @@ export async function submitConcern(input: SubmitConcernInput): Promise<ConcernF
   // A stable dedupKey wins over title+detail so a recurring concern whose detail
   // carries volatile parts (stack traces, counts) is still filed only once.
   const hash = input.dedupKey
-    ? contentHash(`concern-dedup:${input.dedupKey}`)
+    ? dedupContentHash(input.dedupKey)
     : contentHash(`concern:${input.title}:${input.detail}`);
 
-  const decision = await resolveFiling(prisma, { input, hash, severity, findBlockingDuplicate });
+  const decision = await resolveFiling(prisma, {
+    input,
+    hash,
+    severity,
+    findBlockingDuplicate: (h) => findBlockingDuplicate(h, type),
+  });
   if (decision.reuseId != null) {
     const reason = decision.reuseReason ?? 'dedup-live-duplicate';
     return { id: decision.reuseId, outcome: 'reused', reason, stored: false };
@@ -202,6 +217,12 @@ export async function submitConcern(input: SubmitConcernInput): Promise<ConcernF
   if (themeId == null) {
     if (input.originTaskId != null) themeId = await resolveTaskThemeId(input.originTaskId);
     if (themeId == null) themeId = await resolveDefaultThemeId();
+  }
+
+  // The promoter compares these lines with the origin task's merged head (task 2215).
+  if (input.source === 'adversarial_review_out_of_criteria' && input.originTaskId != null) {
+    const cite = await captureCitationTag(input.originTaskId, input.location);
+    if (cite) tags.push(cite);
   }
 
   const entry = await prisma.knowledgeEntry.create({

@@ -19,7 +19,7 @@ mock.module('../../../../config/logger', () => ({
 const { handleSelfCheck, parseSelfCheckBody } = await import('./self-check-handler');
 import type { SelfCheckDeps } from '../../../../services/workflow/self-check';
 import { buildScenarioRows } from '../../../../services/agents/verification/review-criteria';
-import { AGGREGATOR_MODEL } from '../../../../services/workflow/self-check/self-review-panel';
+import { getAggregatorModel } from '../../../../services/workflow/self-check/self-review-panel';
 import {
   runSelfReviewForJob,
   type PanelOnceDeps,
@@ -213,7 +213,7 @@ describe('handleSelfCheck with the once-per-task panel', () => {
       isOff: async () => false,
       callModel: async (model) => {
         calls.push(model);
-        return model === AGGREGATOR_MODEL
+        return model === getAggregatorModel()
           ? `{"findings":[{"sources":["c1"],"file":"${FILE}","line":2,"severity":"major"}]}`
           : `{"findings":[${reply}]}`;
       },
@@ -274,7 +274,7 @@ describe('handleSelfCheck with the once-per-task panel', () => {
     const h = panel(104);
     const call = h.panelDeps.callModel!;
     h.panelDeps.callModel = async (...args) =>
-      args[0] === AGGREGATOR_MODEL ? 'no json' : call(...args);
+      args[0] === getAggregatorModel() ? 'no json' : call(...args);
     const { selfReview, res } = await h.check();
     expect(selfReview.findings).toEqual([]);
     expect(h.of('self_review_panel_finished')[0]!.payload).toMatchObject({

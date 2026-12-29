@@ -48,6 +48,29 @@ describe('GET /tasks/executing', () => {
     expectBySession(executionReads().slice(1));
   });
 
+  test('route: a waiting row returns its answer options parsed from the stored JSON', async () => {
+    const details = { options: [{ label: 'develop' }, { label: 'release' }], multiSelect: false };
+    reset({
+      'agentExecution.findMany': (args) =>
+        JSON.stringify(args.where).includes('completedAt')
+          ? []
+          : [
+              {
+                ...running(2, 8),
+                status: 'waiting_for_input',
+                question: 'どちら？',
+                questionDetails: JSON.stringify(details),
+              },
+            ],
+    });
+    const app = new Elysia().use(agentResumeRouter);
+    const res = await app.handle(new Request('http://localhost/tasks/executing'));
+    const body = (await res.json()) as Array<{ questionDetails: unknown }>;
+    expect(body[0].questionDetails).toEqual(details);
+    const select = executionReads()[0].args.select as Record<string, unknown>;
+    expect(select.questionDetails).toBe(true);
+  });
+
   test('route: an executing task without sessions sums nothing', async () => {
     reset({ 'agentExecution.findMany': rows }, []);
     const body = await getExecuting();

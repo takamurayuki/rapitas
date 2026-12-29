@@ -51,6 +51,17 @@ export interface GoalDetail extends Omit<GoalSummary, 'nextMilestone'> {
   unassignedTaskCount: number;
 }
 
+/** This week's proposal to re-spread due dates (GET /goals/:id/reschedule). */
+export interface RescheduleDraft {
+  id: number;
+  overdueCount: number;
+  completedCount: number;
+  endDate: string;
+  /** True when there was no future due date, so the end is new. */
+  endIsNew: boolean;
+  changes: Array<{ taskId: number; title: string; from: string; to: string }>;
+}
+
 /** A task of the goal that is not filed under a milestone yet. */
 export interface UnassignedTask {
   id: number;

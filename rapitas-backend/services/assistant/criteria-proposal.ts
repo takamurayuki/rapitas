@@ -34,6 +34,7 @@ import { checkSpecQuality } from '../intake/spec-quality-checker';
 import { normalizeCriteria, withoutCriteriaSection, MAX_CRITERION_LENGTH } from './criteria-text';
 import { classifyVerifier, findVagueTerm, type CriterionVerifier } from './criteria-wording';
 import { findCriterionIssues, findSpecIssues, type CriterionIssue } from './criteria-rules';
+import { issuesFor, parseList, withoutGoalsPenalty } from './criteria-non-development';
 import {
   detectTaskKind,
   supplementCandidates,
@@ -115,18 +116,8 @@ export interface CriteriaProposalInput {
   description?: string | null;
   goals?: unknown;
   constraints?: unknown;
-}
-
-/** A JSON-array string, an array, or nothing — the shapes the spec columns use. */
-function parseList(value: unknown): unknown[] {
-  if (Array.isArray(value)) return value;
-  if (typeof value !== 'string' || !value.trim()) return [];
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  /** False for a non-development theme: development-only findings are left out. Default true. */
+  isDevelopment?: boolean;
 }
 
 /**
@@ -155,7 +146,7 @@ function context(input: CriteriaProposalInput) {
   const candidates = new Map<string, SupplementCandidate>(
     supplementCandidates(base, kind).map((c) => [c.text.slice(0, MAX_CRITERION_LENGTH), c]),
   );
-  return { kind, candidates };
+  return { kind, candidates, development: input.isDevelopment !== false };
 }
 
 type Context = ReturnType<typeof context>;
@@ -169,7 +160,10 @@ function describe(text: string, ctx: Context, supplemented: boolean): ProposedCr
   const verifier = own?.verifier ?? classifyVerifier(text, ctx.kind);
   // A sentence ラピ wrote without material is already flagged as generic;
   // listing rule breaks on top would only repeat "reword this".
-  const issues = own?.generic ? [] : findCriterionIssues(text, verifier);
+  const issues = issuesFor(
+    ctx.development,
+    own?.generic ? [] : findCriterionIssues(text, verifier),
+  );
   return {
     text,
     verifier,
@@ -191,19 +185,24 @@ function qualityOf(input: CriteriaProposalInput, items: ProposedCriterion[]): Cr
   const vague = items.filter((i) => i.vague);
   const generic = items.filter((i) => i.generic);
   const broken = items.filter((i) => i.issues && i.issues.length > 0);
-  const specIssues = findSpecIssues({
-    title: input.title,
-    description: input.description ?? null,
-    acceptanceCriteria: items.map((i) => i.text),
-  });
+  const development = input.isDevelopment !== false;
+  const specIssues = issuesFor(
+    development,
+    findSpecIssues({
+      title: input.title,
+      description: input.description ?? null,
+      acceptanceCriteria: items.map((i) => i.text),
+    }),
+  );
+  const graded = development ? spec : withoutGoalsPenalty(spec);
   return {
-    score: spec.score,
-    isAdequate: spec.isAdequate,
+    score: graded.score,
+    isAdequate: graded.isAdequate,
     vagueCount: vague.length,
     issueCount: broken.length,
     specIssues,
     reasons: [
-      ...spec.reasons,
+      ...graded.reasons,
       ...vague.map((i) => `「${i.text}」の「${i.vague!.term}」は確かめにくい言葉です。`),
       ...broken.map((i) => `「${i.text}」: ${i.issues![0].message}${i.issues![0].suggestion}`),
       ...specIssues.map((i) => `${i.message}${i.suggestion}`),
@@ -227,7 +226,6 @@ export function proposeCriteria(raw: CriteriaProposalInput): CriteriaProposal {
   const proposed = normalizeCriteria(input.proposed).slice(0, MAX_PROPOSED_CRITERIA);
   const ctx = context(input);
   const items: ProposedCriterion[] = proposed.map((text) => describe(text, ctx, false));
-
   const taken = new Set(proposed);
   for (const text of ctx.candidates.keys()) {
     if (items.length >= MIN_PROPOSED_CRITERIA) break;

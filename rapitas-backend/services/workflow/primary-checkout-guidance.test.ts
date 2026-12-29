@@ -204,3 +204,127 @@ describe('PRIMARY_CHECKOUT_GUIDANCE cwd-preserving run forms (task 2088)', () =>
     },
   );
 });
+
+// Task 2163: task 2162 was denied for a `../` inside a sed script and retried the same rewrite
+// through jq; the guidance now names that cause and the Edit tool as the way out.
+describe('PRIMARY_CHECKOUT_GUIDANCE quoted ../ rule (task 2163)', () => {
+  test.each([
+    ['ja', 'クォートされたプログラム内の `../`', 'Edit ツール'],
+    ['en', 'A `../` inside the quoted program', 'Edit tool'],
+  ] as const)('%s names the quoted ../ cause and the Edit tool', (lang, cause, tool) => {
+    const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+    expect(text).toContain(cause);
+    expect(text).toContain(tool);
+    expect(text).toContain('$f');
+  });
+
+  test('the denied sed shape is rejected by the hook, so the guidance is not advice for a pass', () => {
+    const { classify } = require('../../../scripts/primary-guard-hook.cjs') as {
+      classify: (command: string, ctx: Record<string, string>) => string | null;
+    };
+    const ctx = {
+      primaryRoot: 'C:/Projects/rapitas',
+      cwd: 'C:/Projects/rapitas/.worktrees/task-1',
+      guardRepoRoot: 'c:/projects/rapitas',
+    };
+    const sed = `f=a/b.test.ts\nsed -i "s|^mock.module('../x|mock.module('../../x|" "$f"`;
+    expect(classify(sed, ctx)).toBe('primary_mutation');
+  });
+
+  test.each([
+    ['ja', 'クォートされたプログラム内の `../`'],
+    ['en', 'A `../` inside the quoted program'],
+  ] as const)('role prompts include quoted dotdot guidance in %s', (lang, cause) => {
+    const t = buildRoleTexts(1, { title: 't', description: null }, lang);
+    expect(t.implementer.constraints).toContain(cause);
+  });
+});
+
+// Task 2208: tasks 2195 and 2202 hit the same `../` denial through `node -e`, which the
+// tool list of task 2163 (sed/jq/awk/perl) did not name.
+describe('PRIMARY_CHECKOUT_GUIDANCE interpreter rule (task 2208)', () => {
+  test.each(['ja', 'en'] as const)(
+    'guidance ja and en both name node -e and python -c (%s)',
+    (lang) => {
+      const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+      expect(text).toContain('node -e');
+      expect(text).toContain('python -c');
+    },
+  );
+
+  test.each([
+    ['ja', 'Edit ツール'],
+    ['en', 'Edit tool'],
+  ] as const)('guidance offers only the Edit tool as the alternative (%s)', (lang, tool) => {
+    const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+    expect(text).toContain(tool);
+    expect(text).not.toMatch(/write the script to a file|スクリプトをファイルに書/);
+  });
+
+  test.each(['ja', 'en'] as const)(
+    'buildRoleTexts includes node -e guidance in implementer constraints (%s)',
+    (lang) => {
+      const t = buildRoleTexts(1, { title: 't', description: null }, lang);
+      expect(t.implementer.constraints).toContain('node -e');
+      expect(t.implementer.constraints).toContain('python -c');
+    },
+  );
+});
+
+// Task 2264: task 2260 wrote a second `cd ..` believing an earlier `cd` was still in effect.
+describe('PRIMARY_CHECKOUT_GUIDANCE no cd back (task 2264)', () => {
+  const NO_CD_BACK = {
+    ja: ['現在位置を直前の操作から推測せず', '`cd ..` で戻ろうとしないでください'],
+    en: ['do not infer your location from an earlier command', 'do not write `cd ..` to get back'],
+  } as const;
+
+  test.each(['ja', 'en'] as const)(
+    '%s tells agents not to infer the cwd or write cd ..',
+    (lang) => {
+      const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+      for (const phrase of NO_CD_BACK[lang]) expect(text).toContain(phrase);
+      // Codex and Gemini read this too, so the text must not promise a cwd reset.
+      expect(text).toMatch(/持ち越されるかは実行系で異なる|depends on the runtime/);
+    },
+  );
+
+  test('role prompts carry the no-cd-back rule', () => {
+    for (const lang of ['ja', 'en'] as const) {
+      const t = buildRoleTexts(1, { title: 't', description: null }, lang);
+      for (const text of [
+        t.researcher.items,
+        t.planner.instruction,
+        t.implementer.constraints,
+        t.verifier.instruction,
+      ]) {
+        for (const phrase of NO_CD_BACK[lang]) expect(text).toContain(phrase);
+      }
+    }
+  });
+});
+
+// Task 2289: jq's `..` in the verifier's task 2282 command was read as a parent directory.
+describe('PRIMARY_CHECKOUT_GUIDANCE jq recursive descent (task 2289)', () => {
+  test.each([
+    ['ja', 'パスの `../` を別の書き方にして通そうとしないでください'],
+    ['en', 'never respell a `../` path to get it through'],
+  ] as const)('jq の .. を recurse と書く案内がある (%s)', (lang, limit) => {
+    const text = PRIMARY_CHECKOUT_GUIDANCE[lang];
+    expect(text).toContain('jq');
+    expect(text).toContain('`recurse`');
+    expect(text).toContain(limit);
+  });
+
+  test('.. は拒否され recurse は通る', () => {
+    const { classify } = require('../../../scripts/primary-guard-hook.cjs') as {
+      classify: (command: string, ctx: Record<string, string>) => string | null;
+    };
+    const ctx = {
+      primaryRoot: 'C:/Projects/rapitas',
+      cwd: 'C:/Projects/rapitas/.worktrees/task-1',
+      guardRepoRoot: 'c:/projects/rapitas',
+    };
+    expect(classify("jq '.. | objects' a.json > b.json", ctx)).toBe('primary_mutation');
+    expect(classify("jq 'recurse | objects' a.json > b.json", ctx)).toBeNull();
+  });
+});
