@@ -61,6 +61,19 @@ async function verifiedTaskWithJob() {
   return task;
 }
 
+describe('the fixture encryption key', () => {
+  // NOTE: Without a key in the environment the save path falls through to the
+  // OS keyring, which keyring-guard refuses once a process holds 1024+
+  // descriptors (the main-sync PR's batched changed-tests run, #2395).
+  test('comes from the environment, so no test here reaches the OS keyring', async () => {
+    const { resolveEncryptionKey, getKeySource, __resetKeyCache } =
+      await import('../../../../../../utils/common/encryption-key-resolver');
+    __resetKeyCache();
+    resolveEncryptionKey();
+    expect(getKeySource()).toBe('env');
+  });
+});
+
 describe('合格の保存後に届く failure 主張', () => {
   test('必須でない検査だけなら失敗として受け付けない', async () => {
     const task = await verifiedTaskWithJob();

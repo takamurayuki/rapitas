@@ -11,6 +11,14 @@ import { join } from 'node:path';
 import { PrismaClient } from '../../../../../../generated/prisma-sqlite';
 import { SQLITE_INIT_SQL } from '../../../../../../src/generated/sqlite-init-sql';
 
+// NOTE: A fixed test key keeps the save path off the OS keyring. Without it the
+// resolver reaches the developer's real keychain, and on Linux keyring-guard
+// refuses once a batched run holds 1024+ descriptors, failing every save (#2395).
+const originalEncryptionKey = process.env.ENCRYPTION_KEY;
+if (!/^[0-9a-f]{64}$/i.test(originalEncryptionKey ?? '')) {
+  process.env.ENCRYPTION_KEY = 'a1'.repeat(32);
+}
+
 const dir = mkdtempSync(join(tmpdir(), 'rapitas-late-fail-'));
 const dbPath = join(dir, 'test.db');
 const init = new Database(dbPath);
@@ -42,6 +50,8 @@ mock.module('../../../../../../services/workflow/workflow-runner', () => ({
 afterAll(async () => {
   await db.$disconnect();
   rmSync(dir, { recursive: true, force: true });
+  if (originalEncryptionKey === undefined) delete process.env.ENCRYPTION_KEY;
+  else process.env.ENCRYPTION_KEY = originalEncryptionKey;
 });
 
 export const LATE_FAIL = 'late_fail_verify_admitted';
