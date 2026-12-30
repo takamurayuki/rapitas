@@ -19,8 +19,8 @@ const CHILD_TIMEOUT_MS = 20_000;
 const MARKER = '__KEYRING_GUARD_RESULT__';
 
 // NOTE: Constant source text on purpose — count and marker arrive as process.argv[1..2], and the
-// module paths are fixed, relative to the child's cwd. No file-location value reaches the
-// `bash -c` call (CodeQL js/shell-command-injection-from-environment).
+// module paths are fixed, relative to the child's cwd. The child is started by `prlimit` with
+// no shell, so no value reaches a shell command (CodeQL js/shell-command-injection-from-environment).
 const CHILD_SCRIPT = `
 const fs = require('fs');
 const path = require('path');
@@ -53,7 +53,7 @@ describe('child script source (runs on every platform)', () => {
     expect(source.slice(start, end)).not.toContain('$' + '{');
   });
 
-  it('passes no file-location value to the bash -c invocation', () => {
+  it('starts the child through prlimit, with no shell and no file-location value', () => {
     const source = readFileSync(import.meta.path, 'utf8');
     // NOTE: Needles are assembled from parts so they never match this test's own text.
     const start = source.indexOf('const child = ' + 'spawnSync(');
@@ -61,9 +61,13 @@ describe('child script source (runs on every platform)', () => {
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const argv = source.slice(start, end);
-    expect(argv).toContain("'-c'");
+    expect(argv).toContain("'prlimit'");
+    expect(argv).toContain("'--nofile=4096:4096'");
+    expect(argv).not.toContain("'bash'");
+    expect(argv).not.toContain("'-c'");
     expect(argv).not.toContain('import.' + 'meta');
     expect(argv).not.toContain('BACKEND_' + 'DIR');
+    expect(source).not.toContain('shell: ' + 'true');
   });
 
   it('loads both modules by fixed paths relative to the backend directory', () => {
@@ -88,10 +92,11 @@ describe.skipIf(process.platform !== 'linux')('keyring paths with 1100 open desc
     const home = mkdtempSync(join(tmpdir(), 'keyring-guard-'));
     try {
       const child = spawnSync(
-        'bash',
+        'prlimit',
         [
-          '-c',
-          'ulimit -n 4096 && exec "$0" "$@"',
+          '--nofile=4096:4096',
+          // prlimit has its own -e option; keep it from consuming the child's.
+          '--',
           process.execPath,
           '-e',
           CHILD_SCRIPT,
