@@ -3,9 +3,9 @@
  *
  * Fails when one of the three npm lockfiles resolves semver, glob, terser,
  * minimatch, parse5, es-toolkit or postcss-selector-parser below the release that
- * fixes its advisory (tasks 2033, 2030, 2188, 2229 and 2231). It also holds tao in the
- * desktop Cargo.lock at its fixed release (task 2291). It does not scan for new advisories;
- * osv-scanner does that.
+ * fixes its advisory (tasks 2033, 2030, 2188, 2229 and 2231). It also holds tao, zbus and
+ * zvariant in the desktop Cargo.lock at their fixed releases (tasks 2291 and 2370). It does
+ * not scan for new advisories; osv-scanner does that.
  */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -25,7 +25,8 @@ const FRONTEND_FLOORS: Floors = {
   glob: { '14': '14.0.6' },
   terser: { '5': '5.51.3' },
   // 3.x is outside both advisory ranges (they start at 7.0.0), so it has no floor.
-  minimatch: { '7': '11.0.8', '8': '11.0.8', '9': '11.0.8', '10': '11.0.8', '11': '11.0.8' },
+  // 10.x and 11.x are held at the GHSA-p9q2-3w37-w9wr fix (task 2372).
+  minimatch: { '7': '11.0.8', '8': '11.0.8', '9': '11.0.8', '10': '11.0.25', '11': '11.0.25' },
   // GHSA-wp8c-jm64-5g84 covers >=7.0.0 <8.1.1; jsdom (tests only) pulls it in.
   parse5: { '7': '8.1.1', '8': '8.1.1' },
   // GHSA-mc5p-3gj7-h877; shipped through mermaid and recharts.
@@ -35,8 +36,15 @@ const FRONTEND_FLOORS: Floors = {
 };
 const SEMVER_FLOORS: Floors = { semver: { '7': '7.8.6' } };
 
-// RUSTSEC-2026-0717; pulled into the desktop app through tauri-runtime-wry.
-const CARGO_FLOORS: Floors = { tao: { '0': '0.37.2' } };
+const CARGO_FLOORS: Floors = {
+  // RUSTSEC-2026-0717; pulled into the desktop app through tauri-runtime-wry.
+  tao: { '0': '0.37.2' },
+  // RUSTSEC-2026-0740. The advisory also covers 6.x below 6.10.0, so a later move to 6 must
+  // not land on an affected release.
+  zbus: { '5': '5.19.2', '6': '6.10.0' },
+  // RUSTSEC-2026-0741.
+  zvariant: { '5': '5.15.2' },
+};
 
 // terser is absent here: it is only an optional peer of vite, so zero entries is legitimate.
 const FRONTEND_REQUIRED = [
@@ -196,6 +204,13 @@ const judgePnpm = (text: string): string[] =>
   violations(fromPnpmLock(text), FRONTEND_FLOORS, FRONTEND_REQUIRED);
 const judgeCargo = (text: string): string[] =>
   violations(fromCargoLock(text, 'tao'), CARGO_FLOORS, ['tao']);
+const judgeZbus = (text: string): string[] =>
+  violations([...fromCargoLock(text, 'zbus'), ...fromCargoLock(text, 'zvariant')], CARGO_FLOORS, [
+    'zbus',
+    'zvariant',
+  ]);
+const crate = (name: string, version: string): string =>
+  `name = "${name}"\nversion = "${version}"\n`;
 
 describe('lockfile security floors', () => {
   it('frontend のロックに下限未満の版が無い', () => {
@@ -219,6 +234,7 @@ describe('lockfile security floors', () => {
       ['14.0.6', '14.0.5'],
       ['5.51.3', '5.51.2'],
       ['11.0.8', '11.0.7'],
+      ['11.0.25', '11.0.24'],
       ['6.1.6', '6.1.5'],
     ]) {
       expect(isBelow(floor, floor)).toBe(false);
@@ -240,7 +256,7 @@ describe('lockfile security floors', () => {
     const lock = [
       '  semver@7.8.6:',
       '  glob@14.0.6:',
-      '  minimatch@11.0.8:',
+      '  minimatch@11.0.25:',
       '  parse5@8.1.1:',
       '  es-toolkit@1.53.1:',
       '  postcss-selector-parser@6.1.6:',
@@ -280,7 +296,7 @@ describe('lockfile security floors', () => {
       'semver@7.7.4 < 7.8.6',
       'glob@14.0.4 < 14.0.6',
       'terser@5.46.2 < 5.51.3',
-      'minimatch@10.2.5 < 11.0.8',
+      'minimatch@10.2.5 < 11.0.25',
       'parse5@8.0.1 < 8.1.1',
       'es-toolkit@1.46.1 < 1.53.1',
       'postcss-selector-parser@6.1.5 < 6.1.6',
@@ -298,16 +314,19 @@ describe('lockfile security floors', () => {
     ).toEqual([{ name: 'semver', version: '7.7.4' }]);
   });
 
-  it('minimatch は 11.0.8 未満の 7〜11 系を不合格にし 3 系は判定しない', () => {
-    const lock = ['3.1.5', '7.0.0', '8.0.4', '9.0.9', '10.2.5', '11.0.7', '11.0.8']
+  it('minimatch は 7〜9 系の 11.0.8 未満と 10・11 系の 11.0.25 未満を不合格にし 3 系は判定しない', () => {
+    const versions = ['3.1.5', '7.0.0', '8.0.4', '9.0.9', '10.2.5'];
+    const lock = [...versions, '11.0.7', '11.0.8', '11.0.24', '11.0.25']
       .map((v) => `  minimatch@${v}:`)
       .join('\n');
     expect(violations(fromPnpmLock(lock), FRONTEND_FLOORS, [])).toEqual([
       'minimatch@7.0.0 < 11.0.8',
       'minimatch@8.0.4 < 11.0.8',
       'minimatch@9.0.9 < 11.0.8',
-      'minimatch@10.2.5 < 11.0.8',
-      'minimatch@11.0.7 < 11.0.8',
+      'minimatch@10.2.5 < 11.0.25',
+      'minimatch@11.0.7 < 11.0.25',
+      'minimatch@11.0.8 < 11.0.25',
+      'minimatch@11.0.24 < 11.0.25',
     ]);
   });
 
@@ -388,5 +407,45 @@ describe('lockfile security floors', () => {
       'version = "0.1.4"',
     ].join('\r\n');
     expect(fromCargoLock(lock, 'tao')).toEqual([{ name: 'tao', version: '0.37.1' }]);
+  });
+
+  it('Cargo.lock の zbus と zvariant に下限未満の版が無い', () => {
+    expect(judgeZbus(read('rapitas-desktop/src-tauri/Cargo.lock'))).toEqual([]);
+  });
+
+  it('zbus と zvariant の項目が無い Cargo.lock は不合格', () => {
+    expect(judgeZbus('')).toEqual(['zbus: no entry found', 'zvariant: no entry found']);
+    expect(judgeZbus(crate('zbus', '5.19.2'))).toEqual(['zvariant: no entry found']);
+    expect(judgeZbus(crate('zvariant', '5.15.2'))).toEqual(['zbus: no entry found']);
+  });
+
+  it('zbus と zvariant は下限ちょうどは合格し下限未満は不合格', () => {
+    const judge = (zbus: string, zvariant: string) =>
+      judgeZbus(crate('zbus', zbus) + crate('zvariant', zvariant));
+    expect(judge('5.19.2', '5.15.2')).toEqual([]);
+    expect(judge('5.19.1', '5.15.1')).toEqual(['zbus@5.19.1 < 5.19.2', 'zvariant@5.15.1 < 5.15.2']);
+    expect(judge('5.18.0', '5.13.1')).toEqual(['zbus@5.18.0 < 5.19.2', 'zvariant@5.13.1 < 5.15.2']);
+  });
+
+  it('zbus の 6 系は 6.10.0 未満が不合格', () => {
+    const judge = (zbus: string) => judgeZbus(crate('zbus', zbus) + crate('zvariant', '5.15.2'));
+    expect(judge('6.9.0')).toEqual(['zbus@6.9.0 < 6.10.0']);
+    expect(judge('6.10.0')).toEqual([]);
+  });
+
+  it('zbus と zvariant の似た名前を拾わず CRLF と複数の版を読む', () => {
+    const lock = [
+      crate('zbus', '5.19.2'),
+      crate('zbus', '5.18.0'),
+      crate('zbus_macros', '5.18.0'),
+      crate('zbus_names', '4.3.4'),
+      crate('zvariant', '5.13.1'),
+      crate('zvariant', '5.15.2'),
+      crate('zvariant_derive', '5.13.1'),
+      crate('zvariant_utils', '3.5.0'),
+    ].join('\n');
+    const expected = ['zbus@5.18.0 < 5.19.2', 'zvariant@5.13.1 < 5.15.2'];
+    expect(judgeZbus(lock)).toEqual(expected);
+    expect(judgeZbus(lock.replace(/\n/g, '\r\n'))).toEqual(expected);
   });
 });

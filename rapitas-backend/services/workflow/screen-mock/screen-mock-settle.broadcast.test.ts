@@ -15,7 +15,6 @@ let claimCount = 1;
 let latestPauseCause: string | null = null;
 let chosenRow: Row | null = null;
 let failCreate = false;
-let holdReady: { reached: () => void; wait: Promise<void> } | null = null;
 let findUniqueError: Error | null = null;
 let splitRow: Row | null = null;
 let researchFile: string | null = null;
@@ -41,11 +40,6 @@ mock.module('../../../config', () => ({
       },
       create: async (a: { data: { cause: string; toStatus: string; metadata: string } }) => {
         if (failCreate) throw new Error('write failed');
-        const meta = JSON.parse(a.data.metadata);
-        if (holdReady && meta.state === 'ready' && meta.round === 1) {
-          holdReady.reached();
-          await holdReady.wait;
-        }
         transitions.push({
           cause: a.data.cause,
           toStatus: a.data.toStatus,
@@ -121,7 +115,6 @@ beforeEach(() => {
   latestPauseCause = null;
   chosenRow = null;
   failCreate = false;
-  holdReady = null;
   findUniqueError = null;
   splitRow = null;
   researchFile = null;
