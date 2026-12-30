@@ -12,7 +12,13 @@ const dbPath = join(dir, 'test.db');
 const init = new Database(dbPath);
 init.exec(SQLITE_INIT_SQL);
 init.close();
-export const db = new PrismaClient({ datasources: { db: { url: `file:${dbPath}` } } });
+// NOTE: One connection on purpose. A SQLite lock wait blocks a query engine worker thread, so with
+// several connections the waiters can take every thread of a few-core CI runner and the
+// transaction holding the lock cannot progress (P1008, then 5s test timeouts). With one, waiters
+// queue in the pool instead. No importer of this fixture relies on a second connection.
+export const db = new PrismaClient({
+  datasources: { db: { url: `file:${dbPath}?connection_limit=1` } },
+});
 const logger = { info() {}, debug() {}, warn() {}, error() {} };
 mock.module('../../config/database', () => ({
   prisma: db,

@@ -288,3 +288,5 @@ routes/system/tenancy-claim-default.sqlite.test.ts
 services/workflow/screen-mock/screen-mock-recovery.sqlite.test.ts
 services/assistant/roadmap-commit.category.sqlite.test.ts
 services/workflow/process-retro/retro-cause-counts.test.ts
+# The connection setup of the shared hold/zero-diff SQLite fixture (2373, real SQLite).
+services/workflow/required-merge-hold.sqlite-fixture.test.ts

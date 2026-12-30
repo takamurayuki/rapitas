@@ -7,8 +7,37 @@
 import { mergeChecks } from '../agents/verification/verifier-project-lint';
 import type { MeasuredVerification } from './verify-claim';
 
+/** The transition causes these tests read back. */
+export const auditCauses = [
+  'zero_diff_pr_verified',
+  'conflict_resolution_completed',
+  'verify_no_changes',
+  'verify_review_admitted',
+];
+
+export const title = 'PR #42 の競合を解消';
 export const head = 'a'.repeat(40);
 export const prHead = 'b'.repeat(40);
+
+/** The `gh pr view` answer for an open, mergeable PR. */
+export const openPr = {
+  number: 42,
+  state: 'OPEN',
+  mergeable: 'MERGEABLE',
+  mergeStateStatus: 'CLEAN',
+  headRefOid: prHead,
+  mergedAt: null,
+};
+
+/** The `gh pr view` answer while GitHub is still computing mergeability. */
+export const unknown = async () => JSON.stringify({ ...openPr, mergeable: 'UNKNOWN' });
+
+/** The verifier step every save in these tests performs. */
+export const transition = {
+  role: 'verifier' as const,
+  nextStatus: 'verify_done' as const,
+  outputFile: 'verify' as const,
+};
 
 /** A conflict-resolution report claiming success without a test run. */
 export const report = [

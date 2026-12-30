@@ -4,26 +4,21 @@ import { db } from './required-merge-hold.sqlite-fixture';
 import { replanSnapshotDigest } from './requirement-replan-evidence';
 import { mergeChecks } from '../agents/verification/verifier-project-lint';
 import {
+  auditCauses,
   executedMeasured,
   executedReport,
   head,
   measured,
+  openPr,
   prHead,
   report,
+  title,
+  transition,
+  unknown,
 } from './zero-diff-pr-wiring.fixture';
 
-const title = 'PR #42 の競合を解消';
 const lookupMeasurement = mock(async () => measured);
 mock.module('./verify-claim-loader', () => ({ loadMeasuredVerification: lookupMeasurement }));
-
-const openPr = {
-  number: 42,
-  state: 'OPEN',
-  mergeable: 'MERGEABLE',
-  mergeStateStatus: 'CLEAN',
-  headRefOid: prHead,
-  mergedAt: null,
-};
 const gh = mock(async (_args: string[], _cwd?: string) => JSON.stringify(openPr));
 const ghClient = await import('../github/gh-client');
 mock.module('../github/gh-client', () => ({ ...ghClient, runGhCommand: gh }));
@@ -117,11 +112,6 @@ const { saveAPIVerify } = await import('./workflow-api-executor-verify');
 const { resolveVerifyPhaseStatus } = await import('./workflow-cli-executor-verify-gate');
 const { validateOutputWithMeasured } = await import('./workflow-cli-executor-helpers');
 const { reserveVerifyReview } = await import('./verify-review-pending');
-const transition = {
-  role: 'verifier' as const,
-  nextStatus: 'verify_done' as const,
-  outputFile: 'verify' as const,
-};
 
 async function fixture(overrides: { title?: string; githubPrId?: number | null } = {}) {
   const theme = await db.theme.create({
@@ -201,14 +191,7 @@ const audit = (taskId: number) =>
   db.workflowTransition.findMany({
     where: {
       taskId,
-      cause: {
-        in: [
-          'zero_diff_pr_verified',
-          'conflict_resolution_completed',
-          'verify_no_changes',
-          'verify_review_admitted',
-        ],
-      },
+      cause: { in: auditCauses },
     },
     orderBy: { id: 'asc' },
   });
@@ -354,8 +337,19 @@ test.each([
     });
   }
   lookupMeasurement.mockResolvedValueOnce(executedMeasured);
-  await put(task.id, executedReport);
+  expect(await put(task.id, executedReport)).toMatchObject({
+    workflowStatus: 'verify_done',
+    reviewOutcome: 'passed',
+  });
   expect(legacyCompletion).toHaveBeenCalledTimes(1);
+  expect(legacyCompletion.mock.calls[0][0]).toMatchObject({
+    taskId: task.id,
+    fileType: 'verify',
+    newStatus: 'verify_done',
+    verifyGateBlocked: false,
+    savedContent: executedReport,
+  });
+  expect((await audit(task.id)).map((r) => r.cause)).toEqual(['verify_review_admitted']);
   expect(gh).not.toHaveBeenCalled();
 });
 
@@ -380,6 +374,11 @@ test.each([true, false])('API は HTTP 保存と同じ確認結果を返す（�
   expect(result).toMatchObject({ success, status: success ? 'completed' : 'in_progress' });
   expect((await audit(task.id)).map((r) => r.cause)).toEqual(
     success ? ['zero_diff_pr_verified', 'conflict_resolution_completed'] : ['verify_no_changes'],
+  );
+  // 本文検証と完了直前の2回。保存がつながっていなければ状態は変わらない。
+  expect(gh).toHaveBeenCalledTimes(2);
+  expect(await taskState(task.id)).toMatchObject(
+    success ? { status: 'done', workflowStatus: 'completed' } : { workflowStatus: 'in_progress' },
   );
   expect(gh.mock.calls[0]?.[0]).toEqual([
     'pr',
@@ -478,8 +477,6 @@ test('CLI の PR 未作成処理はブロック理由を遷移1件に記録す�
     taskStatusTo: 'blocked',
   });
 });
-
-const unknown = async () => JSON.stringify({ ...openPr, mergeable: 'UNKNOWN' });
 
 // 各経路は実時間の5秒待ちを2回挟む(本文検証と完了直前)。
 test('UNKNOWN の直後でも CLI の本文検証が通過する', async () => {
