@@ -25,7 +25,8 @@ const FRONTEND_FLOORS: Floors = {
   glob: { '14': '14.0.6' },
   terser: { '5': '5.51.3' },
   // 3.x is outside both advisory ranges (they start at 7.0.0), so it has no floor.
-  minimatch: { '7': '11.0.8', '8': '11.0.8', '9': '11.0.8', '10': '11.0.8', '11': '11.0.8' },
+  // 10.x and 11.x are held at the GHSA-p9q2-3w37-w9wr fix (task 2372).
+  minimatch: { '7': '11.0.8', '8': '11.0.8', '9': '11.0.8', '10': '11.0.25', '11': '11.0.25' },
   // GHSA-wp8c-jm64-5g84 covers >=7.0.0 <8.1.1; jsdom (tests only) pulls it in.
   parse5: { '7': '8.1.1', '8': '8.1.1' },
   // GHSA-mc5p-3gj7-h877; shipped through mermaid and recharts.
@@ -233,6 +234,7 @@ describe('lockfile security floors', () => {
       ['14.0.6', '14.0.5'],
       ['5.51.3', '5.51.2'],
       ['11.0.8', '11.0.7'],
+      ['11.0.25', '11.0.24'],
       ['6.1.6', '6.1.5'],
     ]) {
       expect(isBelow(floor, floor)).toBe(false);
@@ -254,7 +256,7 @@ describe('lockfile security floors', () => {
     const lock = [
       '  semver@7.8.6:',
       '  glob@14.0.6:',
-      '  minimatch@11.0.8:',
+      '  minimatch@11.0.25:',
       '  parse5@8.1.1:',
       '  es-toolkit@1.53.1:',
       '  postcss-selector-parser@6.1.6:',
@@ -294,7 +296,7 @@ describe('lockfile security floors', () => {
       'semver@7.7.4 < 7.8.6',
       'glob@14.0.4 < 14.0.6',
       'terser@5.46.2 < 5.51.3',
-      'minimatch@10.2.5 < 11.0.8',
+      'minimatch@10.2.5 < 11.0.25',
       'parse5@8.0.1 < 8.1.1',
       'es-toolkit@1.46.1 < 1.53.1',
       'postcss-selector-parser@6.1.5 < 6.1.6',
@@ -312,16 +314,19 @@ describe('lockfile security floors', () => {
     ).toEqual([{ name: 'semver', version: '7.7.4' }]);
   });
 
-  it('minimatch は 11.0.8 未満の 7〜11 系を不合格にし 3 系は判定しない', () => {
-    const lock = ['3.1.5', '7.0.0', '8.0.4', '9.0.9', '10.2.5', '11.0.7', '11.0.8']
+  it('minimatch は 7〜9 系の 11.0.8 未満と 10・11 系の 11.0.25 未満を不合格にし 3 系は判定しない', () => {
+    const versions = ['3.1.5', '7.0.0', '8.0.4', '9.0.9', '10.2.5'];
+    const lock = [...versions, '11.0.7', '11.0.8', '11.0.24', '11.0.25']
       .map((v) => `  minimatch@${v}:`)
       .join('\n');
     expect(violations(fromPnpmLock(lock), FRONTEND_FLOORS, [])).toEqual([
       'minimatch@7.0.0 < 11.0.8',
       'minimatch@8.0.4 < 11.0.8',
       'minimatch@9.0.9 < 11.0.8',
-      'minimatch@10.2.5 < 11.0.8',
-      'minimatch@11.0.7 < 11.0.8',
+      'minimatch@10.2.5 < 11.0.25',
+      'minimatch@11.0.7 < 11.0.25',
+      'minimatch@11.0.8 < 11.0.25',
+      'minimatch@11.0.24 < 11.0.25',
     ]);
   });
 
