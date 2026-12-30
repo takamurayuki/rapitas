@@ -3,9 +3,9 @@
  *
  * Fails when one of the three npm lockfiles resolves semver, glob, terser,
  * minimatch, parse5, es-toolkit or postcss-selector-parser below the release that
- * fixes its advisory (tasks 2033, 2030, 2188, 2229 and 2231). It also holds tao in the
- * desktop Cargo.lock at its fixed release (task 2291). It does not scan for new advisories;
- * osv-scanner does that.
+ * fixes its advisory (tasks 2033, 2030, 2188, 2229 and 2231). It also holds tao, zbus and
+ * zvariant in the desktop Cargo.lock at their fixed releases (tasks 2291 and 2370). It does
+ * not scan for new advisories; osv-scanner does that.
  */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -35,8 +35,15 @@ const FRONTEND_FLOORS: Floors = {
 };
 const SEMVER_FLOORS: Floors = { semver: { '7': '7.8.6' } };
 
-// RUSTSEC-2026-0717; pulled into the desktop app through tauri-runtime-wry.
-const CARGO_FLOORS: Floors = { tao: { '0': '0.37.2' } };
+const CARGO_FLOORS: Floors = {
+  // RUSTSEC-2026-0717; pulled into the desktop app through tauri-runtime-wry.
+  tao: { '0': '0.37.2' },
+  // RUSTSEC-2026-0740. The advisory also covers 6.x below 6.10.0, so a later move to 6 must
+  // not land on an affected release.
+  zbus: { '5': '5.19.2', '6': '6.10.0' },
+  // RUSTSEC-2026-0741.
+  zvariant: { '5': '5.15.2' },
+};
 
 // terser is absent here: it is only an optional peer of vite, so zero entries is legitimate.
 const FRONTEND_REQUIRED = [
@@ -196,6 +203,13 @@ const judgePnpm = (text: string): string[] =>
   violations(fromPnpmLock(text), FRONTEND_FLOORS, FRONTEND_REQUIRED);
 const judgeCargo = (text: string): string[] =>
   violations(fromCargoLock(text, 'tao'), CARGO_FLOORS, ['tao']);
+const judgeZbus = (text: string): string[] =>
+  violations([...fromCargoLock(text, 'zbus'), ...fromCargoLock(text, 'zvariant')], CARGO_FLOORS, [
+    'zbus',
+    'zvariant',
+  ]);
+const crate = (name: string, version: string): string =>
+  `name = "${name}"\nversion = "${version}"\n`;
 
 describe('lockfile security floors', () => {
   it('frontend のロックに下限未満の版が無い', () => {
@@ -388,5 +402,45 @@ describe('lockfile security floors', () => {
       'version = "0.1.4"',
     ].join('\r\n');
     expect(fromCargoLock(lock, 'tao')).toEqual([{ name: 'tao', version: '0.37.1' }]);
+  });
+
+  it('Cargo.lock の zbus と zvariant に下限未満の版が無い', () => {
+    expect(judgeZbus(read('rapitas-desktop/src-tauri/Cargo.lock'))).toEqual([]);
+  });
+
+  it('zbus と zvariant の項目が無い Cargo.lock は不合格', () => {
+    expect(judgeZbus('')).toEqual(['zbus: no entry found', 'zvariant: no entry found']);
+    expect(judgeZbus(crate('zbus', '5.19.2'))).toEqual(['zvariant: no entry found']);
+    expect(judgeZbus(crate('zvariant', '5.15.2'))).toEqual(['zbus: no entry found']);
+  });
+
+  it('zbus と zvariant は下限ちょうどは合格し下限未満は不合格', () => {
+    const judge = (zbus: string, zvariant: string) =>
+      judgeZbus(crate('zbus', zbus) + crate('zvariant', zvariant));
+    expect(judge('5.19.2', '5.15.2')).toEqual([]);
+    expect(judge('5.19.1', '5.15.1')).toEqual(['zbus@5.19.1 < 5.19.2', 'zvariant@5.15.1 < 5.15.2']);
+    expect(judge('5.18.0', '5.13.1')).toEqual(['zbus@5.18.0 < 5.19.2', 'zvariant@5.13.1 < 5.15.2']);
+  });
+
+  it('zbus の 6 系は 6.10.0 未満が不合格', () => {
+    const judge = (zbus: string) => judgeZbus(crate('zbus', zbus) + crate('zvariant', '5.15.2'));
+    expect(judge('6.9.0')).toEqual(['zbus@6.9.0 < 6.10.0']);
+    expect(judge('6.10.0')).toEqual([]);
+  });
+
+  it('zbus と zvariant の似た名前を拾わず CRLF と複数の版を読む', () => {
+    const lock = [
+      crate('zbus', '5.19.2'),
+      crate('zbus', '5.18.0'),
+      crate('zbus_macros', '5.18.0'),
+      crate('zbus_names', '4.3.4'),
+      crate('zvariant', '5.13.1'),
+      crate('zvariant', '5.15.2'),
+      crate('zvariant_derive', '5.13.1'),
+      crate('zvariant_utils', '3.5.0'),
+    ].join('\n');
+    const expected = ['zbus@5.18.0 < 5.19.2', 'zvariant@5.13.1 < 5.15.2'];
+    expect(judgeZbus(lock)).toEqual(expected);
+    expect(judgeZbus(lock.replace(/\n/g, '\r\n'))).toEqual(expected);
   });
 });
